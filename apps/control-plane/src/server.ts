@@ -11,11 +11,13 @@ const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 8787);
 const databaseUrl = process.env.DATABASE_URL;
 const apiToken = process.env.CONTROL_PLANE_API_TOKEN;
+const approvalToken = process.env.CONTROL_PLANE_APPROVAL_TOKEN;
 const ownerId = process.env.CLOUDPILOT_OWNER_ID;
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be an integer between 1 and 65535");
 if (!databaseUrl) throw new Error("DATABASE_URL is required; CloudPilot will not start without durable storage");
 if (!apiToken || apiToken.length < 32) throw new Error("CONTROL_PLANE_API_TOKEN must be a random secret of at least 32 characters");
-if (!ownerId || !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(ownerId)) throw new Error("CLOUDPILOT_OWNER_ID must be set from the owner bootstrap command");
+if (!approvalToken || approvalToken.length < 32) throw new Error("CONTROL_PLANE_APPROVAL_TOKEN must be a separate random secret of at least 32 characters");
+if (!ownerId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerId)) throw new Error("CLOUDPILOT_OWNER_ID must be set from the owner bootstrap command");
 
 const tasks = new PostgresTaskStore(databaseUrl);
 const memory = new MemoryStore(databaseUrl);
@@ -29,12 +31,18 @@ function send(response: ServerResponse, status: number, body: unknown): void {
   });
   response.end(JSON.stringify(body));
 }
+function constantTimeMatch(supplied: string, expected: string): boolean {
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 function authorized(request: IncomingMessage): boolean {
   const header = request.headers.authorization ?? "";
   const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(apiToken);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return constantTimeMatch(supplied, apiToken);
+}
+function approvalAuthorized(request: IncomingMessage): boolean {
+  return constantTimeMatch(request.headers["x-cloudpilot-approval-token"] ?? "", approvalToken);
 }
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
   const contentType = request.headers["content-type"] ?? "";
@@ -78,6 +86,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
 
   if (request.method === "GET" && url.pathname === "/v1/tasks") {
     const limit = Number(url.searchParams.get("limit") ?? "50");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ApiError(400, "limit must be an integer from 1 to 100");
     send(response, 200, { tasks: await tasks.list(ownerId, limit) }); return;
   }
   if (request.method === "POST" && url.pathname === "/v1/tasks") {
@@ -126,6 +135,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     const body = await readJson(request);
     const query = textField(body, "query", 1000);
     const limit = body.limit === undefined ? 10 : Number(body.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new ApiError(400, "limit must be an integer from 1 to 50");
     const projectId = typeof body.projectId === "string" ? body.projectId : undefined;
     send(response, 200, { items: await memory.search(ownerId, query, limit, projectId) }); return;
   }
@@ -142,6 +152,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     send(response, 201, { approval }); return;
   }
   if (request.method === "POST" && parts[0] === "v1" && parts[1] === "approvals" && parts[2] && uuid(parts[2]) && parts[3] === "decision") {
+    if (!approvalAuthorized(request)) throw new ApiError(403, "Separate approval credential required");
     const body = await readJson(request);
     if (body.decision !== "approved" && body.decision !== "rejected") throw new ApiError(400, "decision must be approved or rejected");
     const reason = textField(body, "reason", 2000);
