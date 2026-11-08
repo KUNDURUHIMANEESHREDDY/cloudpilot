@@ -7,8 +7,6 @@ export interface NvidiaNimConfig {
   model: string;
   baseUrl?: string;
   freeTierVerifiedAt: string;
-  monthlyRequestCap: number;
-  monthlyTokenCap: number;
   timeoutMs?: number;
 }
 interface ModelListResponse { data?: Array<{ id?: string }> }
@@ -42,8 +40,6 @@ export class NvidiaNimProvider {
     if (this.#baseUrl.username || this.#baseUrl.password || this.#baseUrl.search || this.#baseUrl.hash) throw new Error("NVIDIA NIM base URL must not contain credentials, query parameters or fragments");
     this.#timeoutMs = config.timeoutMs ?? 45000;
     if (!Number.isInteger(this.#timeoutMs) || this.#timeoutMs < 1000 || this.#timeoutMs > 180000) throw new Error("NIM timeout must be between 1000 and 180000 ms");
-    if (!Number.isSafeInteger(config.monthlyRequestCap) || config.monthlyRequestCap < 1) throw new Error("Set the verified monthly free request cap");
-    if (!Number.isSafeInteger(config.monthlyTokenCap) || config.monthlyTokenCap < 1) throw new Error("Set the verified monthly free token cap");
     this.#quota = quota;
   }
 
