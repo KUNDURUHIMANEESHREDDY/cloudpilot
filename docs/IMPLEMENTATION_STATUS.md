@@ -2,6 +2,8 @@
 
 This ledger distinguishes committed code from verified runtime behavior. A file existing in GitHub does not mean its service is deployed or operational.
 
+> Runtime boundary: an earlier AppDeploy control-center deployment exists separately from this GitHub repository. Its cron jobs and Telegram secrets are not connected to this repository's worker, provider runtime or control plane; do not treat that deployment as end-to-end verification of this codebase.
+
 | Capability | Code present | Runtime verified | Status |
 |---|---:|---:|---|
 | Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
