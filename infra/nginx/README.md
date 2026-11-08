@@ -1,6 +1,6 @@
 # Secure public ingress
 
-This Nginx site template exposes only the authenticated CloudPilot API and the signed WhatsApp webhook. It does not expose the control plane's unauthenticated health endpoints or arbitrary paths.
+This Nginx site template exposes only the authenticated CloudPilot API and the signed WhatsApp webhook. It does not expose the control plane's unauthenticated health endpoints or arbitrary paths. It uses the modern `http2 on;` directive and requires Nginx 1.25.1 or later.
 
 ## Required host configuration
 
