@@ -167,6 +167,8 @@ export class TelegramControlBot {
       method: "POST",headers: { "content-type": "application/json" },body: JSON.stringify(body),signal: AbortSignal.timeout(15000)
     });
     if (!response.ok) throw new Error("Telegram sendMessage failed with HTTP " + response.status);
+    const payload = await response.json() as TelegramResponse<unknown>;
+    if (!payload.ok) throw new Error("Telegram sendMessage was rejected");
   }
 
   async #delay(ms: number, signal: AbortSignal): Promise<void> {
