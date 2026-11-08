@@ -17,7 +17,7 @@ export class PostgresProviderQuota {
   async reserve(tokens: number): Promise<void> {
     if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > this.#limits.tokens) throw new Error("Provider request exceeds the configured free token budget");
     const result = await this.#pool.query(
-      "INSERT INTO provider_usage_monthly(provider,month_key,requests_used,tokens_reserved) VALUES($1,date_trunc('month',now())::date,1,$4) ON CONFLICT(provider,month_key) DO UPDATE SET requests_used=provider_usage_monthly.requests_used+1,tokens_reserved=provider_usage_monthly.tokens_reserved+EXCLUDED.tokens_reserved,updated_at=now() WHERE provider_usage_monthly.requests_used < $2 AND provider_usage_monthly.tokens_reserved+EXCLUDED.tokens_reserved <= $3 RETURNING requests_used,tokens_reserved",
+      "INSERT INTO provider_usage_monthly(provider,month_key,requests_used,tokens_reserved) VALUES($1,date_trunc('month',now() AT TIME ZONE 'UTC')::date,1,$4) ON CONFLICT(provider,month_key) DO UPDATE SET requests_used=provider_usage_monthly.requests_used+1,tokens_reserved=provider_usage_monthly.tokens_reserved+EXCLUDED.tokens_reserved,updated_at=now() WHERE provider_usage_monthly.requests_used < $2 AND provider_usage_monthly.tokens_reserved+EXCLUDED.tokens_reserved <= $3 RETURNING requests_used,tokens_reserved",
       [this.#provider,this.#limits.requests,this.#limits.tokens,tokens]
     );
     if (result.rowCount !== 1) throw new Error("Configured no-cost provider quota exhausted; request blocked before inference");
