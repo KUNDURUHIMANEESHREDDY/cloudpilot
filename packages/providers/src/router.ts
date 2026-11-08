@@ -3,6 +3,7 @@ import type { ProviderRequest, ProviderResponse } from "../../contracts/src/inde
 export interface ZeroCostProvider {
   readonly id: string;
   readonly zeroCostAuthorized: boolean;
+  readonly model?: string;
   complete(request: ProviderRequest): Promise<ProviderResponse>;
 }
 export interface ProviderCircuitSnapshot {
@@ -72,7 +73,7 @@ export class ProviderRouter {
 
   async #recordHealth(event: ProviderHealthEvent): Promise<void> {
     try { await this.#onHealth?.(event); }
-    catch { process.stderr.write(JSON.stringify({ event: "provider_health_persist_failed", provider: event.provider }) + "\\n"); }
+    catch { process.stderr.write(JSON.stringify({ event: "provider_health_persist_failed", provider: event.provider }) + "\n"); }
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
@@ -117,7 +118,7 @@ export class ProviderRouter {
             state.epoch += 1;
           }
         }
-        await this.#recordHealth({ provider:provider.id,model:request.model ?? "provider-default",status:state.openUntil !== null && state.openUntil > this.#now() ? "unavailable" : "degraded",latencyMs:Math.max(0,Math.round(this.#now()-attemptStartedAt)),failureReason:"provider_request_failed" });
+        await this.#recordHealth({ provider:provider.id,model:provider.model ?? request.model ?? "provider-default",status:state.openUntil !== null && state.openUntil > this.#now() ? "unavailable" : "degraded",latencyMs:Math.max(0,Math.round(this.#now()-attemptStartedAt)),failureReason:"provider_request_failed" });
         failures.push(provider.id + ": " + (error instanceof Error ? error.message : String(error)));
       }
     }
