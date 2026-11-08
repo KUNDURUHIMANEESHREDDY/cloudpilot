@@ -14,7 +14,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Capability-scoped tool gateway and audit records | Yes | No live tool calls | Implemented, unverified |
 | Persistent owner memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
 | NVIDIA NIM adapter, model discovery and monthly INR 0 quota guard | Yes | No NIM credentials or verified account entitlement | Code implemented, not activated |
-| Provider failover | Router includes sequential no-cost fallback, per-provider circuit breaker, cooldown and half-open recovery | Only NIM adapter wired; no second verified no-cost provider; full worker runtime not tested | Partial; resilience logic implemented |
+| Provider failover | Router includes sequential no-cost fallback, per-provider circuit breaker, cooldown, half-open recovery and persisted provider-health observations | Only NIM adapter wired; no second verified no-cost provider; full worker runtime not tested | Partial; resilience and telemetry implemented |
 | GitHub App authentication and private repository allowlist | Yes | No App credentials or installation permissions | Code implemented, not activated |
 | GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
 | Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
@@ -26,7 +26,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Innovation agent and private project scaffold pipeline | Yes | Requires NIM, Tavily, GitHub App and repository-creation credentials; generated code is not yet executed in a sandbox | Partial, not activated |
 | Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
-| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state and provider circuit status; recovery remains recommendation-only | No live infrastructure, alert delivery, backup/restore or incident automation | Partial; monitoring foundation only |
+| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; recovery remains recommendation-only | No live infrastructure, alert delivery, backup/restore or incident automation | Partial; monitoring foundation only |
 | Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token or live control-plane run | Implemented, unverified |
 | WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, task/approval commands | No live webhook or Business Cloud API run | Implemented, unverified |
 | Local and authenticated secure public ingress | Partial local API | Not deployed; TLS/public gateway not configured | Partial |
