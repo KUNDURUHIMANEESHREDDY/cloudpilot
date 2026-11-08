@@ -28,5 +28,7 @@ Owner identity and sessions; GitHub installation credentials; provider credentia
 ## Residual risks
 Free-tier infrastructure can sleep, throttle, change quotas or remove persistence. Provider availability and free entitlements may change. These risks must be measured and documented before production activation; they must not be hidden by synthetic health responses.
 
+The Docker coding runner is defense-in-depth, not a virtual-machine boundary: containers share the host kernel. Run it on a dedicated Linux worker with a rootless Docker daemon where possible, keep the image digest-pinned, and do not expose the Docker socket to agents or mount host credentials into the container. A stronger VM/microVM isolation boundary remains preferable for executing hostile third-party code.
+
 ## Required verification before launch
 Threat-model review; authentication and authorization tests; webhook signature tests; secret scanning; dependency scanning; restore test; incident simulation; approval replay/expiry tests; zero-spend enforcement test; and security review of each tool adapter.
