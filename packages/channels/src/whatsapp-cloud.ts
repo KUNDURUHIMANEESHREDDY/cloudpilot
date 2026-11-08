@@ -58,7 +58,7 @@ export class WhatsAppCloudControl {
     await this.#pool.end();
   }
 
-  async run(signal: AbortSignal,port: number,host = "0.0.0.0"): Promise<void> {
+  async run(signal: AbortSignal,port: number,host = "127.0.0.1"): Promise<void> {
     await this.listen(port,host);
     while (!signal.aborted) {
       try {
@@ -70,7 +70,7 @@ export class WhatsAppCloudControl {
     }
   }
 
-  async listen(port: number, host = "0.0.0.0"): Promise<void> {
+  async listen(port: number, host = "127.0.0.1"): Promise<void> {
     await new Promise<void>((resolve,reject) => {
       this.#server.once("error",reject);
       this.#server.listen(port,host,() => { this.#server.off("error",reject); resolve(); });
