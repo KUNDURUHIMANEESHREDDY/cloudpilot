@@ -1,0 +1,128 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import type { RiskLevel } from "../../contracts/src/index.js";
+import type { Action } from "../../policy/src/index.js";
+import { authorizeAction, POLICY_VERSION } from "../../policy/src/index.js";
+import { ApprovalStore } from "../../storage/src/approvals.js";
+import { assertNoLikelySecrets } from "./secrets.js";
+
+export interface ToolActor {
+  ownerId: string;
+  actorId: string;
+  agentId: string;
+  capabilities: readonly string[];
+}
+export interface ToolContext {
+  actor: ToolActor;
+  correlationId: string;
+  signal: AbortSignal;
+}
+export interface ToolDefinition<TInput, TOutput> {
+  capability: string;
+  resource(input: TInput): string;
+  action(input: TInput): Action;
+  risk(input: TInput): RiskLevel;
+  execute(input: TInput, context: ToolContext): Promise<TOutput>;
+}
+interface RegisteredTool {
+  capability: string;
+  resource(input: never): string;
+  action(input: never): Action;
+  risk(input: never): RiskLevel;
+  execute(input: never, context: ToolContext): Promise<unknown>;
+}
+export interface ToolInvocationRequest<TInput> {
+  actor: ToolActor;
+  capability: string;
+  input: TInput;
+  correlationId: string;
+  approvalId?: string;
+  taskId?: string;
+  signal: AbortSignal;
+}
+
+export class ToolGateway {
+  readonly #pool: Pool;
+  readonly #approvals: ApprovalStore;
+  readonly #tools = new Map<string, RegisteredTool>();
+
+  constructor(connectionString: string, approvals: ApprovalStore) {
+    if (!connectionString.trim()) throw new Error("DATABASE_URL is required");
+    this.#pool = new Pool({ connectionString, max: 4, application_name: "cloudpilot-tool-gateway" });
+    this.#approvals = approvals;
+  }
+  async close(): Promise<void> { await this.#pool.end(); }
+
+  register<TInput, TOutput>(definition: ToolDefinition<TInput, TOutput>): void {
+    if (!/^[a-z][a-z0-9.-]{2,100}$/.test(definition.capability)) throw new Error("Invalid tool capability name");
+    if (this.#tools.has(definition.capability)) throw new Error("Tool capability already registered: " + definition.capability);
+    this.#tools.set(definition.capability, definition as unknown as RegisteredTool);
+  }
+
+  async invoke<TInput, TOutput>(request: ToolInvocationRequest<TInput>): Promise<TOutput> {
+    if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
+    if (!request.correlationId.trim()) throw new Error("correlationId is required");
+    const tool = this.#tools.get(request.capability);
+    if (!tool) throw new Error("Tool capability is not registered: " + request.capability);
+    const serialized = JSON.stringify(request.input);
+    if (typeof serialized !== "string") throw new Error("Tool input must be JSON-serializable");
+    assertNoLikelySecrets(serialized, "Tool input");
+    const inputHash = createHash("sha256").update(serialized).digest("hex");
+    const resource = String(tool.resource(request.input as never)).slice(0, 500);
+    const invocationId = randomUUID();
+    const hasCapability = request.actor.capabilities.includes(request.capability);
+    const action = tool.action(request.input as never);
+    const risk = tool.risk(request.input as never);
+    const decision = authorizeAction(action, risk);
+    const taskId = request.taskId ?? null;
+    const approvalId = request.approvalId ?? null;
+
+    await this.#pool.query(
+      "INSERT INTO tool_invocations(id,task_id,actor_id,capability,resource,input_hash,policy_version,allowed,approval_id,outcome,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10)",
+      [invocationId,taskId,request.actor.actorId,request.capability,resource,inputHash,POLICY_VERSION,decision.allowed && hasCapability,approvalId,request.correlationId]
+    );
+
+    if (!hasCapability || !decision.allowed) {
+      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, decision.reason);
+      throw new Error(!hasCapability ? "Agent does not hold the required capability" : decision.reason);
+    }
+    if (decision.requiresApproval) {
+      const consumed = approvalId ? await this.#approvals.consume({ ownerId: request.actor.ownerId, approvalId, action }) : false;
+      if (!consumed) {
+        await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "A matching, unexpired, single-use owner approval is required");
+        throw new Error("A matching, unexpired, single-use owner approval is required");
+      }
+    } else if (approvalId) {
+      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "Unexpected approval token for an action that does not require approval");
+      throw new Error("Unexpected approval token for an action that does not require approval");
+    }
+
+    try {
+      if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
+      const output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, signal: request.signal });
+      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "succeeded", request.correlationId, "Tool completed");
+      return output as TOutput;
+    } catch (error) {
+      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "failed", request.correlationId, error instanceof Error ? error.message : "Tool failed");
+      throw error;
+    }
+  }
+
+  async #completeAudit(
+    invocationId: string, actor: ToolActor, capability: string, resource: string,
+    inputHash: string, outcome: "succeeded" | "failed" | "denied",
+    correlationId: string, reason: string
+  ): Promise<void> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE tool_invocations SET outcome=$2,completed_at=now() WHERE id=$1", [invocationId,outcome]);
+      await client.query(
+        "INSERT INTO audit_events(owner_id,actor_id,action,resource,outcome,details,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        [actor.ownerId,actor.actorId,capability,resource,outcome,JSON.stringify({ inputHash, reason }),correlationId]
+      );
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+}
