@@ -48,7 +48,7 @@ export function buildDockerRunArguments(
   command: readonly string[]
 ): string[] {
   if (!IMAGE_DIGEST.test(imageDigest)) throw new Error("Sandbox image must be pinned to an immutable sha256 digest");
-  if (!isAbsolute(workspacePath) || !isAbsolute(cidFilePath)) throw new Error("Sandbox workspace and cidfile paths must be absolute");
+  if (!isAbsolute(workspacePath) || !isAbsolute(cidFilePath) || workspacePath.includes(",")) throw new Error("Sandbox workspace and cidfile paths must be absolute; workspace paths cannot contain commas");
   if (command.length < 1 || command.length > 64 || command.some((part) => !part || part.length > 4096 || part.includes("\0"))) {
     throw new Error("Sandbox command must contain 1 to 64 non-empty arguments");
   }
@@ -56,8 +56,8 @@ export function buildDockerRunArguments(
     "run", "--rm", "--pull=never", "--init",
     "--network=none", "--read-only", "--cap-drop=ALL",
     "--security-opt=no-new-privileges:true",
-    "--pids-limit=128", "--memory=1g", "--cpus=2",
-    "--user=65532:65532",
+    "--pids-limit=128", "--memory=1g", "--memory-swap=1g", "--cpus=2",
+    "--user=65532:65532", "--env", "HOME=/tmp",
     "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
     "--label=cloudpilot.sandbox=true",
     "--cidfile", cidFilePath,
