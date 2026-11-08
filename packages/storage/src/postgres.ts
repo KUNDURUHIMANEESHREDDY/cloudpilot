@@ -168,16 +168,19 @@ export class PostgresTaskStore {
   }
 
   async fail(taskId: string, workerId: string, error: unknown, retryDelaySeconds = 30): Promise<void> {
+    let safeError = error ?? { message: "Unknown task failure" };
+    try { assertNoLikelySecrets(JSON.stringify(safeError) ?? "null", "Task error"); }
+    catch { safeError = { name: "Error", message: "redacted_error" }; }
     if (!Number.isInteger(retryDelaySeconds) || retryDelaySeconds < 0 || retryDelaySeconds > 86400) throw new Error("retryDelaySeconds must be between 0 and 86400");
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
       const updated = await client.query<{ status: TaskStatus }>(
         "UPDATE tasks SET status=CASE WHEN attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) THEN 'queued' ELSE 'failed' END, error=$3, available_at=now()+($4 * interval '1 second'), lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until > now() RETURNING status",
-        [taskId,workerId,JSON.stringify(error ?? { message: "Unknown task failure" }),retryDelaySeconds]
+        [taskId,workerId,JSON.stringify(safeError),retryDelaySeconds]
       );
       if (updated.rowCount !== 1) throw new Error("Task lease lost or task is not owned by this worker");
-      await this.#event(client, taskId, updated.rows[0]?.status === "queued" ? "task.retry_scheduled" : "task.failed", { error, retryDelaySeconds }, workerId);
+      await this.#event(client, taskId, updated.rows[0]?.status === "queued" ? "task.retry_scheduled" : "task.failed", { error: safeError, retryDelaySeconds }, workerId);
       await client.query("COMMIT");
     } catch (err) { await client.query("ROLLBACK"); throw err; }
     finally { client.release(); }
