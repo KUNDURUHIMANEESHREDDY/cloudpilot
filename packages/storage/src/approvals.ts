@@ -85,4 +85,4 @@ export class ApprovalStore {
     );
     return result.rowCount === 1;
   }
-}}
+}
