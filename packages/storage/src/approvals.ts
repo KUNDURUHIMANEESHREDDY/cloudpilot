@@ -43,19 +43,46 @@ export class ApprovalStore {
   }
 
   async decide(input: { ownerId: string; approvalId: string; decision: ApprovalDecision; decidedBy: string; reason: string }): Promise<ApprovalRecord | null> {
-    const result = await this.#pool.query<ApprovalRecord>(
-      "UPDATE approvals SET status=CASE WHEN expires_at <= now() THEN 'expired' ELSE $3 END, decided_by=$4, decision_reason=$5, decided_at=now() WHERE id=$1 AND owner_id=$2 AND status='pending' AND decided_at IS NULL RETURNING id,owner_id,task_id,action_hash,status,expires_at,created_at",
-      [input.approvalId,input.ownerId,input.decision,input.decidedBy,input.reason]
-    );
-    return result.rows[0] ?? null;
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query<ApprovalRecord>(
+        "UPDATE approvals SET status=CASE WHEN expires_at <= now() THEN 'expired' ELSE $3 END, decided_by=$4, decision_reason=$5, decided_at=now() WHERE id=$1 AND owner_id=$2 AND status='pending' AND decided_at IS NULL RETURNING id,owner_id,task_id,action_hash,status,expires_at,created_at",
+        [input.approvalId,input.ownerId,input.decision,input.decidedBy,input.reason]
+      );
+      const approval = result.rows[0];
+      if (!approval) { await client.query("COMMIT"); return null; }
+      if (approval.task_id && approval.status === "approved") {
+        const resumed = await client.query(
+          "UPDATE tasks SET status='queued',available_at=now(),lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status IN ('waiting_approval','running') RETURNING id",
+          [approval.task_id]
+        );
+        if (resumed.rowCount === 1) await client.query(
+          "INSERT INTO task_events(task_id,event_type,payload,actor_id) VALUES($1,'task.approval_granted',$2,$3)",
+          [approval.task_id,JSON.stringify({ approvalId: approval.id }),input.decidedBy]
+        );
+      } else if (approval.task_id && approval.status === "rejected") {
+        const stopped = await client.query(
+          "UPDATE tasks SET status='failed',error=jsonb_build_object('message','Required owner approval was rejected'),lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status IN ('waiting_approval','running') RETURNING id",
+          [approval.task_id]
+        );
+        if (stopped.rowCount === 1) await client.query(
+          "INSERT INTO task_events(task_id,event_type,payload,actor_id) VALUES($1,'task.approval_rejected',$2,$3)",
+          [approval.task_id,JSON.stringify({ approvalId: approval.id }),input.decidedBy]
+        );
+      }
+      await client.query("COMMIT");
+      return approval;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
   }
 
-  async consume(input: { ownerId: string; approvalId: string; action: unknown }): Promise<boolean> {
+  async consume(input: { ownerId: string; action: unknown; taskId?: string; approvalId?: string }): Promise<boolean> {
     const expectedHash = hashApprovalAction(input.action);
     const result = await this.#pool.query(
-      "UPDATE approvals SET consumed_at=now() WHERE id=$1 AND owner_id=$2 AND action_hash=$3 AND status='approved' AND consumed_at IS NULL AND expires_at > now() RETURNING id",
-      [input.approvalId,input.ownerId,expectedHash]
+      "WITH candidate AS (SELECT id FROM approvals WHERE owner_id=$1 AND action_hash=$2 AND status='approved' AND consumed_at IS NULL AND expires_at > now() AND (($3::uuid IS NULL AND task_id IS NULL) OR task_id=$3) AND ($4::uuid IS NULL OR id=$4) ORDER BY decided_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE approvals a SET consumed_at=now() FROM candidate c WHERE a.id=c.id RETURNING a.id",
+      [input.ownerId,expectedHash,input.taskId ?? null,input.approvalId ?? null]
     );
     return result.rowCount === 1;
   }
-}
+}}
