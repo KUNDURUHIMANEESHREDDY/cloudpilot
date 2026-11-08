@@ -9,7 +9,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | CI workflow is manual-only and has no recorded run; local full-repository build not executed | Unverified |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
 | Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
-| Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Tests committed; CI not executed | Implemented, unverified |
+| Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Lifecycle event instrumentation and focused coordinator tests added; CI and live worker not executed | Implemented, unverified |
 | Owner approvals, exact action binding, single-use consumption and worker resume | Yes | No live database/API run | Implemented, unverified |
 | Capability-scoped tool gateway and audit records | Yes | No live tool calls | Implemented, unverified |
 | Persistent owner memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
@@ -24,7 +24,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Daily intelligence and 48-hour durable scheduler | Yes | Scheduler not deployed; intelligence requires Tavily; innovation requires GitHub repo creation token | Implemented, unverified |
 | Project specification quality gate (90+, private, INR 0) | Yes | Unit tests committed; CI not executed | Implemented, unverified |
 | Innovation agent and private project scaffold pipeline | Yes | Requires NIM, Tavily, GitHub App and repository-creation credentials; generated code is not yet executed in a sandbox | Partial, not activated |
-| Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
+| Agent performance evaluation | Yes: per-step start/completion/failure/approval-wait events; 30-day success-rate, successful latency, open-attempt and confidence metrics | No live worker run; no agent output-quality benchmark or automated remediation | Partial; telemetry and scoring implemented |\n| Dynamic agent creation and lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
 | Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; encrypted PostgreSQL backup and guarded restore scripts are committed | Backup/restore shell flow checked with fake CLI tools only; no live database restore drill, scheduled backup, alert delivery or incident automation | Partial; monitoring and backup tooling foundation only |
 | Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | Two shared approval-header regression tests passed locally; no bot token configured for this repository's worker or live control-plane run; separate AppDeploy credentials are not connected to this runtime | Implemented, unverified |
@@ -64,7 +64,7 @@ Never put secret values in this ledger or Git history.
 2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
 3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
 4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
-5. Add vector memory, knowledge graph, dynamic agent lifecycle and independent agent evaluation.
+5. Add vector memory, knowledge graph, dynamic agent lifecycle and output-quality evaluation beyond execution reliability metrics.
 6. Complete daily intelligence, 48-hour project generation, repository validation and deployment gates.
 7. Schedule encrypted backups on a durable host, complete an isolated restore drill, then implement alert delivery, incident automation and self-evolution with rollback.
 8. Implement Telegram, WhatsApp, secure local/public ingress.
