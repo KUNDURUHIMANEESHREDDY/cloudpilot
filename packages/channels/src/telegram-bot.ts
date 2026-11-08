@@ -47,8 +47,8 @@ export class TelegramControlBot {
     const lockClient = await this.#pool.connect();
     const lock = await lockClient.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(246813580) AS locked");
     if (!lock.rows[0]?.locked) { lockClient.release(); throw new Error("Another Telegram polling process already owns this bot token"); }
-    let offset = await this.#getOffset();
     try {
+    let offset = await this.#getOffset();
     while (!signal.aborted) {
       try {
         const query = new URLSearchParams({ timeout: "25", allowed_updates: JSON.stringify(["message"]) });
