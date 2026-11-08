@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validatePlan } from "../dist/packages/agents/src/planner.js";
 import { AgentCoordinator } from "../dist/packages/agents/src/coordinator.js";
+import { ApprovalRequiredError } from "../dist/packages/security/src/tool-gateway.js";
 
 function step(id, agentId, capabilities, dependsOn = [], risk = "low") {
   return { id, agentId, objective: "Complete the bounded step and return evidence.", capabilities, risk, dependsOn };
@@ -75,4 +76,40 @@ test("planner rejects an executor outside the task department", () => {
   assert.throws(() => validatePlan("task-5", { version: 1, steps: [
     step("research", "product-researcher", ["research.search"])
   ] }, "unit-test", "test-model", "low", "engineering"), /outside the task department/);
+});
+
+test("coordinator persists matching start and completion execution IDs", async () => {
+  const events = [];
+  const coordinator = new AgentCoordinator([
+    { agentId:"product-researcher",async execute() { return { evidence:1 }; } }
+  ]);
+  const plan = validatePlan("task-6",{ version:1,steps:[
+    step("research","product-researcher",["research.search"])
+  ]},"unit-test","test-model");
+  await coordinator.execute(plan,new AbortController().signal,ownerId,{},{
+    onStarted:async (stepId,agentId,executionId) => events.push({ type:"started",stepId,agentId,executionId }),
+    onCompleted:async (stepId,result,agentId,executionId) => events.push({ type:"completed",stepId,agentId,executionId,result })
+  });
+  assert.equal(events.length,2);
+  assert.equal(events[0].type,"started");
+  assert.equal(events[1].type,"completed");
+  assert.equal(events[0].executionId,events[1].executionId);
+  assert.match(events[0].executionId,/^[0-9a-f-]{36}$/i);
+});
+
+test("coordinator distinguishes approval waits from agent execution failures", async () => {
+  const events = [];
+  const coordinator = new AgentCoordinator([
+    { agentId:"product-researcher",async execute() { throw new ApprovalRequiredError("00000000-0000-4000-8000-000000000099"); } }
+  ]);
+  const plan = validatePlan("task-7",{ version:1,steps:[
+    step("research","product-researcher",["research.search"])
+  ]},"unit-test","test-model");
+  await assert.rejects(() => coordinator.execute(plan,new AbortController().signal,ownerId,{},{
+    onStarted:async (stepId,agentId,executionId) => events.push({ type:"started",stepId,agentId,executionId }),
+    onWaitingApproval:async (stepId,agentId,executionId) => events.push({ type:"approval",stepId,agentId,executionId }),
+    onFailed:async (stepId,agentId,executionId,errorType) => events.push({ type:"failed",stepId,agentId,executionId,errorType })
+  }),ApprovalRequiredError);
+  assert.deepEqual(events.map((event) => event.type),["started","approval"]);
+  assert.equal(events[0].executionId,events[1].executionId);
 });
