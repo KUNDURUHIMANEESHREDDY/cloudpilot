@@ -5,6 +5,8 @@ import { PlannedTaskExecutor } from "../../../packages/agents/src/task-executor.
 import { TaskWorker } from "../../../packages/orchestrator/src/worker.js";
 import { createProviderRuntime } from "./provider-runtime.js";
 import { createGitHubRuntime } from "./github-runtime.js";
+import { createResearchRuntime } from "./research-runtime.js";
+import { ResearchAgentExecutor } from "../../../packages/agents/src/research-executor.js";
 import type { AgentExecutor } from "../../../packages/agents/src/coordinator.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -13,6 +15,7 @@ const providerRuntime = createProviderRuntime();
 const store = new PostgresTaskStore(databaseUrl);
 const operations = new OperationsAgentExecutor(databaseUrl);
 let githubRuntime: ReturnType<typeof createGitHubRuntime> | undefined;
+let researchRuntime: ReturnType<typeof createResearchRuntime> | undefined;
 
 function hasAnyGitHubConfig(): boolean {
   return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY","GITHUB_REPOSITORY_ALLOWLIST"]
@@ -21,6 +24,10 @@ function hasAnyGitHubConfig(): boolean {
 function hasCompleteGitHubConfig(): boolean {
   return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY","GITHUB_REPOSITORY_ALLOWLIST"]
     .every((key) => Boolean(process.env[key]?.trim()));
+}
+function hasAnyResearchConfig(): boolean {
+  return ["TAVILY_API_KEY","TAVILY_PAYG_DISABLED_CONFIRMED","TAVILY_MONTHLY_REQUEST_CAP","TAVILY_MONTHLY_CREDIT_CAP"]
+    .some((key) => Boolean(process.env[key]?.trim()));
 }
 
 const controller = new AbortController();
@@ -38,6 +45,10 @@ try {
       new GitHubEngineeringAgentExecutor("quality-engineer", providerRuntime.router, githubRuntime.gateway)
     );
   }
+  if (hasAnyResearchConfig()) {
+    researchRuntime = createResearchRuntime();
+    executors.push(new ResearchAgentExecutor(providerRuntime.router,researchRuntime.gateway));
+  }
   const executor = new PlannedTaskExecutor({ store, providers: providerRuntime.router, executors, globalConcurrency: 6 });
   const worker = new TaskWorker(store, executor, {
     workerId: process.env.CLOUDPILOT_WORKER_ID?.trim() || "cloudpilot-worker-" + process.pid,
@@ -45,7 +56,7 @@ try {
     idlePollMs: 1500,
     retryDelaySeconds: 45
   });
-  process.stdout.write(JSON.stringify({ event: "worker_started", departments: executor.supportedDepartments, githubEnabled: Boolean(githubRuntime) }) + "\n");
+  process.stdout.write(JSON.stringify({ event: "worker_started", departments: executor.supportedDepartments, githubEnabled: Boolean(githubRuntime), researchEnabled: Boolean(researchRuntime) }) + "\n");
   await worker.run(controller.signal);
 } catch (error) {
   process.stderr.write(JSON.stringify({ event: "worker_stopped_with_error", message: error instanceof Error ? error.message : "unknown" }) + "\n");
@@ -55,6 +66,7 @@ try {
     store.close(),
     operations.close(),
     providerRuntime.close(),
-    ...(githubRuntime ? [githubRuntime.close()] : [])
+    ...(githubRuntime ? [githubRuntime.close()] : []),
+    ...(researchRuntime ? [researchRuntime.close()] : [])
   ]);
 }
