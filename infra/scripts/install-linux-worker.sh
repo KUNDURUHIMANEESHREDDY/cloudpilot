@@ -28,26 +28,26 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 [[ -x /usr/bin/node ]] || { echo "Install Node.js 22+ at /usr/bin/node first." >&2; exit 2; }
-[[ -x /usr/bin/npm ]] || { echo "Install npm 10+ at /usr/bin/npm first." >&2; exit 2; }
+[[ -x /usr/bin/pnpm ]] || { echo "Install pnpm 10.0.0 at /usr/bin/pnpm first." >&2; exit 2; }
 node_major="$(/usr/bin/node -p 'Number(process.versions.node.split(".")[0])')"
-npm_major="$(/usr/bin/npm --version | cut -d. -f1)"
+pnpm_version="$(/usr/bin/pnpm --version)"
 (( node_major >= 22 )) || { echo "Node.js 22 or newer is required." >&2; exit 2; }
-(( npm_major >= 10 )) || { echo "npm 10 or newer is required." >&2; exit 2; }
+[[ "$pnpm_version" == "10.0.0" ]] || { echo "pnpm 10.0.0 is required to match packageManager and CI." >&2; exit 2; }
 
-if [[ ! -f package-lock.json ]]; then
-  echo "No committed package-lock.json exists. Generating a reproducible lockfile now."
-  /usr/bin/npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+if [[ ! -f pnpm-lock.yaml ]]; then
+  echo "No committed pnpm-lock.yaml exists. Generating the repository lockfile now."
+  /usr/bin/pnpm install --lockfile-only --ignore-scripts
   if [[ -n "${SUDO_USER:-}" ]]; then
-    chown "$SUDO_USER:$(id -gn "$SUDO_USER")" package-lock.json
+    chown "$SUDO_USER:$(id -gn "$SUDO_USER")" pnpm-lock.yaml
   fi
-  echo "Review and commit package-lock.json directly to main, push it, then rerun this installer."
-  echo "No services or database migrations were started."
+  echo "Review and commit pnpm-lock.yaml directly to main, push it, update this clone, then rerun."
+  echo "No dependencies, migrations or services were activated."
   exit 20
 fi
 
 echo "Installing locked dependencies and running the complete repository test suite..."
-/usr/bin/npm ci --ignore-scripts --no-audit --no-fund
-/usr/bin/npm test
+/usr/bin/pnpm install --frozen-lockfile --ignore-scripts
+/usr/bin/pnpm test
 
 if ! id cloudpilot >/dev/null 2>&1; then
   useradd --system --home-dir /var/lib/cloudpilot --create-home --shell /usr/sbin/nologin cloudpilot
