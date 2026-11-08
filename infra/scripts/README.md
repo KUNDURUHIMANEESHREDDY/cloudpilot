@@ -27,3 +27,7 @@ Restore is destructive and must be performed against an explicitly selected targ
 Run `bash infra/scripts/restore-postgres.sh`. It decrypts into a private temporary directory, validates the dump, then performs a single-transaction restore with ownership and ACL restoration disabled.
 
 Always perform restore drills against an isolated disposable database before relying on backups for production recovery. These scripts are not yet scheduled or runtime-verified by CloudPilot.
+
+## Dedicated Linux worker
+
+For the production worker host, systemd units, secure environment bootstrap and runtime activation procedure, follow [the dedicated Linux worker runbook](../worker/README.md) and run `sudo bash infra/scripts/install-linux-worker.sh` from `/opt/cloudpilot`. The installer requires a committed lockfile and a clean `main` checkout; it will stop before migration or service start when either prerequisite or secure configuration is missing.
