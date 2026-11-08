@@ -18,6 +18,7 @@ interface ChatResponse {
 export class NvidiaNimProvider {
   readonly id = "nvidia-nim";
   readonly zeroCostAuthorized = true;
+  readonly model: string;
   readonly #apiKey: string;
   readonly #model: string;
   readonly #baseUrl: URL;
@@ -34,6 +35,7 @@ export class NvidiaNimProvider {
     }
     this.#apiKey = config.apiKey;
     this.#model = config.model;
+    this.model = config.model;
     this.#baseUrl = new URL(config.baseUrl ?? "https://integrate.api.nvidia.com");
     const localHttp = this.#baseUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(this.#baseUrl.hostname);
     if (this.#baseUrl.protocol !== "https:" && !localHttp) throw new Error("NVIDIA NIM endpoint must use HTTPS (except loopback self-hosted NIM)");
