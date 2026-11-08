@@ -1,6 +1,8 @@
 name: CloudPilot CI
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,17 +15,39 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+          run_install: false
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install dependencies
-        run: npm install --ignore-scripts --no-audit --no-fund
+
+      # Bootstrap the committed lockfile on the first run. The generated lockfile
+      # is uploaded as a short-lived artifact and must be committed before this
+      # install is changed to --frozen-lockfile.
+      - name: Install dependencies and generate the pnpm lockfile
+        run: pnpm install --no-frozen-lockfile --ignore-scripts
+
       - name: Validate operational shell scripts
         run: bash -n infra/scripts/*.sh
+
       - name: Build, type check and tests
-        run: npm test
+        run: pnpm test
+
+      - name: Preserve generated lockfile for deterministic-install bootstrap
+        if: always() && hashFiles('pnpm-lock.yaml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudpilot-pnpm-lock-bootstrap
+          path: pnpm-lock.yaml
+          if-no-files-found: error
+          retention-days: 1
