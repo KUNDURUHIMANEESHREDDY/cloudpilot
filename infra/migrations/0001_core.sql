@@ -18,3 +18,12 @@ CREATE INDEX IF NOT EXISTS memory_items_fts_idx ON memory_items USING GIN (to_ts
 CREATE TABLE IF NOT EXISTS audit_events (id bigserial PRIMARY KEY, owner_id uuid REFERENCES owners(id), actor_id text NOT NULL, action text NOT NULL, resource text NOT NULL, outcome text NOT NULL, details jsonb NOT NULL DEFAULT '{}'::jsonb, correlation_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS audit_events_time_idx ON audit_events(created_at DESC);
 INSERT INTO schema_migrations(version) VALUES ('0001_core') ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS provider_usage_monthly (
+  provider text NOT NULL,
+  month_key date NOT NULL,
+  requests_used integer NOT NULL DEFAULT 0 CHECK (requests_used >= 0),
+  tokens_reserved bigint NOT NULL DEFAULT 0 CHECK (tokens_reserved >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(provider,month_key)
+);
