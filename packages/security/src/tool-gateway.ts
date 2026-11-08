@@ -135,6 +135,7 @@ export class ToolGateway {
     try {
       if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
       output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, signal: request.signal });
+      assertNoLikelySecrets(JSON.stringify(output) ?? "null", "Tool output");
     } catch (error) {
       const reason = error instanceof Error ? error.name + ": " + error.message : "Tool failed";
       await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "failed", request.correlationId, reason);
@@ -154,7 +155,7 @@ export class ToolGateway {
     for (const row of result.rows) {
       const payload = row.action as Record<string, unknown>;
       if (payload.version !== 1 || payload.agentId !== actor.agentId || payload.actorId !== actor.actorId || typeof payload.capability !== "string" || !actor.capabilities.includes(payload.capability)) {
-        throw new Error("Approved tool action does not match the resuming agent identity or capability grant");
+        continue;
       }
       const output = await this.invoke({
         actor,
