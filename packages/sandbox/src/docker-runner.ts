@@ -80,8 +80,7 @@ function execute(binary: string, args: string[], timeoutMs: number, outputLimit:
     const child = spawn(binary,args,{ stdio: ["ignore","pipe","pipe"], windowsHide: true });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
-    let stdoutSize = 0;
-    let stderrSize = 0;
+    let totalOutputSize = 0;
     let outputTruncated = false;
     let timedOut = false;
     let forceTimer: NodeJS.Timeout | undefined;
@@ -92,13 +91,13 @@ function execute(binary: string, args: string[], timeoutMs: number, outputLimit:
       forceTimer.unref();
     },timeoutMs);
     child.stdout.on("data",(chunk: Buffer) => {
-      const result = capture(stdout,stdoutSize,chunk,outputLimit);
-      stdoutSize = result.size;
+      const result = capture(stdout,totalOutputSize,chunk,outputLimit);
+      totalOutputSize = result.size;
       outputTruncated ||= result.truncated;
     });
     child.stderr.on("data",(chunk: Buffer) => {
-      const result = capture(stderr,stderrSize,chunk,outputLimit);
-      stderrSize = result.size;
+      const result = capture(stderr,totalOutputSize,chunk,outputLimit);
+      totalOutputSize = result.size;
       outputTruncated ||= result.truncated;
     });
     child.once("error",(error) => {
