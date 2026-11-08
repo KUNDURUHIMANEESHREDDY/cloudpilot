@@ -97,6 +97,7 @@ export class InnovationAgentExecutor implements AgentExecutor {
         if (reply.capability === "github.file.write") {
           if (!createdRepo || createdRepo.installationAccess !== "ready") throw new Error("Project files cannot be written before a private repository is ready");
           if (reply.input.repository !== createdRepo.fullName) throw new Error("Innovation agent attempted to write outside the repository created for this task");
+          reply.input.branch = createdRepo.defaultBranch;
         }
         output = await this.#githubTools.invoke({
           actor, capability: reply.capability, input: reply.input,
