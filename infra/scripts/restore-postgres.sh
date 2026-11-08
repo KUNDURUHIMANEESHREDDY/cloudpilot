@@ -12,6 +12,11 @@ if [[ "${CLOUDPILOT_RESTORE_CONFIRM:-}" != "I_UNDERSTAND_THIS_OVERWRITES_DATABAS
 fi
 [[ -r "$BACKUP_FILE" ]] || { echo "Backup file is not readable" >&2; exit 2; }
 [[ -r "$AGE_IDENTITY_FILE" ]] || { echo "Age identity file is not readable" >&2; exit 2; }
+identity_mode="$(stat -c %a "$AGE_IDENTITY_FILE")"
+if (( (8#$identity_mode & 077) != 0 )); then
+  echo "Age identity file must not be accessible by group or other users" >&2
+  exit 2
+fi
 command -v age >/dev/null 2>&1 || { echo "age is required" >&2; exit 127; }
 command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is required" >&2; exit 127; }
 
