@@ -44,7 +44,7 @@ export function createProviderRuntime(): {
       apiKey:required("NVIDIA_NIM_API_KEY"),
       model:required("NVIDIA_NIM_MODEL"),
       freeTierVerifiedAt:required("NVIDIA_NIM_FREE_TIER_VERIFIED_AT"),
-      baseUrl:process.env.NVIDIA_NIM_BASE_URL
+      ...(process.env.NVIDIA_NIM_BASE_URL?.trim() ? { baseUrl:process.env.NVIDIA_NIM_BASE_URL.trim() } : {})
     },nimQuota);
     const providers: ZeroCostProvider[] = [nim];
 
