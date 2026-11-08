@@ -1,4 +1,5 @@
 import { PostgresProviderQuota } from "../../../packages/storage/src/provider-quota.js";
+import { PostgresProviderHealthStore } from "../../../packages/storage/src/provider-health.js";
 import { NvidiaNimProvider } from "../../../packages/providers/src/nvidia-nim.js";
 import { ProviderRouter } from "../../../packages/providers/src/router.js";
 
@@ -19,6 +20,7 @@ export function createProviderRuntime(): { router: ProviderRouter; close: () => 
     requests: positiveInteger("NVIDIA_NIM_MONTHLY_REQUEST_CAP"),
     tokens: positiveInteger("NVIDIA_NIM_MONTHLY_TOKEN_CAP")
   });
+  const health = new PostgresProviderHealthStore(databaseUrl);
   try {
     const nim = new NvidiaNimProvider({
       apiKey: required("NVIDIA_NIM_API_KEY"),
@@ -26,9 +28,10 @@ export function createProviderRuntime(): { router: ProviderRouter; close: () => 
       ...(process.env.NVIDIA_NIM_BASE_URL ? { baseUrl: process.env.NVIDIA_NIM_BASE_URL } : {}),
       freeTierVerifiedAt: required("NVIDIA_NIM_FREE_TIER_VERIFIED_AT")
     }, quota);
-    return { router: new ProviderRouter([nim]), close: () => quota.close() };
+    const router = new ProviderRouter([nim],{ onHealth:(event) => health.record(event) });
+    return { router, close: async () => { await Promise.all([quota.close(),health.close()]); } };
   } catch (error) {
-    void quota.close();
+    void Promise.all([quota.close(),health.close()]);
     throw error;
   }
 }
