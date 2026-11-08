@@ -41,7 +41,7 @@ export class InnovationAgentExecutor implements AgentExecutor {
       "Proceed only when the returned score is eligible=true and at least 90/100.",
       "Create a complete ProjectSpecification and call project.quality.evaluate. It must include architecture, acceptance criteria, test strategy, security, data handling, deployment, monitoring, rollback, maintenance and success metrics. Monthly cost must be exactly INR 0 and visibility private.",
       "Create a repository only after the score and quality gate both approve. The repository tool creates a private repository under the configured owner.",
-      "After repository creation, write these files on its main branch: README.md, package.json, tsconfig.json, docs/ARCHITECTURE.md, docs/SECURITY.md, docs/PROJECT_SPEC.md, docs/RESEARCH.md, src/index.ts, tests/smoke.test.ts, .gitignore, .github/workflows/ci.yml.",
+      "After repository creation, write these files on its default branch: README.md, package.json, tsconfig.json, docs/ARCHITECTURE.md, docs/SECURITY.md, docs/PROJECT_SPEC.md, docs/RESEARCH.md, src/index.ts, tests/smoke.test.ts, .gitignore, .github/workflows/ci.yml. The CI workflow must be manual workflow_dispatch only, read-only permissions, and contain no secrets references or automatic triggers.",
       "Do not create a public repository, spend money, or write to any repository other than the new repository returned by github.repo.create.",
       "Do not claim tests passed: this executor does not run untrusted code. Clearly label the result as scaffolded and awaiting isolated build/test verification.",
       "Return only JSON tool calls or a final JSON result.",
@@ -98,6 +98,12 @@ export class InnovationAgentExecutor implements AgentExecutor {
           if (!createdRepo || createdRepo.installationAccess !== "ready") throw new Error("Project files cannot be written before a private repository is ready");
           if (reply.input.repository !== createdRepo.fullName) throw new Error("Innovation agent attempted to write outside the repository created for this task");
           reply.input.branch = createdRepo.defaultBranch;
+          if (reply.input.path === ".github/workflows/ci.yml") {
+            const workflow = String(reply.input.content ?? "");
+            if (!/workflow_dispatch\\s*:/m.test(workflow) || /^\\s*(push|pull_request|schedule):/m.test(workflow) || /secrets\\./i.test(workflow) || /write-all|permissions:\\s*write/i.test(workflow)) {
+              throw new Error("Generated CI must be manual-only, read-only and contain no secrets or automatic triggers");
+            }
+          }
         }
         output = await this.#githubTools.invoke({
           actor, capability: reply.capability, input: reply.input,
