@@ -39,7 +39,7 @@ export class OperationsAgentExecutor implements AgentExecutor {
     const findings: string[] = [];
     if (staleLeases > 0) findings.push(staleLeases + " task lease(s) are expired and need worker reconciliation");
     if ((queue.failed ?? 0) > 0) findings.push((queue.failed ?? 0) + " task(s) are in failed state");
-    if (providers.length === 0) findings.push("No provider health observations are recorded");
+    if (providers.length === 0 && providerCircuits.length === 0) findings.push("No provider health observations or configured provider circuits are available");
     for (const circuit of openCircuits) findings.push("Provider " + circuit.provider + " circuit is " + circuit.state + (circuit.retryAt ? " until " + new Date(circuit.retryAt).toISOString() : ""));
     if (pendingApprovals > 0) findings.push(pendingApprovals + " owner approval(s) are pending");
     return {
@@ -58,7 +58,7 @@ export class OperationsAgentExecutor implements AgentExecutor {
       recoveryRecommendations: [
         ...(staleLeases > 0 ? ["Reconcile expired task leases; do not replay non-idempotent side effects without checking external operation IDs."] : []),
         ...((queue.failed ?? 0) > 0 ? ["Inspect failed task event histories and classify retryable versus terminal failures."] : []),
-        ...(providers.length === 0 ? ["Configure a verified no-cost provider and record a health observation before enabling inference."] : []),
+        ...(providers.length === 0 && providerCircuits.length === 0 ? ["Configure a verified no-cost provider and record a health observation before enabling inference."] : []),
         ...openCircuits.map((provider) => "Wait for the " + provider.provider + " circuit cooldown or add another verified no-cost provider; paid fallback remains disabled.")
       ]
     };
