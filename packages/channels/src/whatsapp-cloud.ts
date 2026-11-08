@@ -221,7 +221,7 @@ export class WhatsAppCloudControl {
         if (!id || !/^[0-9a-f-]{36}$/i.test(id) || !reason) { await this.#send(sender,"Usage: " + command + " <approval-id> <reason>"); return; }
         const decision = command === "/approve" ? "approved" : "rejected";
         await this.#api("/v1/approvals/" + id + "/decision",{
-          method: "POST",headers: { "x-approval-token": this.#approvalToken },
+          method: "POST",headers: { "x-cloudpilot-approval-token": this.#approvalToken },
           body: JSON.stringify({ decision,reason })
         });
         await this.#send(sender,"Approval " + decision + ": " + id);
