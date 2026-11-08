@@ -74,7 +74,6 @@ server {
         proxy_read_timeout 60s;
         proxy_buffering off;
         proxy_hide_header X-Powered-By;
-        add_header Cache-Control "no-store" always;
     }
 
     # Keep unauthenticated readiness details private to the host.
