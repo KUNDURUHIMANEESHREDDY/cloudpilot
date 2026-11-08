@@ -23,6 +23,14 @@ PostgreSQL is the canonical store. All mutable business entities use UUID primar
 - `projects`: opportunity_id, repository, specification, lifecycle status, 48-hour cycle id.
 - `incidents`, `deployments`, and `audit_events`: operational history and immutable decision trail.
 
+## Execution telemetry
+
+Agent execution attempts append `task.step_started`, `task.step_completed`, `task.step_failed`, or `task.step_waiting_approval` events. Each event carries the same `stepId` and a unique `executionId` for that attempt. This distinguishes retries and approval waits without treating an approval pause as an agent failure. Failure events persist a sanitized error type, never the raw exception message.
+
+The operations evaluator pairs events by task, actor, step and execution ID over a rolling 30-day window. It reports finalized-step success rate, successful-step latency, approval waits, attempts without a terminal event, and sample confidence. These are execution-reliability metrics, not semantic output-quality scores.
+
+Provider health observations persist provider/model, healthy/degraded/unavailable status, latency and a fixed failure code. Raw provider error text and credentials are not stored.
+
 ## Invariants
 - Owner/project scope is enforced in every query (prefer row-level security where supported).
 - No secret values are persisted in these tables.
