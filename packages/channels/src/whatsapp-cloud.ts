@@ -1,6 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Pool } from "pg";
+import { createApprovalDecisionHeaders } from "./control-plane-headers.js";
 
 interface WhatsAppTextMessage { id: string; from: string; type: string; text?: { body?: string }; }
 interface WhatsAppPayload { entry?: Array<{ changes?: Array<{ value?: { messages?: WhatsAppTextMessage[] } }> }>; }
@@ -221,7 +222,7 @@ export class WhatsAppCloudControl {
         if (!id || !/^[0-9a-f-]{36}$/i.test(id) || !reason) { await this.#send(sender,"Usage: " + command + " <approval-id> <reason>"); return; }
         const decision = command === "/approve" ? "approved" : "rejected";
         await this.#api("/v1/approvals/" + id + "/decision",{
-          method: "POST",headers: { "x-cloudpilot-approval-token": this.#approvalToken },
+          method: "POST",headers: createApprovalDecisionHeaders(this.#approvalToken),
           body: JSON.stringify({ decision,reason })
         });
         await this.#send(sender,"Approval " + decision + ": " + id);
