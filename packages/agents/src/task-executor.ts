@@ -51,10 +51,12 @@ export class PlannedTaskExecutor implements TaskExecutor {
       const payload = event.payload as { stepId?: unknown; result?: unknown };
       if (typeof payload.stepId === "string") completedResults[payload.stepId] = payload.result;
     }
-    const results = await this.#coordinator.execute(
-      plan, signal, task.owner_id, completedResults,
-      (stepId, result, agentId) => this.#store.appendEvent(task.owner_id, task.id, "task.step_completed", { stepId, result }, agentId)
-    );
+    const results = await this.#coordinator.execute(plan,signal,task.owner_id,completedResults,{
+      onStarted:(stepId,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_started",{ stepId,executionId },agentId),
+      onCompleted:(stepId,result,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_completed",{ stepId,executionId,result },agentId),
+      onFailed:(stepId,agentId,executionId,errorType) => this.#store.appendEvent(task.owner_id,task.id,"task.step_failed",{ stepId,executionId,errorType },agentId),
+      onWaitingApproval:(stepId,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_waiting_approval",{ stepId,executionId },agentId)
+    });
     return { plan, results };
   }
 }
