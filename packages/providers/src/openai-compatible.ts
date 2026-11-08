@@ -28,13 +28,15 @@ export class OpenAICompatibleProvider {
 
   constructor(config: OpenAICompatibleConfig,quota: ProviderQuotaReservation) {
     if (!/^[a-z][a-z0-9-]{1,39}$/.test(config.id) || config.id === "nvidia-nim") throw new Error("Secondary provider ID must be a unique lowercase slug");
-    if (!config.apiKey.trim()) throw new Error("Secondary provider API key is required");
-    if (!config.model.trim() || config.model.length > 200) throw new Error("Secondary provider model ID is required");
-    const verifiedAt = Date.parse(config.freeTierVerifiedAt);
+    const apiKey = config.apiKey.trim();
+    const model = config.model.trim();
+    if (!apiKey) throw new Error("Secondary provider API key is required");
+    if (!model || model.length > 200) throw new Error("Secondary provider model ID is required");
+    const verifiedAt = Date.parse(config.freeTierVerifiedAt.trim());
     if (!Number.isFinite(verifiedAt) || Date.now()-verifiedAt > 30*24*60*60*1000 || verifiedAt > Date.now()+5*60*1000) {
       throw new Error("Secondary provider free-tier terms and quota must be verified within the last 30 days");
     }
-    const baseUrl = new URL(config.baseUrl);
+    const baseUrl = new URL(config.baseUrl.trim());
     const localHttp = baseUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(baseUrl.hostname);
     if (baseUrl.protocol !== "https:" && !localHttp) throw new Error("Secondary provider endpoint must use HTTPS (except loopback self-hosted endpoints)");
     if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash || !baseUrl.pathname.replace(/\/+$/,"").endsWith("/v1")) {
@@ -42,8 +44,8 @@ export class OpenAICompatibleProvider {
     }
     baseUrl.pathname = baseUrl.pathname.replace(/\/+$/,"") + "/";
     this.id = config.id;
-    this.model = config.model;
-    this.#apiKey = config.apiKey;
+    this.model = model;
+    this.#apiKey = apiKey;
     this.#baseUrl = baseUrl;
     this.#timeoutMs = config.timeoutMs ?? 45000;
     if (!Number.isInteger(this.#timeoutMs) || this.#timeoutMs < 1000 || this.#timeoutMs > 180000) throw new Error("Secondary provider timeout must be between 1000 and 180000 ms");
