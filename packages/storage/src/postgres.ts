@@ -78,6 +78,30 @@ export class PostgresTaskStore {
     finally { client.release(); }
   }
 
+  async checkSchema(): Promise<boolean> {
+    const result = await this.#pool.query<{ present: boolean }>("SELECT to_regclass('public.tasks') IS NOT NULL AS present");
+    return result.rows[0]?.present === true;
+  }
+
+  async get(ownerId: string, taskId: string): Promise<StoredTask | null> {
+    const result = await this.#pool.query<StoredTask>("SELECT * FROM tasks WHERE owner_id=$1 AND id=$2", [ownerId,taskId]);
+    return result.rows[0] ?? null;
+  }
+
+  async list(ownerId: string, limit = 50): Promise<StoredTask[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Task list limit must be between 1 and 100");
+    const result = await this.#pool.query<StoredTask>("SELECT * FROM tasks WHERE owner_id=$1 ORDER BY created_at DESC LIMIT $2", [ownerId,limit]);
+    return result.rows;
+  }
+
+  async events(ownerId: string, taskId: string): Promise<Array<{ id: number; event_type: string; payload: unknown; actor_id: string; created_at: Date }>> {
+    const result = await this.#pool.query(
+      "SELECT e.id,e.event_type,e.payload,e.actor_id,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=$1 AND t.id=$2 ORDER BY e.id ASC",
+      [ownerId,taskId]
+    );
+    return result.rows;
+  }
+
   async renewLease(taskId: string, workerId: string, leaseSeconds = 60): Promise<boolean> {
     if (!Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 3600) throw new Error("leaseSeconds must be between 5 and 3600");
     const result = await this.#pool.query(
