@@ -57,3 +57,16 @@ test("secondary adapter rejects stale free-tier verification and unsafe endpoint
   assert.throws(() => new OpenAICompatibleProvider({ ...config(),baseUrl:"http://api.example.test/v1" },{ reserve:async () => {} }),/must use HTTPS/);
   assert.throws(() => new OpenAICompatibleProvider({ ...config(),baseUrl:"https://api.example.test" },{ reserve:async () => {} }),/must end in \/v1/);
 });
+
+test("secondary adapter does not reserve quota when configured model is absent", async () => {
+  let reservations = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ data:[{ id:"different-model" }] }),{ status:200,headers:{ "content-type":"application/json" } });
+  try {
+    const provider = new OpenAICompatibleProvider(config(),{ reserve:async () => { reservations += 1; } });
+    await assert.rejects(() => provider.complete({ input:"hello",maxOutputTokens:10,estimatedCostInr:0 }),/not listed/);
+    assert.equal(reservations,0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
