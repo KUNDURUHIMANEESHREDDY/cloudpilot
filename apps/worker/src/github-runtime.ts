@@ -18,7 +18,9 @@ export function createGitHubRuntime(): { client: GitHubAppClient; gateway: ToolG
       appId: required("GITHUB_APP_ID"),
       installationId: required("GITHUB_APP_INSTALLATION_ID"),
       privateKeyPem: required("GITHUB_APP_PRIVATE_KEY"),
-      repositoryAllowlist: allowlist
+      repositoryAllowlist: allowlist,
+      ...(process.env.GITHUB_REPOSITORY_CREATE_TOKEN ? { repositoryCreationToken: process.env.GITHUB_REPOSITORY_CREATE_TOKEN } : {}),
+      ...(process.env.GITHUB_REPOSITORY_OWNER ? { repositoryOwner: process.env.GITHUB_REPOSITORY_OWNER } : {})
     });
     const gateway = new ToolGateway(databaseUrl, approvals);
     registerGitHubTools(gateway, client);
