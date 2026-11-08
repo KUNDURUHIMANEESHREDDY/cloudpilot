@@ -27,18 +27,19 @@ The implementation is in progress. The following states are evidence-based; see 
 |---|---|---|
 | 1. Architecture | Design documents and threat model exist | Formal architecture review and approval |
 | 2. Repository scaffolding | TypeScript monorepo, migrations and manual CI workflow exist | Reproducible lockfile, full build/test run and CI result |
-| 3. Orchestrator and memory | Durable tasks, worker leases, event log and full-text memory exist | Live PostgreSQL recovery tests, idempotency verification, vector/graph retrieval |
+| 3. Orchestrator and memory | Durable tasks, worker leases, event log, full-text memory, local embeddings and a relational knowledge graph exist | Live PostgreSQL recovery tests, idempotency verification, measured retrieval quality |
 | 4. Provider integration | NIM adapter, optional verified-compatible adapter, quotas, circuit breakers and health telemetry exist | Live zero-cost NIM configuration and a separately verified secondary provider |
-| 5. Multi-agent framework | DAG planning, specialist executors, approval gates and execution-reliability scoring exist | Dynamic agent creation/lifecycle, output-quality evaluation and live worker verification |
+| 5. Multi-agent framework | DAG planning, specialist and generic executors, approval gates, a shared tool gateway, execution-reliability scoring and a dynamic agent registry with lifecycle transitions exist | Live worker verification, dynamic agent execution and output-quality evaluation |
 | 6. GitHub engineering | GitHub App tools and repository operations exist; isolated Docker runner exists as a separate primitive | Wire sandbox into repository engineering, validate real test execution, activate GitHub App and deployment gates |
-| 7. Research intelligence | Research/evidence/scoring code exists | Live source credentials, provenance validation and daily recommendations |
+| 7. Research intelligence | Research/evidence/scoring code exists and evidence is persisted | Live source credentials, provenance validation and daily recommendations |
 | 8. 48-hour project generation | Scheduler and 90-point quality-gate code exist | Live schedule, validated project build, private repository creation and deployment |
-| 9. Self-evolution | Not implemented as an autonomous proposal/validation/rollout system | Build guarded self-improvement, regression validation, approval, rollout and rollback |
-| 10. Operations and channels | Channel code, Nginx ingress template, provider telemetry and encrypted backup scripts exist | Live Telegram/WhatsApp, deployed TLS ingress, scheduled backups, restore drill, alerts and recovery |
-| 11. Web dashboard | Intentionally deferred | Begin only after stages 1–10 pass their acceptance gates |
+| 9. Self-evolution | Durable health audit, guarded change-set validation, sandbox verification, approval-gated apply/rollback and CI status reading exist | A verified end-to-end proposal: sandboxed validation, approval, applied commit, passing CI and rollback |
+| 10. Operations and channels | Channel code with one shared command surface and durable notification dispatch, loopback/Nginx ingress, provider telemetry, encrypted backup scripts, incident handling, operations monitoring and approval-gated deployment rollback exist | Live Telegram/WhatsApp/local delivery, deployed TLS ingress, scheduled backups, restore drill, alerts and recovery |
+| 11. Web dashboard | Embedded dependency-free control centre with a per-request CSP nonce, served from the control plane, exists and parses/executes cleanly | A live authenticated data view against a provisioned database |
 
 - [x] Target repository confirmed: `KUNDURUHIMANEESHREDDY/cloudpilot` (private).
 - [x] Single-branch policy recorded: `main` only.
-- [ ] No stage is yet certified complete end to end.
+- [x] Organisation layer implemented: dynamic workforce lifecycle, self-evolution, deployment gates, notification dispatch, incident handling and control-plane read/write surface.
+- [ ] No stage is yet certified complete end to end: every remaining gate depends on credentials or a live database that are not present on this machine.
 
 A checked item means evidence exists in the repository; it must not be inferred from a plan alone.

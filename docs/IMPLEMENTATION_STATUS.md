@@ -8,7 +8,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 |---|---:|---:|---|
 | Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
-| TypeScript monorepo, compiled ESM services and migration runner | Yes | Full local build passed on Windows with Node 26.11.1 and pnpm 10.0.0; 43/43 unit tests passed. GitHub Actions run #42502879989 did not start any job steps because GitHub reported failed recent account payments or a spending-limit restriction | Build and unit tests verified locally; hosted CI blocked externally |
+| TypeScript monorepo, compiled ESM services and migration runner | Yes | Full local build passed on Windows with Node 26.11.1 and pnpm 10.0.0; 58/58 unit tests passed. GitHub Actions run #42502879989 did not start any job steps because GitHub reported failed recent account payments or a spending-limit restriction | Build and unit tests verified locally; hosted CI blocked externally |
 | Reproducible dependency lockfile | Yes: `pnpm-lock.yaml` committed | Generated with pnpm 10.0.0; `pnpm install --frozen-lockfile --ignore-scripts` passed locally | Verified and committed |
 | Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, NIM model discovery, database migration/owner bootstrap and health-check installer; installer/runbook aligned to pnpm 10.0.0 | Connected remote device is Windows 11. WSL Ubuntu 26.04 is present but has no Linux Node/pnpm/PostgreSQL client; Docker Desktop daemon is stopped. No production database/NIM credentials or separate always-on Linux host are configured | Prepared; production installation blocked |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
@@ -16,7 +16,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Full local suite passed, including planner capability-grant validation, DAG ordering, resume behavior and lifecycle event tests; no live worker run | Code and unit tests verified locally; runtime unverified |
 | Owner approvals, exact action binding, single-use consumption and worker resume | Yes | No live database/API run | Implemented, unverified |
 | Capability-scoped tool gateway and audit records | Yes | No live tool calls | Implemented, unverified |
-| Persistent owner memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
+| Persistent owner memory and full-text search | Yes: local dependency-free 256-dimension feature-hashing embeddings stored in `memory_embeddings`, cosine retrieval in application code, and a relational knowledge graph (`memory_entities`, `memory_entity_links`) for durable facts and relationships | Memory search/write is registered through the shared tool gateway in tests; no live database, so retrieval quality and graph correctness are unverified | Implemented, unverified |
 | NVIDIA NIM adapter, model discovery and monthly INR 0 quota guard | Yes | No NIM credentials or verified account entitlement | Code implemented, not activated |
 | Provider failover | Router includes sequential no-cost fallback, per-provider circuit breaker, cooldown, half-open recovery and persisted provider-health observations; optional generic OpenAI-compatible secondary adapter is available | Seven router tests, four secondary-adapter tests and strict isolated type-check passed locally; only NIM is configured by default, secondary provider credentials/free-tier attestation are absent; full worker runtime not tested | Partial; adapter and resilience logic implemented, cross-provider runtime pending |
 | GitHub App authentication and private repository allowlist | Yes | No App credentials or installation permissions | Code implemented, not activated |
@@ -29,23 +29,26 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Project specification quality gate (90+, private, INR 0) | Yes | Full local suite passed, including the private-repository and zero-monthly-cost gate tests; no live project-generation run | Code and unit tests verified locally; runtime unverified |
 | Innovation agent and private project scaffold pipeline | Yes | Requires NIM, Tavily, GitHub App and repository-creation credentials; generated code is not yet executed in a sandbox | Partial, not activated |
 | Agent performance evaluation | Yes: per-step start/completion/failure/approval-wait events; 30-day success-rate, successful latency, open-attempt and confidence metrics | No live worker run; no agent output-quality benchmark or automated remediation | Partial; telemetry and scoring implemented |
-| Dynamic agent creation and lifecycle management | No | — | Not implemented |
-| Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
-| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; encrypted PostgreSQL backup and guarded restore scripts are committed | Backup/restore shell flow checked with fake CLI tools only; no live database restore drill, scheduled backup, alert delivery or incident automation | Partial; monitoring and backup tooling foundation only |
-| Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | Two shared approval-header regression tests passed locally; no bot token configured for this repository's worker or live control-plane run; separate AppDeploy credentials are not connected to this runtime | Implemented, unverified |
-| WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, task/approval commands | Two shared approval-header regression tests passed locally; no live webhook or Business Cloud API run | Implemented, unverified |
-| Local and authenticated secure public ingress | Loopback-bound control plane and WhatsApp webhook defaults; Nginx TLS reverse-proxy template with API/webhook rate limits and health-path restrictions | Nginx template syntax tested locally with temporary certificate; real domain, certificate, firewall and public host not configured | Ingress template validated; live runtime pending |
-| Web dashboard | Intentionally deferred | — | Stage 11 |
+| Dynamic agent creation and lifecycle management | Yes: durable `agents` registry with dynamic departments, least-privilege capability allowlists, safe automatic transitions (promotion, quarantine, disable) and approval-gated restoration/retirement | Registry and lifecycle unit-tested locally; no live worker or database run, so no dynamic agent has executed | Implemented, unverified |
+| Self-evolution, sandboxed changes and rollback | Yes: 30-day measured health audit, schema-validated change sets confined to application/package/docs/test/migration paths, sandbox verification before apply, approval-gated apply and rollback, persisted commits and CI status | Five focused evolution schema/validation tests plus the full 58-test suite passed locally; no sandbox image, GitHub App token or database, so no proposal has been validated or applied | Implemented, unverified |
+| Deployment dispatch, status and approval-gated rollback | Yes: digest-independent workflow re-dispatch pinned to a full 40-character commit SHA and environment input, workflow-run status reconciliation, and rollback that re-dispatches the last successful commit | Four deployment tests passed locally; no live GitHub Actions run | Implemented, unverified |
+| Organisation cycle, notifications and incident handling | Yes: idempotent organisation cycle (operations findings, safe lifecycle transitions, security audit, condition-driven enqueues), durable notifications with surface-scoped claims and backoff, incident analysis with severity/status handling and owner ack for the local channel | Cycle idempotency, failure and enqueue tests plus notification dispatch tests passed locally; no live delivery through Telegram, WhatsApp or local surface | Implemented, unverified |
+| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; `OperationsMonitor` snapshots task status, stale leases, queue age, deployments and notifications; encrypted PostgreSQL backup and guarded restore scripts are committed | Backup/restore shell flow checked with fake CLI tools only; no live database restore drill, scheduled backup, or alert delivery | Partial; monitoring and backup tooling foundation only |
+| Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, shared `ControlSurface` commands (/status /org /tasks /approvals /approve /reject /incidents /deployments /projects /reports /notifications) and notification dispatch for its own channel | Two shared approval-header regression tests passed locally; no bot token configured for this repository's worker or live control-plane run; separate AppDeploy credentials are not connected to this runtime | Implemented, unverified |
+| WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, the same shared command surface and notification dispatch | Two shared approval-header regression tests passed locally; no live webhook or Business Cloud API run | Implemented, unverified |
+| Local and authenticated secure public ingress | Loopback-bound control plane and WhatsApp webhook defaults; Nginx TLS reverse-proxy template with API/webhook rate limits and health-path restrictions; the local channel is pull-based and only marked delivered after an authenticated owner ack | Nginx template syntax tested locally with temporary certificate; real domain, certificate, firewall and public host not configured | Ingress template validated; live runtime pending |
+| Web dashboard | Yes: embedded dependency-free control centre served by the control plane at `/` and `/dashboard`, per-request CSP nonce, session-stored bearer token, separate approval credential field and decision buttons | Page served locally: HTTP 200, no nonce placeholder or template leakage remained, the inline script parses cleanly under `node --check`, Unlock executes under the strict CSP and the browser requests the exact `/v1` endpoints. All `/v1` reads returned 500 because no PostgreSQL instance is available locally, so no live data view is verified | Implemented; live data view unverified |
 
 ## Verification performed in the current build session
 
 - Cloned the private repository using a single-branch clone; the checkout contains only `main`.
 - Generated and committed `pnpm-lock.yaml` with the repository-pinned pnpm 10.0.0.
 - `pnpm install --frozen-lockfile --ignore-scripts` passed locally.
-- Full `pnpm test` passed locally: TypeScript project build succeeded and all 43/43 unit tests passed.
+- Full `pnpm test` passed locally: TypeScript project build succeeded and all 58/58 unit tests passed.
+- Verified the control centre locally over loopback: `GET /` returned HTTP 200 with a per-request Content-Security-Policy nonce, no `__NONCE__` placeholder or template-expression leakage remained in the response, the extracted inline script passed `node --check`, and Unlock executed the script under the strict CSP with the browser then requesting the documented `/v1` endpoints. Those endpoints returned HTTP 500 because no PostgreSQL instance is listening locally.
 - `node --check infra/scripts/worker-bootstrap.mjs` passed.
 - GitHub Actions run #42502879989 did not allocate a runner or execute a step. Its check annotation explicitly reports recent account payment failure or a spending-limit restriction. The workflow is not marked green, and no billing limit was raised.
-- Not verified: clean Linux shell-script execution on a supported worker, real PostgreSQL migrations, a live Docker daemon/image execution, NVIDIA NIM or secondary-provider calls, GitHub App operations, Telegram/WhatsApp delivery, scheduled backups, or production deployment. The Linux installer remains unrun.
+- Not verified: clean Linux shell-script execution on a supported worker, real PostgreSQL migrations, a live Docker daemon/image execution, NVIDIA NIM or secondary-provider calls, GitHub App operations, Telegram/WhatsApp delivery, scheduled backups, or production deployment. Docker Desktop is installed but its daemon is stopped and no PostgreSQL service is registered on this machine, so no database-backed endpoint, migration or authenticated dashboard view could be exercised. The Linux installer remains unrun.
 
 ## External inputs required
 
@@ -62,6 +65,8 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 - A dedicated durable backup directory/volume, PostgreSQL client tools, the `age` utility and an offline age private identity for restore drills.
 - A domain, DNS, TLS certificate and host firewall/Nginx configuration for public ingress.
 
+Also required by the code already committed: a digest-pinned, pre-pulled sandbox image (the runner uses `--pull=never`, so the image must exist on the Docker host), a `.github/workflows/cloudpilot-deploy.yml` workflow accepting the `environment` and `commit_sha` `workflow_dispatch` inputs, and `CLOUDPILOT_OWNER_ID` plus `CLOUDPILOT_CYCLE_INTERVAL_MS` for the scheduler and both channel transports.
+
 Never put secret values in this ledger or Git history.
 
 ## Current operational safeguards
@@ -73,15 +78,20 @@ Never put secret values in this ledger or Git history.
 - The CloudPilot repository itself is main-only. The GitHub adapter rejects branch creation, PR creation and PR merging against CloudPilot.
 - Sensitive CloudPilot main-branch writes, PR merges, deployments, destructive operations and permission changes are approval-gated.
 - Project generation is not marked tested: the current innovation executor creates a documented private scaffold and CI workflow, but does not execute generated code in an isolated sandbox.
+- Every agent shares one `ToolGateway`, so audit records, capability grants, approvals and secret screening are single-sourced. An agent whose capability grant is not fully registered is dropped from the executable workforce catalogue rather than executed with reduced permissions.
+- Self-evolution changes are confined to application, package, documentation, test and migration paths; dependency manifests, lockfiles, CI permissions, credential files, key material and parent-directory traversal are rejected, each change set is schema- and secret-screened, and the workspace must pass the isolated sandbox verification before the change can be applied. Apply and rollback both require a fresh owner approval.
+- Deployment dispatch and rollback are always approval-gated, are pinned to a full 40-character commit SHA plus an explicit environment input, and rollback re-dispatches the last previously successful commit for the same repository and environment.
+- Owner notifications are claimed with row locks per channel surface, so the same alert is delivered exactly once, while the local surface is pull-based and is only marked delivered after an authenticated owner acknowledgement.
+- The web dashboard is served from the control plane with a per-request CSP nonce, has no build step and no third-party runtime, never holds a credential beyond session storage, and can only mutate state through the documented approval-gated endpoints.
 
 ## Remaining implementation priorities
 
-1. Restore GitHub Actions execution without increasing the ₹0 spending limit; the full build and 43 unit tests now pass locally, but hosted CI has not run because of the account-level billing restriction.
-2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
+1. Restore GitHub Actions execution without increasing the ₹0 spending limit; the full build and 58 unit tests now pass locally, but hosted CI has not run because of the account-level billing restriction.
+2. Provision a real PostgreSQL instance, run migrations, and exercise task recovery, approval resume, quota guards, memory retrieval, agent lifecycle and the authenticated dashboard against live data.
 3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
-4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
-5. Add vector memory, knowledge graph, dynamic agent lifecycle and output-quality evaluation beyond execution reliability metrics.
-6. Complete daily intelligence, 48-hour project generation, repository validation and deployment gates.
-7. Schedule encrypted backups on a durable host, complete an isolated restore drill, then implement alert delivery, incident automation and self-evolution with rollback.
-8. Implement Telegram, WhatsApp, secure local/public ingress.
-9. Build the complete web dashboard last.
+4. Wire the isolated Docker runner into repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host and verify a real self-evolution proposal end to end.
+5. Verify dynamic agent execution and measure output-quality beyond execution-reliability metrics.
+6. Verify daily intelligence, 48-hour project generation, repository validation and deployment dispatch against live GitHub Actions runs.
+7. Schedule encrypted backups on a durable host, complete an isolated restore drill, then verify alert delivery and incident automation.
+8. Activate and verify Telegram, WhatsApp and local channel delivery, including approval notification routing.
+9. Build and deploy the documented TLS ingress, then confirm the dashboard over the real public endpoint.

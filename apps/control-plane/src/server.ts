@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { PostgresTaskStore } from "../../../packages/storage/src/postgres.js";
 import { MemoryStore } from "../../../packages/storage/src/memory.js";
 import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
@@ -7,6 +7,7 @@ import { OrganizationStore } from "../../../packages/storage/src/organization.js
 import { IntelligenceStore } from "../../../packages/storage/src/intelligence.js";
 import { AgentRegistry } from "../../../packages/agents/src/dynamic-registry.js";
 import { assertNoLikelySecrets } from "../../../packages/security/src/secrets.js";
+import { DASHBOARD_HTML, DASHBOARD_NONCE_PLACEHOLDER } from "./dashboard.js";
 
 class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -111,6 +112,19 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       const ready = await tasks.checkSchema();
       send(response, ready ? 200 : 503, { service:"cloudpilot-control-plane",scope:"database-schema",status:ready?"ready":"not_ready",database:ready?"connected":"schema_missing" });
     } catch { send(response,503,{service:"cloudpilot-control-plane",scope:"database-schema",status:"not_ready",database:"unavailable"}); }
+    return;
+  }
+  if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/dashboard")) {
+    const nonce = randomBytes(18).toString("base64");
+    const html = DASHBOARD_HTML.replaceAll(DASHBOARD_NONCE_PLACEHOLDER,nonce);
+    response.writeHead(200,{
+      "content-type":"text/html; charset=utf-8",
+      "cache-control":"no-store",
+      "x-content-type-options":"nosniff",
+      "referrer-policy":"no-referrer",
+      "content-security-policy":"default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    });
+    response.end(html);
     return;
   }
   if (!url.pathname.startsWith("/v1/")) { send(response, 404, { error: "not_found" }); return; }
