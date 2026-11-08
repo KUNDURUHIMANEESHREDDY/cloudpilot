@@ -1,4 +1,4 @@
-import type { OpportunityScore } from "../intelligence/src/opportunity-scoring.js";
+import type { OpportunityScore } from "../../intelligence/src/opportunity-scoring.js";
 
 export interface ProjectSpecification {
   name: string;

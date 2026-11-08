@@ -26,14 +26,14 @@ export function registerResearchTools(gateway: ToolGateway, search: TavilySearch
     resource: (input) => "project-quality:" + input.specification.name,
     action: (): Action => ({ kind: "local_computation", estimatedCostInr: 0 }),
     risk: (): RiskLevel => "low",
-    execute: (input) => evaluateProjectQuality(input.specification,input.opportunity)
+    execute: async (input) => evaluateProjectQuality(input.specification,input.opportunity)
   });
   gateway.register<{ candidate: CandidateInput; asOf?: string }, unknown>({
     capability: "opportunity.score",
     resource: (input) => "opportunity:" + input.candidate.id,
     action: (): Action => ({ kind: "local_computation", estimatedCostInr: 0 }),
     risk: (): RiskLevel => "low",
-    execute: (input, context) => {
+    execute: async (input, context) => {
       if (!context.taskId) throw new Error("Opportunity scoring must be scoped to a task");
       const { evidenceUrls, ...candidate } = input.candidate;
       const evidenceItems = evidence.resolve(context.taskId,evidenceUrls);

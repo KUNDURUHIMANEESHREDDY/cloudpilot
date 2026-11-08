@@ -10,15 +10,19 @@ class ApiError extends Error {
 }
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 8787);
-const databaseUrl = process.env.DATABASE_URL;
-const apiToken = process.env.CONTROL_PLANE_API_TOKEN;
-const approvalToken = process.env.CONTROL_PLANE_APPROVAL_TOKEN;
-const ownerId = process.env.CLOUDPILOT_OWNER_ID;
+function requiredEnvironment(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(name + " is required");
+  return value;
+}
+const databaseUrl = requiredEnvironment("DATABASE_URL");
+const apiToken = requiredEnvironment("CONTROL_PLANE_API_TOKEN");
+const approvalToken = requiredEnvironment("CONTROL_PLANE_APPROVAL_TOKEN");
+const ownerId = requiredEnvironment("CLOUDPILOT_OWNER_ID");
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be an integer between 1 and 65535");
-if (!databaseUrl) throw new Error("DATABASE_URL is required; CloudPilot will not start without durable storage");
-if (!apiToken || apiToken.length < 32) throw new Error("CONTROL_PLANE_API_TOKEN must be a random secret of at least 32 characters");
-if (!approvalToken || approvalToken.length < 32) throw new Error("CONTROL_PLANE_APPROVAL_TOKEN must be a separate random secret of at least 32 characters");
-if (!ownerId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerId)) throw new Error("CLOUDPILOT_OWNER_ID must be set from the owner bootstrap command");
+if (apiToken.length < 32) throw new Error("CONTROL_PLANE_API_TOKEN must be a random secret of at least 32 characters");
+if (approvalToken.length < 32) throw new Error("CONTROL_PLANE_APPROVAL_TOKEN must be a separate random secret of at least 32 characters");
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ownerId)) throw new Error("CLOUDPILOT_OWNER_ID must be set from the owner bootstrap command");
 
 const tasks = new PostgresTaskStore(databaseUrl);
 const memory = new MemoryStore(databaseUrl);

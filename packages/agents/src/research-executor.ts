@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
+import { registrableDomain } from "../../intelligence/src/opportunity-scoring.js";
 
 interface SearchOutput {
   provider: "tavily";

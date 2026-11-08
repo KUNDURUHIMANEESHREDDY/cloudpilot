@@ -36,8 +36,8 @@ export class GitHubAppClient {
   readonly #installationId: string;
   readonly #privateKey: string;
   readonly #allowedRepos: Set<string>;
-  readonly #repositoryCreationToken?: string;
-  readonly #repositoryOwner?: string;
+  readonly #repositoryCreationToken: string | undefined;
+  readonly #repositoryOwner: string | undefined;
   readonly #tokens = new Map<string, CachedToken>();
 
   constructor(config: GitHubAppConfig) {

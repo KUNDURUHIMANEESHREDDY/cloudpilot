@@ -12,7 +12,7 @@ const ownerId = "00000000-0000-4000-8000-000000000001";
 test("planner accepts a valid dependency graph within specialist grants", () => {
   const plan = validatePlan("task-1", { version: 1, steps: [
     step("research", "product-researcher", ["research.search"]),
-    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+    step("synthesis", "innovation-architect", ["project.quality.evaluate"], ["research"])
   ] }, "unit-test", "test-model");
   assert.equal(plan.steps.length, 2);
   assert.deepEqual(plan.steps[1].dependsOn, ["research"]);
@@ -25,7 +25,7 @@ test("planner rejects capabilities not granted to the selected agent", () => {
 test("planner rejects cycles and unknown dependencies", () => {
   assert.throws(() => validatePlan("task-1", { version: 1, steps: [
     step("a", "product-researcher", ["research.search"], ["b"]),
-    step("b", "innovation-architect", ["idea.synthesize"], ["a"])
+    step("b", "innovation-architect", ["project.quality.evaluate"], ["a"])
   ] }, "unit-test", "test-model"), /cycle/);
   assert.throws(() => validatePlan("task-1", { version: 1, steps: [
     step("a", "product-researcher", ["research.search"], ["missing"])
@@ -44,7 +44,7 @@ test("coordinator executes dependencies before dependent agents", async () => {
   ]);
   const plan = validatePlan("task-2", { version: 1, steps: [
     step("research", "product-researcher", ["research.search"]),
-    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+    step("synthesis", "innovation-architect", ["project.quality.evaluate"], ["research"])
   ] }, "unit-test", "test-model");
   const result = await coordinator.execute(plan, new AbortController().signal, ownerId);
   assert.deepEqual(order, ["research", "synthesis"]);
@@ -65,7 +65,7 @@ test("coordinator resumes already completed DAG nodes", async () => {
   ]);
   const plan = validatePlan("task-4", { version: 1, steps: [
     step("research", "product-researcher", ["research.search"]),
-    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+    step("synthesis", "innovation-architect", ["project.quality.evaluate"], ["research"])
   ] }, "unit-test", "test-model");
   const result = await coordinator.execute(plan, new AbortController().signal, ownerId, { research: { evidence: 4 } });
   assert.equal(called, false);
