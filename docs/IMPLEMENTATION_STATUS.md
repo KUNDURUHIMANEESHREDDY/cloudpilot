@@ -4,49 +4,64 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 
 | Capability | Code present | Runtime verified | Status |
 |---|---:|---:|---|
-| Private repository / single main branch | Yes | GitHub repository metadata checked | Confirmed |
-| Architecture, threat model, data model and roadmap | Yes | Design review pending | Drafted |
-| TypeScript monorepo, build scripts and CI workflow | Yes | GitHub Actions jobs have not reached a runner; local build not executed | Unverified |
-| INR 0 policy and fail-closed inference guard | Yes | Unit tests committed; CI not executed | Unverified |
-| PostgreSQL schema, migration/bootstrap scripts and task/event store | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
-| Lease-based worker, retries, department routing and persisted plan/step recovery | Yes | No live database or worker run | Implemented, unverified |
-| Owner-scoped memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
-| Approval lifecycle, step-up decision, exact action hash and worker resume | Yes | No live database/API run | Implemented, unverified |
+| Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
+| Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
+| TypeScript monorepo, compiled ESM services and migration runner | Yes | CI has no assigned runner; local build not executed | Unverified |
+| PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
+| Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
+| Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Tests committed; CI not executed | Implemented, unverified |
+| Owner approvals, exact action binding, single-use consumption and worker resume | Yes | No live database/API run | Implemented, unverified |
 | Capability-scoped tool gateway and audit records | Yes | No live tool calls | Implemented, unverified |
-| NVIDIA NIM adapter, model discovery and persistent free-quota guard | Yes | No NIM credentials or verified account quota | Code implemented, not activated |
-| Provider failover router | Yes | Only NIM adapter currently wired; no second no-cost adapter | Partial |
-| Multi-agent planner, DAG coordinator and role catalogue | Yes | Unit tests committed; no live provider/worker run | Implemented, unverified |
-| Real operations agent | Yes | No live database run | Read-only executor implemented, unverified |
-| GitHub App auth, repo allowlist, issue/file/PR/review/guarded merge tools | Yes | No GitHub App credentials or installation permissions | Code implemented, not activated |
-| Isolated coding workspace, secure test runner and full CI-driven engineering loop | No | — | Not implemented |
-| Dynamic agent creation, evaluation and lifecycle management | No | — | Not implemented |
-| Trend discovery, competitor research and daily recommendations | No | — | Not implemented |
-| 48-hour project generation with 90/100 evidence-based gate | No | — | Not implemented |
+| Persistent owner memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
+| NVIDIA NIM adapter, model discovery and monthly INR 0 quota guard | Yes | No NIM credentials or verified account entitlement | Code implemented, not activated |
+| Provider failover | Router exists | Only NIM adapter wired; no second verified no-cost provider | Partial |
+| GitHub App authentication and private repository allowlist | Yes | No App credentials or installation permissions | Code implemented, not activated |
+| GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
+| Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
+| Isolated coding workspace and secure test runner | No | — | Not implemented |
+| GitHub Actions execution | Workflow committed | Jobs have no assigned runner and no steps have run | Blocked/unverified |
+| Tavily web search, evidence registry, citation validation and 90-point opportunity scoring | Yes | Requires free-plan API key and confirmed PAYG-disabled setting | Code implemented, not activated |
+| Daily intelligence and 48-hour durable scheduler | Yes | Scheduler not deployed; intelligence requires Tavily; innovation requires GitHub repo creation token | Implemented, unverified |
+| Project specification quality gate (90+, private, INR 0) | Yes | Unit tests committed; CI not executed | Implemented, unverified |
+| Innovation agent and private project scaffold pipeline | Yes | Requires NIM, Tavily, GitHub App and repository-creation credentials; generated code is not yet executed in a sandbox | Partial, not activated |
+| Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
-| Monitoring, scheduled jobs, backup/restore and incident automation | Partial design | — | Not implemented |
+| Monitoring, backups, incident automation and provider failover | Partial design/read-only operations executor | No live infrastructure | Not implemented |
 | Telegram control channel in this repository | No | Existing deployment credentials are not evidence of this repo's integration | Not implemented |
 | WhatsApp Business Cloud API | No | — | Not implemented |
-| Local and authenticated secure public ingress | Partial local API | Not deployed; public TLS/auth gateway not configured | Partial |
+| Local and authenticated secure public ingress | Partial local API | Not deployed; TLS/public gateway not configured | Partial |
 | Web dashboard | Intentionally deferred | — | Stage 11 |
 
 ## External inputs required
 
-- Persistent PostgreSQL connection string and a verified database host.
-- NVIDIA NIM API key, model ID and current account-specific no-cost request/token quotas.
-- GitHub App ID, installation ID, private key and least-privilege permissions.
+- Persistent PostgreSQL connection string and database owner bootstrap.
+- NVIDIA NIM API key, model ID and current account-specific no-cost entitlement/quotas.
+- GitHub App ID, installation ID, private key, least-privilege repository permissions and installation access to newly created repositories.
+- GitHub App user access token with **Repository creation: write** permission, plus the expected GitHub owner. This token is used only for creating private repositories; it currently requires manual renewal when expired.
+- Tavily free Researcher API key and confirmation that Pay As You Go is disabled.
 - WhatsApp Business Cloud API app/phone-number credentials and webhook configuration.
 - Deployment target with verified free-tier quotas, persistent storage, networking and always-on worker support.
 
 Never put secret values in this ledger or Git history.
 
-## Next implementation priorities
+## Current operational safeguards
 
-1. Run and repair CI/build against the actual toolchain.
-2. Verify PostgreSQL migration, task lifecycle, approval resume and memory behavior with integration tests.
-3. Activate the NVIDIA NIM adapter only after free entitlement and quotas are verified.
-4. Activate GitHub App tools and add isolated workspace/test execution.
-5. Implement research, opportunity scoring and daily recommendations.
-6. Implement the 48-hour project-generation pipeline.
-7. Implement agent lifecycle management and self-evolution.
-8. Implement operations, schedules, Telegram and WhatsApp.
-9. Build the web dashboard last.
+- No paid-provider fallback.
+- NIM inference is blocked unless the no-cost entitlement and monthly caps are configured.
+- Tavily uses Basic Search only, with an internal cap of 800 credits/month against its documented 1,000-credit free allowance. The worker requires an operator attestation that PAYG is disabled.
+- New project repositories are private by default and deterministically named per task.
+- The CloudPilot repository itself is main-only. The GitHub adapter rejects branch creation, PR creation and PR merging against CloudPilot.
+- Sensitive CloudPilot main-branch writes, PR merges, deployments, destructive operations and permission changes are approval-gated.
+- Project generation is not marked tested: the current innovation executor creates a documented private scaffold and CI workflow, but does not execute generated code in an isolated sandbox.
+
+## Remaining implementation priorities
+
+1. Get a GitHub Actions runner assigned and repair every TypeScript/build/test failure.
+2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
+3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
+4. Build an isolated, resource-limited coding/test workspace and CI-driven engineering loop.
+5. Add vector memory, knowledge graph, dynamic agent lifecycle and independent agent evaluation.
+6. Complete daily intelligence, 48-hour project generation, repository validation and deployment gates.
+7. Implement self-evolution with rollback, full monitoring, backups and recovery.
+8. Implement Telegram, WhatsApp, secure local/public ingress.
+9. Build the complete web dashboard last.
