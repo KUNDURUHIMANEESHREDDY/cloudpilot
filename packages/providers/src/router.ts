@@ -11,10 +11,18 @@ export interface ProviderCircuitSnapshot {
   consecutiveFailures: number;
   retryAt: number | null;
 }
+export interface ProviderHealthEvent {
+  provider: string;
+  model: string;
+  status: "healthy" | "degraded" | "unavailable";
+  latencyMs: number;
+  failureReason?: string;
+}
 export interface ProviderRouterOptions {
   failureThreshold?: number;
   cooldownMs?: number;
   now?: () => number;
+  onHealth?: (event: ProviderHealthEvent) => Promise<void>;
 }
 interface CircuitState {
   consecutiveFailures: number;
@@ -30,6 +38,7 @@ export class ProviderRouter {
   readonly #failureThreshold: number;
   readonly #cooldownMs: number;
   readonly #now: () => number;
+  readonly #onHealth: ((event: ProviderHealthEvent) => Promise<void>) | undefined;
 
   constructor(providers: readonly ZeroCostProvider[],options: ProviderRouterOptions = {}) {
     this.#providers = [...providers];
@@ -38,6 +47,7 @@ export class ProviderRouter {
     this.#failureThreshold = options.failureThreshold ?? 3;
     this.#cooldownMs = options.cooldownMs ?? 30000;
     this.#now = options.now ?? Date.now;
+    this.#onHealth = options.onHealth;
     if (!Number.isInteger(this.#failureThreshold) || this.#failureThreshold < 1 || this.#failureThreshold > 20) throw new Error("failureThreshold must be between 1 and 20");
     if (!Number.isInteger(this.#cooldownMs) || this.#cooldownMs < 1000 || this.#cooldownMs > 15 * 60 * 1000) throw new Error("cooldownMs must be between 1000 ms and 15 minutes");
     for (const provider of this.#providers) {
@@ -58,6 +68,11 @@ export class ProviderRouter {
         retryAt: state.openUntil
       };
     });
+  }
+
+  async #recordHealth(event: ProviderHealthEvent): Promise<void> {
+    try { await this.#onHealth?.(event); }
+    catch { process.stderr.write(JSON.stringify({ event: "provider_health_persist_failed", provider: event.provider }) + "\\n"); }
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
@@ -83,6 +98,7 @@ export class ProviderRouter {
         halfOpenProbe = true;
       }
       const attemptEpoch = state.epoch;
+      const attemptStartedAt = this.#now();
       try {
         const response = await provider.complete(request);
         if (state.epoch === attemptEpoch) {
@@ -90,6 +106,7 @@ export class ProviderRouter {
           state.openUntil = null;
           state.halfOpenInFlight = false;
         }
+        await this.#recordHealth({ provider:provider.id,model:response.model,status:"healthy",latencyMs:Math.max(0,Math.round(this.#now()-attemptStartedAt)) });
         return response;
       } catch (error) {
         if (state.epoch === attemptEpoch) {
@@ -100,6 +117,7 @@ export class ProviderRouter {
             state.epoch += 1;
           }
         }
+        await this.#recordHealth({ provider:provider.id,model:request.model ?? "provider-default",status:state.openUntil !== null && state.openUntil > this.#now() ? "unavailable" : "degraded",latencyMs:Math.max(0,Math.round(this.#now()-attemptStartedAt)),failureReason:"provider_request_failed" });
         failures.push(provider.id + ": " + (error instanceof Error ? error.message : String(error)));
       }
     }
