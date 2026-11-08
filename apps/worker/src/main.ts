@@ -7,6 +7,7 @@ import { createProviderRuntime } from "./provider-runtime.js";
 import { createGitHubRuntime } from "./github-runtime.js";
 import { createResearchRuntime } from "./research-runtime.js";
 import { ResearchAgentExecutor } from "../../../packages/agents/src/research-executor.js";
+import { InnovationAgentExecutor } from "../../../packages/agents/src/innovation-executor.js";
 import type { AgentExecutor } from "../../../packages/agents/src/coordinator.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -49,6 +50,9 @@ try {
     researchRuntime = createResearchRuntime();
     executors.push(new ResearchAgentExecutor(providerRuntime.router,researchRuntime.gateway));
   }
+  if (researchRuntime && githubRuntime && process.env.GITHUB_REPOSITORY_CREATE_TOKEN?.trim()) {
+    executors.push(new InnovationAgentExecutor(providerRuntime.router,researchRuntime.gateway,githubRuntime.gateway));
+  }
   const executor = new PlannedTaskExecutor({ store, providers: providerRuntime.router, executors, globalConcurrency: 6 });
   const worker = new TaskWorker(store, executor, {
     workerId: process.env.CLOUDPILOT_WORKER_ID?.trim() || "cloudpilot-worker-" + process.pid,
@@ -56,7 +60,7 @@ try {
     idlePollMs: 1500,
     retryDelaySeconds: 45
   });
-  process.stdout.write(JSON.stringify({ event: "worker_started", departments: executor.supportedDepartments, githubEnabled: Boolean(githubRuntime), researchEnabled: Boolean(researchRuntime) }) + "\n");
+  process.stdout.write(JSON.stringify({ event: "worker_started", departments: executor.supportedDepartments, githubEnabled: Boolean(githubRuntime), researchEnabled: Boolean(researchRuntime), innovationEnabled: Boolean(researchRuntime && githubRuntime && process.env.GITHUB_REPOSITORY_CREATE_TOKEN?.trim()) }) + "\n");
   await worker.run(controller.signal);
 } catch (error) {
   process.stderr.write(JSON.stringify({ event: "worker_stopped_with_error", message: error instanceof Error ? error.message : "unknown" }) + "\n");
