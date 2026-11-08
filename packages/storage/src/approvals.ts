@@ -28,6 +28,15 @@ export class ApprovalStore {
   }
   async close(): Promise<void> { await this.#pool.end(); }
 
+  async listPending(ownerId: string, limit = 50): Promise<Array<{ id: string; task_id: string | null; action: unknown; expires_at: Date; created_at: Date }>> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Approval list limit must be between 1 and 100");
+    const result = await this.#pool.query(
+      "SELECT id,task_id,action,expires_at,created_at FROM approvals WHERE owner_id=$1 AND status='pending' AND expires_at>now() ORDER BY created_at ASC LIMIT $2",
+      [ownerId,limit]
+    );
+    return result.rows;
+  }
+
   async request(input: { ownerId: string; taskId?: string; action: unknown; requestedBy: string; ttlSeconds?: number }): Promise<ApprovalRecord> {
     const ttl = input.ttlSeconds ?? 900;
     if (!Number.isInteger(ttl) || ttl < 30 || ttl > 86400) throw new Error("Approval TTL must be between 30 and 86400 seconds");
