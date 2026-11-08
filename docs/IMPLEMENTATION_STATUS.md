@@ -28,7 +28,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
 | Monitoring, backups, incident automation and provider failover | Partial design/read-only operations executor | No live infrastructure | Not implemented |
 | Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token or live control-plane run | Implemented, unverified |
-| WhatsApp Business Cloud API | No | — | Not implemented |
+| WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, task/approval commands | No live webhook or Business Cloud API run | Implemented, unverified |
 | Local and authenticated secure public ingress | Partial local API | Not deployed; TLS/public gateway not configured | Partial |
 | Web dashboard | Intentionally deferred | — | Stage 11 |
 
