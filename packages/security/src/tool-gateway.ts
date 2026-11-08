@@ -82,6 +82,19 @@ export class ToolGateway {
     const taskId = request.taskId ?? null;
     const approvalId = request.approvalId ?? null;
     if (approvalId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)) throw new Error("approvalId must be a UUID");
+    const approvalAction = {
+      version: 1,
+      taskId,
+      actorId: request.actor.actorId,
+      agentId: request.actor.agentId,
+      capability: request.capability,
+      resource,
+      inputHash,
+      input: request.input,
+      policyAction: action,
+      correlationId: request.correlationId
+    };
+    assertNoLikelySecrets(JSON.stringify(approvalAction) ?? "null", "Approval payload");
 
     await this.#pool.query(
       "INSERT INTO tool_invocations(id,task_id,actor_id,capability,resource,input_hash,policy_version,allowed,approval_id,outcome,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10)",
@@ -94,7 +107,7 @@ export class ToolGateway {
     }
     if (decision.requiresApproval) {
       const consumed = await this.#approvals.consume({
-        ownerId: request.actor.ownerId, action,
+        ownerId: request.actor.ownerId, action: approvalAction,
         ...(taskId ? { taskId } : {}),
         ...(approvalId ? { approvalId } : {})
       });
@@ -102,7 +115,7 @@ export class ToolGateway {
         const approval = await this.#approvals.request({
           ownerId: request.actor.ownerId,
           ...(taskId ? { taskId } : {}),
-          action,
+          action: approvalAction,
           requestedBy: request.actor.actorId
         });
         await this.#pool.query("UPDATE tool_invocations SET approval_id=$2 WHERE id=$1", [invocationId,approval.id]);
@@ -130,6 +143,31 @@ export class ToolGateway {
     // If audit persistence fails after an external side effect, leave the invocation pending for reconciliation.
     await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "succeeded", request.correlationId, "Tool completed");
     return output as TOutput;
+  }
+
+  async resumeApproved(actor: ToolActor, taskId: string, signal: AbortSignal): Promise<Array<{ approvalId: string; output: unknown }>> {
+    const result = await this.#pool.query<{ id: string; action: unknown }>(
+      "SELECT id,action FROM approvals WHERE owner_id=$1 AND task_id=$2 AND status='approved' AND consumed_at IS NULL AND expires_at>now() ORDER BY decided_at ASC",
+      [actor.ownerId,taskId]
+    );
+    const resumed: Array<{ approvalId: string; output: unknown }> = [];
+    for (const row of result.rows) {
+      const payload = row.action as Record<string, unknown>;
+      if (payload.version !== 1 || payload.agentId !== actor.agentId || payload.actorId !== actor.actorId || typeof payload.capability !== "string" || !actor.capabilities.includes(payload.capability)) {
+        throw new Error("Approved tool action does not match the resuming agent identity or capability grant");
+      }
+      const output = await this.invoke({
+        actor,
+        capability: payload.capability,
+        input: payload.input,
+        correlationId: typeof payload.correlationId === "string" ? payload.correlationId : randomUUID(),
+        taskId,
+        approvalId: row.id,
+        signal
+      });
+      resumed.push({ approvalId: row.id, output });
+    }
+    return resumed;
   }
 
   async #completeAudit(
