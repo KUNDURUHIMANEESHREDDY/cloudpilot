@@ -6,6 +6,7 @@ umask 077
 : "${BACKUP_DIR:?BACKUP_DIR is required}"
 : "${BACKUP_ENCRYPTION_RECIPIENT:?BACKUP_ENCRYPTION_RECIPIENT must be an age recipient}"
 
+[[ "$BACKUP_DIR" = /* ]] || { echo "BACKUP_DIR must be an absolute path" >&2; exit 2; }
 command -v pg_dump >/dev/null 2>&1 || { echo "pg_dump is required" >&2; exit 127; }
 command -v pg_restore >/dev/null 2>&1 || { echo "pg_restore is required" >&2; exit 127; }
 command -v age >/dev/null 2>&1 || { echo "age is required" >&2; exit 127; }
@@ -16,13 +17,15 @@ if ! [[ "$retention_days" =~ ^[1-9][0-9]{0,2}$ ]] || (( retention_days > 365 ));
   exit 2
 fi
 
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
+mkdir -p -- "$BACKUP_DIR"
+chmod 700 -- "$BACKUP_DIR"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-final_file="$BACKUP_DIR/cloudpilot-$timestamp.dump.age"
-dump_tmp="$(mktemp "$BACKUP_DIR/.cloudpilot-dump.XXXXXX")"
-encrypted_tmp="$(mktemp "$BACKUP_DIR/.cloudpilot-encrypted.XXXXXX")"
-cleanup() { rm -f "$dump_tmp" "$encrypted_tmp"; }
+final_file="$BACKUP_DIR/cloudpilot-$timestamp-$$.dump.age"
+work_dir="$(mktemp -d "$BACKUP_DIR/.cloudpilot-backup.XXXXXX")"
+chmod 700 "$work_dir"
+dump_tmp="$work_dir/dump"
+encrypted_tmp="$work_dir/encrypted"
+cleanup() { rm -rf -- "$work_dir"; }
 trap cleanup EXIT
 
 pg_dump --format=custom --compress=6 --no-owner --no-acl --lock-wait-timeout=10s "$DATABASE_URL" > "$dump_tmp"
