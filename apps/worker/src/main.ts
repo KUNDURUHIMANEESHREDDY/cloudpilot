@@ -18,7 +18,7 @@ let githubRuntime: ReturnType<typeof createGitHubRuntime> | undefined;
 let researchRuntime: ReturnType<typeof createResearchRuntime> | undefined;
 
 function hasAnyGitHubConfig(): boolean {
-  return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY","GITHUB_REPOSITORY_ALLOWLIST"]
+  return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY"]
     .some((key) => Boolean(process.env[key]?.trim()));
 }
 function hasCompleteGitHubConfig(): boolean {
@@ -26,7 +26,7 @@ function hasCompleteGitHubConfig(): boolean {
     .every((key) => Boolean(process.env[key]?.trim()));
 }
 function hasAnyResearchConfig(): boolean {
-  return ["TAVILY_API_KEY","TAVILY_PAYG_DISABLED_CONFIRMED","TAVILY_MONTHLY_REQUEST_CAP","TAVILY_MONTHLY_CREDIT_CAP"]
+  return ["TAVILY_API_KEY"]
     .some((key) => Boolean(process.env[key]?.trim()));
 }
 
