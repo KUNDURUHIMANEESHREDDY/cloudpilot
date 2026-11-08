@@ -14,18 +14,55 @@ export interface AgentExecutor {
 class Semaphore {
   #active = 0;
   readonly #limit: number;
-  readonly #waiters: Array<() => void> = [];
+  readonly #waiters: Array<{
+    resolve: (release: () => void) => void;
+    reject: (error: Error) => void;
+    signal: AbortSignal;
+    abort: () => void;
+  }> = [];
   constructor(limit: number) { this.#limit = limit; }
-  async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+
+  async #acquire(signal: AbortSignal): Promise<() => void> {
     if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
-    if (this.#active >= this.#limit) await new Promise<void>((resolve) => this.#waiters.push(resolve));
-    if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
-    this.#active += 1;
-    try { return await operation(); }
-    finally {
-      this.#active -= 1;
-      this.#waiters.shift()?.();
+    if (this.#active < this.#limit) {
+      this.#active += 1;
+      return this.#releaseFactory();
     }
+    return new Promise<() => void>((resolve, reject) => {
+      const waiter = {
+        resolve, reject, signal,
+        abort: () => {
+          const index = this.#waiters.indexOf(waiter);
+          if (index >= 0) this.#waiters.splice(index, 1);
+          reject(signal.reason instanceof Error ? signal.reason : new Error("Execution cancelled"));
+        }
+      };
+      this.#waiters.push(waiter);
+      signal.addEventListener("abort", waiter.abort, { once: true });
+    });
+  }
+
+  #releaseFactory(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.#waiters.shift();
+      if (next) {
+        next.signal.removeEventListener("abort", next.abort);
+        next.resolve(this.#releaseFactory());
+      } else {
+        this.#active -= 1;
+      }
+    };
+  }
+
+  async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    const release = await this.#acquire(signal);
+    try {
+      if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
+      return await operation();
+    } finally { release(); }
   }
 }
 
@@ -59,8 +96,8 @@ export class AgentCoordinator {
         const semaphore = this.#semaphores.get(step.agentId);
         if (!executor || !semaphore) throw new Error("Agent executor unavailable: " + step.agentId);
         const dependencyResults = Object.fromEntries(step.dependsOn.map((id) => [id, results.get(id)]));
-        return this.#global.run(
-          () => semaphore.run(() => executor.execute({ taskId: plan.taskId, step, dependencyResults, signal }), signal),
+        return semaphore.run(
+          () => this.#global.run(() => executor.execute({ taskId: plan.taskId, step, dependencyResults, signal }), signal),
           signal
         );
       }));
