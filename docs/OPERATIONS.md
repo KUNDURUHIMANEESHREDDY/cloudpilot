@@ -5,7 +5,7 @@ This is the target runbook. Provider health persistence and agent execution-reli
 
 ## Service checks
 - Liveness: `GET /health/live` confirms only that the process responds.
-- Readiness: must verify PostgreSQL connectivity, migrations, queue availability, provider policy configuration, and critical channel configuration. Until implemented, readiness must remain false.
+- Control-plane readiness: `/health/ready` verifies PostgreSQL connectivity and the core schema only. It does not establish worker, provider, scheduler, Telegram or WhatsApp readiness; an aggregate full-platform readiness check remains unimplemented.
 - Provider check: inspect persisted `provider_health` observations and in-memory provider circuit state through the operations agent. Use a low-cost/no-cost authenticated health request only after spend authorization; never send paid test traffic.
 - Agent reliability: inspect the operations report's 30-day finalized-step success rate, successful latency, approval waits, open attempts and sample confidence. These metrics do not measure semantic output quality.
 
