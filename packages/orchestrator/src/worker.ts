@@ -37,15 +37,34 @@ export class TaskWorker {
         await this.#delay(this.#options.idlePollMs, signal);
         continue;
       }
+      const leaseLost = new AbortController();
+      const executionSignal = AbortSignal.any([signal, leaseLost.signal]);
+      let renewing = false;
+      const heartbeatMs = Math.max(1000, Math.floor(this.#options.leaseSeconds * 1000 / 3));
+      const heartbeat = setInterval(() => {
+        if (renewing || leaseLost.signal.aborted) return;
+        renewing = true;
+        void this.#store.renewLease(task.id, this.#options.workerId, this.#options.leaseSeconds)
+          .then((renewed) => { if (!renewed) leaseLost.abort(new Error("Task lease lost")); })
+          .catch(() => leaseLost.abort(new Error("Task lease renewal failed")))
+          .finally(() => { renewing = false; });
+      }, heartbeatMs);
       try {
-        const result = await this.#executor.execute(task, signal);
-        if (!signal.aborted) await this.#store.finish(task.id, this.#options.workerId, result);
+        const result = await this.#executor.execute(task, executionSignal);
+        if (leaseLost.signal.aborted) throw leaseLost.signal.reason ?? new Error("Task lease lost");
+        if (signal.aborted) {
+          await this.#store.fail(task.id, this.#options.workerId, { message: "Worker shutting down" }, 0);
+        } else {
+          await this.#store.finish(task.id, this.#options.workerId, result);
+        }
       } catch (error) {
         try {
           await this.#store.fail(task.id, this.#options.workerId, this.#serializeError(error), this.#options.retryDelaySeconds);
         } catch (leaseError) {
           process.stderr.write(JSON.stringify({ event: "worker_task_recovery_error", taskId: task.id, error: this.#serializeError(leaseError) }) + "\n");
         }
+      } finally {
+        clearInterval(heartbeat);
       }
     }
   }
