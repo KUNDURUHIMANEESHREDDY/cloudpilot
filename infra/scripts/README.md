@@ -14,7 +14,7 @@ Required environment:
 
 Run `bash infra/scripts/backup-postgres.sh`. The script creates a custom-format dump, verifies its archive directory, encrypts it, writes the final file atomically, applies restrictive permissions and prunes old CloudPilot backup files.
 
-Schedule it with the host's scheduler only after the host, persistent volume and retention policy are configured. Keep the encryption identity offline or in a separate secure location; do not store it in the repository or beside the backups.
+Schedule it with the host's scheduler only after the host, persistent volume and retention policy are configured. Keep the encryption identity offline or in a separate secure location; do not store it in the repository or beside the backups. The restore script rejects identity files readable by group or other users (use mode 400 or 600).
 
 ## Restore
 
