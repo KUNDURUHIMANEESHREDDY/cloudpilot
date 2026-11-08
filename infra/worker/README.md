@@ -69,7 +69,7 @@ journalctl -u cloudpilot-api -u cloudpilot-worker -u cloudpilot-scheduler -f
 
 The readiness endpoint verifies the control-plane database schema only. Confirm worker and scheduler logs separately; a running process is not proof that NIM, GitHub, Tavily or messaging integrations work.
 
-The installer never enables public ingress. Configure a domain, DNS, TLS certificate and firewall using [the Nginx ingress runbook](../nginx/README.md) before enabling WhatsApp or remote public access. Keep 8787 and 3001 bound to loopback.
+The installer verifies the configured NIM model through the provider's `/v1/models` endpoint without sending an inference request. This confirms the API key and model listing, not the account's billing entitlement; the operator must still verify and attest to current no-cost terms and quotas. The installer never enables public ingress. Configure a domain, DNS, TLS certificate and firewall using [the Nginx ingress runbook](../nginx/README.md) before enabling WhatsApp or remote public access. Keep 8787 and 3001 bound to loopback.
 
 ## Desktop Commander remote access
 
