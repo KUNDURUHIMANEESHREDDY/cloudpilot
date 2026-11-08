@@ -1,5 +1,6 @@
 # Install this file in nginx/conf.d/ after replacing cloudpilot.example.com
 # and provision the TLS certificate. This file is included inside nginx's http {}.
+server_tokens off;
 limit_req_zone $binary_remote_addr zone=cloudpilot_api:10m rate=10r/s;
 limit_req_zone $binary_remote_addr zone=cloudpilot_webhook:10m rate=5r/s;
 limit_conn_zone $binary_remote_addr zone=cloudpilot_conn:10m;
@@ -35,6 +36,7 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Frame-Options "DENY" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Cache-Control "no-store" always;
 
     # Meta WhatsApp webhook: application verifies X-Hub-Signature-256.
     # The listener itself binds to 127.0.0.1:3001, never directly to the Internet.
@@ -53,7 +55,6 @@ server {
         proxy_read_timeout 20s;
         proxy_buffering off;
         proxy_hide_header X-Powered-By;
-        add_header Cache-Control "no-store" always;
     }
 
     # Authenticated control-plane API. Bearer authentication remains enforced
