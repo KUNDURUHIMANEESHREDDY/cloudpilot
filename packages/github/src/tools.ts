@@ -13,7 +13,10 @@ export function registerGitHubTools(gateway: ToolGateway, github: GitHubAppClien
     resource: (input) => "new-private-repo:" + input.name,
     action: writeAction,
     risk: (): RiskLevel => "medium",
-    execute: (input) => github.createPrivateRepository(input)
+    execute: (input, context) => {
+      if (!context.taskId) throw new Error("Private project creation must be scoped to a task");
+      return github.createPrivateRepository({ ...input, taskId: context.taskId });
+    }
   });
   gateway.register<{ repository: string; limit?: number }, unknown>({
     capability: "github.issues.read",
