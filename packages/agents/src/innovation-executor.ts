@@ -27,7 +27,7 @@ export class InnovationAgentExecutor implements AgentExecutor {
   async execute(context: AgentExecutionContext): Promise<unknown> {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Innovation task cancelled");
     const allowed = ["research.search","opportunity.score","project.quality.evaluate","github.repo.create","github.file.write"];
-    if (context.step.capabilities.some((capability) => !allowed.includes(capability))) throw new Error("Innovation agent was asked to use an undeclared capability");
+    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || allowed.some((capability) => !context.step.capabilities.includes(capability))) throw new Error("Innovation agent requires all five gated research, quality and private-repository capabilities");
     const actor = { ownerId: context.ownerId, actorId: this.agentId, agentId: this.agentId, capabilities: context.step.capabilities };
     const history: Array<{ capability: string; output: unknown }> = [];
     let opportunityScore: OpportunityScore | undefined;
