@@ -63,6 +63,7 @@ export class TelegramControlBot {
           offset = update.update_id + 1;
           await this.#setOffset(offset);
         }
+        if (!signal.aborted) await this.#notifyPendingApprovals();
       } catch {
         if (!signal.aborted) await this.#delay(5000,signal);
       }
@@ -93,6 +94,27 @@ export class TelegramControlBot {
     const response = await fetch(new URL(path,this.#controlPlaneUrl),{ ...init,headers,signal:init.signal ?? AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error("CloudPilot control plane returned HTTP " + response.status);
     return await response.json() as T;
+  }
+
+  async #notifyPendingApprovals(): Promise<void> {
+    const result = await this.#api<{ approvals: ApprovalSummary[] }>("/v1/approvals?limit=100");
+    const state = await this.#pool.query<{ state_value: string }>("SELECT state_value FROM channel_state WHERE channel='telegram' AND state_key='notified_approvals'");
+    let notified = new Set<string>();
+    try {
+      const parsed = JSON.parse(state.rows[0]?.state_value ?? "[]");
+      if (Array.isArray(parsed)) notified = new Set(parsed.filter((value): value is string => typeof value === "string"));
+    } catch { notified = new Set(); }
+    for (const approval of result.approvals) {
+      if (notified.has(approval.id)) continue;
+      const action = approval.action as { capability?: string; resource?: string };
+      const message = "CloudPilot approval required\n" + approval.id + "\n" + String(action.capability ?? "unknown action") + "\n" + String(action.resource ?? "resource unavailable") + "\nReply with /approve " + approval.id + " <reason> or /reject " + approval.id + " <reason>";
+      for (const chatId of this.#allowedUsers) await this.#send(chatId,message);
+      notified.add(approval.id);
+      await this.#pool.query(
+        "INSERT INTO channel_state(channel,state_key,state_value) VALUES('telegram','notified_approvals',$1) ON CONFLICT(channel,state_key) DO UPDATE SET state_value=EXCLUDED.state_value,updated_at=now()",
+        [JSON.stringify([...notified].slice(-500))]
+      );
+    }
   }
 
   async #handleMessage(message: TelegramMessage): Promise<void> {
