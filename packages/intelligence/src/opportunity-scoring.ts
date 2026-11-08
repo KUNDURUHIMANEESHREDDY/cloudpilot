@@ -85,7 +85,7 @@ export function scoreOpportunity(candidate: OpportunityCandidate, asOf = new Dat
     unique.set(url.toString(), item);
   }
   const evidence = [...unique.values()];
-  const domains = new Set(evidence.map((item) => new URL(item.url).hostname.toLowerCase().replace(/^www\./, "")));
+  const domains = new Set(evidence.map((item) => registrableDomain(new URL(item.url).hostname)));
   const now = asOf.getTime();
   if (!Number.isFinite(now)) throw new Error("asOf must be a valid date");
   const recentSources = evidence.filter((item) => {
