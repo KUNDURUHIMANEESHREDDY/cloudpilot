@@ -14,7 +14,7 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 const providerRuntime = createProviderRuntime();
 const store = new PostgresTaskStore(databaseUrl);
-const operations = new OperationsAgentExecutor(databaseUrl);
+const operations = new OperationsAgentExecutor(databaseUrl,providerRuntime.router);
 let githubRuntime: ReturnType<typeof createGitHubRuntime> | undefined;
 let researchRuntime: ReturnType<typeof createResearchRuntime> | undefined;
 
