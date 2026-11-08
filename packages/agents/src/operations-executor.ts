@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
+import type { ProviderRouter } from "../../providers/src/router.js";
 
 interface StatusCount { status: string; count: string; }
 interface ProviderStatus { provider: string; model: string; status: string; observed_at: Date; }
@@ -7,9 +8,11 @@ interface ProviderStatus { provider: string; model: string; status: string; obse
 export class OperationsAgentExecutor implements AgentExecutor {
   readonly agentId = "site-reliability-engineer";
   readonly #pool: Pool;
-  constructor(connectionString: string) {
+  readonly #providers?: ProviderRouter;
+  constructor(connectionString: string,providers?: ProviderRouter) {
     if (!connectionString.trim()) throw new Error("DATABASE_URL is required");
     this.#pool = new Pool({ connectionString, max: 2, application_name: "cloudpilot-operations-agent" });
+    this.#providers = providers;
   }
   async close(): Promise<void> { await this.#pool.end(); }
 
@@ -31,10 +34,13 @@ export class OperationsAgentExecutor implements AgentExecutor {
     const staleLeases = Number(stale.rows[0]?.count ?? "0");
     const pendingApprovals = Number(approvals.rows[0]?.count ?? "0");
     const activeMemoryItems = Number(memory.rows[0]?.count ?? "0");
+    const providerCircuits = this.#providers?.getCircuitStates() ?? [];
+    const openCircuits = providerCircuits.filter((provider) => provider.state !== "closed");
     const findings: string[] = [];
     if (staleLeases > 0) findings.push(staleLeases + " task lease(s) are expired and need worker reconciliation");
     if ((queue.failed ?? 0) > 0) findings.push((queue.failed ?? 0) + " task(s) are in failed state");
     if (providers.length === 0) findings.push("No provider health observations are recorded");
+    for (const circuit of openCircuits) findings.push("Provider " + circuit.provider + " circuit is " + circuit.state + (circuit.retryAt ? " until " + new Date(circuit.retryAt).toISOString() : ""));
     if (pendingApprovals > 0) findings.push(pendingApprovals + " owner approval(s) are pending");
     return {
       taskId: context.taskId,
@@ -47,11 +53,13 @@ export class OperationsAgentExecutor implements AgentExecutor {
         status: provider.status, observedAt: provider.observed_at.toISOString()
       })),
       activeMemoryItems,
+      providerCircuits,
       findings,
       recoveryRecommendations: [
         ...(staleLeases > 0 ? ["Reconcile expired task leases; do not replay non-idempotent side effects without checking external operation IDs."] : []),
         ...((queue.failed ?? 0) > 0 ? ["Inspect failed task event histories and classify retryable versus terminal failures."] : []),
-        ...(providers.length === 0 ? ["Configure a verified no-cost provider and record a health observation before enabling inference."] : [])
+        ...(providers.length === 0 ? ["Configure a verified no-cost provider and record a health observation before enabling inference."] : []),
+        ...openCircuits.map((provider) => "Wait for the " + provider.provider + " circuit cooldown or add another verified no-cost provider; paid fallback remains disabled.")
       ]
     };
   }
