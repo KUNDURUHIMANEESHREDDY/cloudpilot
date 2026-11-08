@@ -149,6 +149,11 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (!deleted) throw new ApiError(404, "Memory item not found");
     send(response, 200, { deleted: true }); return;
   }
+  if (request.method === "GET" && url.pathname === "/v1/approvals") {
+    const limit = Number(url.searchParams.get("limit") ?? "50");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ApiError(400, "limit must be an integer from 1 to 100");
+    send(response, 200, { approvals: await approvals.listPending(ownerId, limit) }); return;
+  }
   if (request.method === "POST" && url.pathname === "/v1/approvals") {
     const body = await readJson(request);
     if (!body.action || typeof body.action !== "object" || Array.isArray(body.action)) throw new ApiError(400, "action must be a JSON object");
