@@ -63,3 +63,26 @@ test("provider circuit permits a half-open probe after cooldown and recovers", a
   assert.equal(router.getCircuitStates()[0].state,"closed");
   assert.equal(router.getCircuitStates()[0].consecutiveFailures,0);
 });
+
+test("only one half-open provider probe runs at a time", async () => {
+  let now = 1000;
+  let calls = 0;
+  let releaseProbe;
+  const router = new ProviderRouter([
+    fakeProvider("nim",async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("temporary outage");
+      return await new Promise((resolve) => { releaseProbe = () => resolve(response("nim")); });
+    })
+  ],{ failureThreshold:1,cooldownMs:1000,now:() => now });
+  await assert.rejects(() => router.complete(request),AggregateError);
+  now = 2001;
+  const probe = router.complete(request);
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(() => router.complete(request),AggregateError);
+  assert.equal(calls,2);
+  releaseProbe?.();
+  const result = await probe;
+  assert.equal(result.provider,"nim");
+  assert.equal(router.getCircuitStates()[0].state,"closed");
+});
