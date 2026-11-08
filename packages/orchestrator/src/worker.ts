@@ -1,6 +1,7 @@
 import type { ClaimedTask, PostgresTaskStore } from "../../storage/src/postgres.js";
 import type { TaskDepartment } from "../../contracts/src/index.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
+import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface TaskExecutor {
   readonly supportedDepartments: readonly TaskDepartment[];
@@ -78,8 +79,9 @@ export class TaskWorker {
   }
 
   #serializeError(error: unknown): { name: string; message: string } {
-    if (error instanceof Error) return { name: error.name, message: error.message };
-    return { name: "UnknownError", message: String(error) };
+    const value = error instanceof Error ? { name: error.name, message: error.message } : { name: "UnknownError", message: String(error) };
+    try { assertNoLikelySecrets(JSON.stringify(value), "Worker error"); return value; }
+    catch { return { name: value.name, message: "redacted_error" }; }
   }
 
   async #delay(ms: number, signal: AbortSignal): Promise<void> {
