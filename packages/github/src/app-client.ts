@@ -5,6 +5,8 @@ export interface GitHubAppConfig {
   installationId: string;
   privateKeyPem: string;
   repositoryAllowlist: readonly string[];
+  repositoryCreationToken?: string;
+  repositoryOwner?: string;
 }
 interface InstallationTokenResponse { token: string; expires_at: string; }
 interface RepositoryInfo { full_name: string; private: boolean; default_branch: string; }
@@ -32,7 +34,9 @@ export class GitHubAppClient {
   readonly #appId: string;
   readonly #installationId: string;
   readonly #privateKey: string;
-  readonly #allowedRepos: ReadonlySet<string>;
+  readonly #allowedRepos: Set<string>;
+  readonly #repositoryCreationToken?: string;
+  readonly #repositoryOwner?: string;
   readonly #tokens = new Map<string, CachedToken>();
 
   constructor(config: GitHubAppConfig) {
@@ -44,6 +48,9 @@ export class GitHubAppClient {
     this.#installationId = config.installationId;
     this.#privateKey = config.privateKeyPem.replace(/\\n/g, "\n");
     this.#allowedRepos = new Set(config.repositoryAllowlist.map((item) => splitRepository(item).canonical));
+    this.#repositoryCreationToken = config.repositoryCreationToken?.trim();
+    this.#repositoryOwner = config.repositoryOwner?.trim().toLowerCase();
+    if (this.#repositoryCreationToken && !this.#repositoryOwner) throw new Error("GITHUB_REPOSITORY_OWNER is required when repository creation is enabled");
   }
 
   #assertAllowed(repository: string): { owner: string; name: string; canonical: string } {
@@ -103,6 +110,34 @@ export class GitHubAppClient {
     if (!response.ok) throw new Error("GitHub API request failed with HTTP " + response.status);
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
+  }
+
+  async createPrivateRepository(input: { name: string; description: string }): Promise<{ fullName: string; htmlUrl: string; defaultBranch: string; private: true; installationAccess: "ready" | "not_installed" }> {
+    if (!this.#repositoryCreationToken || !this.#repositoryOwner) throw new Error("GitHub App user access token with Repository creation: write permission is not configured");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(input.name) || input.name.endsWith(".git")) throw new Error("Invalid repository name");
+    if (!input.description.trim() || input.description.length > 350) throw new Error("Repository description must be between 1 and 350 characters");
+    const response = await fetch(API_ROOT + "/user/repos", {
+      method: "POST",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: "Bearer " + this.#repositoryCreationToken,
+        "content-type": "application/json",
+        "x-github-api-version": API_VERSION,
+        "user-agent": "CloudPilot-Autonomous-Engineering"
+      },
+      body: JSON.stringify({ name: input.name, description: input.description, private: true, auto_init: true, has_issues: true, has_projects: false, has_wiki: false, allow_auto_merge: false }),
+      signal: AbortSignal.timeout(30000)
+    });
+    if (!response.ok) throw new Error("Private GitHub repository creation failed with HTTP " + response.status);
+    const created = await response.json() as { full_name: string; html_url: string; private: boolean; default_branch: string; owner?: { login: string } };
+    if (created.private !== true || !created.owner?.login || created.owner.login.toLowerCase() !== this.#repositoryOwner) {
+      throw new Error("GitHub created a repository outside the required private owner scope; manual remediation is required");
+    }
+    const parsed = splitRepository(created.full_name);
+    this.#allowedRepos.add(parsed.canonical);
+    let installationAccess: "ready" | "not_installed" = "not_installed";
+    try { await this.#installationToken(parsed); installationAccess = "ready"; } catch { installationAccess = "not_installed"; }
+    return { fullName: created.full_name, htmlUrl: created.html_url, defaultBranch: created.default_branch, private: true, installationAccess };
   }
 
   async getRepository(repository: string): Promise<RepositoryInfo> {
