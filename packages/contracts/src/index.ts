@@ -1,6 +1,7 @@
 export type RiskLevel = "low" | "medium" | "high" | "critical";
 export type TaskStatus = "queued" | "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled";
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
+export type TaskDepartment = "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security";
 export interface Actor { id: string; kind: "owner" | "agent" | "system"; }
 export interface TaskRequest { id: string; title: string; objective: string; requestedBy: Actor; risk: RiskLevel; createdAt: string; idempotencyKey: string; }
 export interface PolicyDecision { allowed: boolean; requiresApproval: boolean; reason: string; policyVersion: string; }
