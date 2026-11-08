@@ -60,8 +60,12 @@ export class WhatsAppCloudControl {
   async run(signal: AbortSignal,port: number,host = "0.0.0.0"): Promise<void> {
     await this.listen(port,host);
     while (!signal.aborted) {
-      const processed = await this.#processNext();
-      if (!processed) await this.#delay(1000,signal);
+      try {
+        const processed = await this.#processNext();
+        if (!processed) await this.#delay(1000,signal);
+      } catch {
+        if (!signal.aborted) await this.#delay(5000,signal);
+      }
     }
   }
 
