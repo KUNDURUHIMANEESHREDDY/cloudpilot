@@ -3,6 +3,7 @@ import { getAgentDefinition } from "./registry.js";
 
 export interface AgentExecutionContext {
   taskId: string;
+  ownerId: string;
   step: PlannedStep;
   dependencyResults: Readonly<Record<string, unknown>>;
   signal: AbortSignal;
@@ -78,7 +79,7 @@ export class AgentCoordinator {
     this.#global = new Semaphore(globalConcurrency);
   }
 
-  async execute(plan: ExecutionPlan, signal: AbortSignal): Promise<Readonly<Record<string, unknown>>> {
+  async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string): Promise<Readonly<Record<string, unknown>>> {
     for (const step of plan.steps) {
       const agent = getAgentDefinition(step.agentId);
       if (!agent || !this.#executors.has(step.agentId)) throw new Error("No real executor is registered for agent " + step.agentId);
@@ -97,7 +98,7 @@ export class AgentCoordinator {
         if (!executor || !semaphore) throw new Error("Agent executor unavailable: " + step.agentId);
         const dependencyResults = Object.fromEntries(step.dependsOn.map((id) => [id, results.get(id)]));
         return semaphore.run(
-          () => this.#global.run(() => executor.execute({ taskId: plan.taskId, step, dependencyResults, signal }), signal),
+          () => this.#global.run(() => executor.execute({ taskId: plan.taskId, ownerId, step, dependencyResults, signal }), signal),
           signal
         );
       }));
