@@ -1,6 +1,6 @@
-import { PostgresProviderQuota } from "../../packages/storage/src/provider-quota.js";
-import { NvidiaNimProvider } from "../../packages/providers/src/nvidia-nim.js";
-import { ProviderRouter } from "../../packages/providers/src/router.js";
+import { PostgresProviderQuota } from "../../../packages/storage/src/provider-quota.js";
+import { NvidiaNimProvider } from "../../../packages/providers/src/nvidia-nim.js";
+import { ProviderRouter } from "../../../packages/providers/src/router.js";
 
 function required(name: string): string {
   const value = process.env[name];
