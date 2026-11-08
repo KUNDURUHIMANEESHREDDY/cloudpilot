@@ -1,5 +1,6 @@
 import { Pool, type PoolClient } from "pg";
 import type { RiskLevel, TaskStatus } from "../../contracts/src/index.js";
+import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface EnqueueTaskInput {
   ownerId: string; title: string; objective: string; risk: RiskLevel;
@@ -24,6 +25,8 @@ export class PostgresTaskStore {
   async close(): Promise<void> { await this.#pool.end(); }
 
   async enqueue(input: EnqueueTaskInput): Promise<{ task: StoredTask; created: boolean }> {
+    assertNoLikelySecrets(input.title + "\\n" + input.objective, "Task request");
+    assertNoLikelySecrets(input.idempotencyKey, "Task idempotency key");
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
