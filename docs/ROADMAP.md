@@ -20,10 +20,25 @@ These stages are the implementation order for the **complete product**. They are
 Every stage includes implementation, tests, observability, security review, operational documentation, and a recorded pass/fail result. No placeholder adapters or simulated successful operations count as completion. A failed gate blocks production activation, not the overall product scope.
 
 ## Current status
+
+The implementation is in progress. The following states are evidence-based; see [docs/IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for file-level detail and verification limits.
+
+| Stage | Current state | Main remaining acceptance gate |
+|---|---|---|
+| 1. Architecture | Design documents and threat model exist | Formal architecture review and approval |
+| 2. Repository scaffolding | TypeScript monorepo, migrations and manual CI workflow exist | Reproducible lockfile, full build/test run and CI result |
+| 3. Orchestrator and memory | Durable tasks, worker leases, event log and full-text memory exist | Live PostgreSQL recovery tests, idempotency verification, vector/graph retrieval |
+| 4. Provider integration | NIM adapter, optional verified-compatible adapter, quotas, circuit breakers and health telemetry exist | Live zero-cost NIM configuration and a separately verified secondary provider |
+| 5. Multi-agent framework | DAG planning, specialist executors, approval gates and execution-reliability scoring exist | Dynamic agent creation/lifecycle, output-quality evaluation and live worker verification |
+| 6. GitHub engineering | GitHub App tools and repository operations exist; isolated Docker runner exists as a separate primitive | Wire sandbox into repository engineering, validate real test execution, activate GitHub App and deployment gates |
+| 7. Research intelligence | Research/evidence/scoring code exists | Live source credentials, provenance validation and daily recommendations |
+| 8. 48-hour project generation | Scheduler and 90-point quality-gate code exist | Live schedule, validated project build, private repository creation and deployment |
+| 9. Self-evolution | Not implemented as an autonomous proposal/validation/rollout system | Build guarded self-improvement, regression validation, approval, rollout and rollback |
+| 10. Operations and channels | Channel code, Nginx ingress template, provider telemetry and encrypted backup scripts exist | Live Telegram/WhatsApp, deployed TLS ingress, scheduled backups, restore drill, alerts and recovery |
+| 11. Web dashboard | Intentionally deferred | Begin only after stages 1–10 pass their acceptance gates |
+
 - [x] Target repository confirmed: `KUNDURUHIMANEESHREDDY/cloudpilot` (private).
 - [x] Single-branch policy recorded: `main` only.
-- [ ] Stage 1 architecture approved and complete.
-- [ ] Stage 2 scaffolding and CI verified.
-- [ ] Stages 3–11 implemented and acceptance-tested.
+- [ ] No stage is yet certified complete end to end.
 
 A checked item means evidence exists in the repository; it must not be inferred from a plan alone.
