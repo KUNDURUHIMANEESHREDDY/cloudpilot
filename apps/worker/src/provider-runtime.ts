@@ -23,7 +23,7 @@ export function createProviderRuntime(): { router: ProviderRouter; close: () => 
     const nim = new NvidiaNimProvider({
       apiKey: required("NVIDIA_NIM_API_KEY"),
       model: required("NVIDIA_NIM_MODEL"),
-      baseUrl: process.env.NVIDIA_NIM_BASE_URL,
+      ...(process.env.NVIDIA_NIM_BASE_URL ? { baseUrl: process.env.NVIDIA_NIM_BASE_URL } : {}),
       freeTierVerifiedAt: required("NVIDIA_NIM_FREE_TIER_VERIFIED_AT")
     }, quota);
     return { router: new ProviderRouter([nim]), close: () => quota.close() };
