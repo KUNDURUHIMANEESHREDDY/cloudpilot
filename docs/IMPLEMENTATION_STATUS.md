@@ -26,7 +26,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Innovation agent and private project scaffold pipeline | Yes | Requires NIM, Tavily, GitHub App and repository-creation credentials; generated code is not yet executed in a sandbox | Partial, not activated |
 | Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
-| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; recovery remains recommendation-only | No live infrastructure, alert delivery, backup/restore or incident automation | Partial; monitoring foundation only |
+| Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; encrypted PostgreSQL backup and guarded restore scripts are committed; recovery remains recommendation-only | No live infrastructure, scheduled backup, real database restore drill, alert delivery or incident automation | Partial; monitoring and backup tooling foundation only |
 | Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token configured for this repository's worker or live control-plane run; separate AppDeploy credentials are not connected to this runtime | Implemented, unverified |
 | WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, task/approval commands | No live webhook or Business Cloud API run | Implemented, unverified |
 | Local and authenticated secure public ingress | Loopback-bound control plane and WhatsApp webhook defaults; Nginx TLS reverse-proxy template with API/webhook rate limits and health-path restrictions | Domain, certificate, firewall and Nginx host not configured; no live public ingress test | Ingress implementation template present; runtime pending |
@@ -63,6 +63,6 @@ Never put secret values in this ledger or Git history.
 4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
 5. Add vector memory, knowledge graph, dynamic agent lifecycle and independent agent evaluation.
 6. Complete daily intelligence, 48-hour project generation, repository validation and deployment gates.
-7. Implement self-evolution with rollback, full monitoring, backups and recovery.
+7. Schedule encrypted backups on a durable host, complete an isolated restore drill, then implement alert delivery, incident automation and self-evolution with rollback.
 8. Implement Telegram, WhatsApp, secure local/public ingress.
 9. Build the complete web dashboard last.
