@@ -54,6 +54,14 @@ export class PostgresTaskStore {
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
+      const exhausted = await client.query<{ id: string }>(
+        "UPDATE tasks SET status='failed', error=COALESCE(error,'{}'::jsonb) || jsonb_build_object('message','Lease expired after maximum attempts'), lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE status='running' AND lease_until < now() AND attempt >= max_attempts RETURNING id"
+      );
+      for (const row of exhausted.rows) await this.#event(client, row.id, "task.failed", { reason: "lease_expired_max_attempts" }, "system");
+      const expired = await client.query<{ id: string }>(
+        "UPDATE tasks SET status='failed', error=jsonb_build_object('message','Task deadline expired before execution'), updated_at=now() WHERE status='queued' AND deadline_at <= now() RETURNING id"
+      );
+      for (const row of expired.rows) await this.#event(client, row.id, "task.failed", { reason: "deadline_expired" }, "system");
       const selected = await client.query<StoredTask>(
         "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
       );
