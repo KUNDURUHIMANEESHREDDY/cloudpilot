@@ -48,7 +48,7 @@ test("coordinator executes dependencies before dependent agents", async () => {
     step("research", "product-researcher", ["research.search"]),
     step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
   ] }, "unit-test", "test-model");
-  const result = await coordinator.execute(plan, new AbortController().signal);
+  const result = await coordinator.execute(plan, new AbortController().signal, "00000000-0000-4000-8000-000000000001");
   assert.deepEqual(order, ["research", "synthesis"]);
   assert.deepEqual(result.synthesis, { evidence: 3 });
 });
