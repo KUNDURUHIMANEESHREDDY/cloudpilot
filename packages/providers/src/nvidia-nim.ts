@@ -65,7 +65,8 @@ export class NvidiaNimProvider {
     }
     await this.verifyModel();
     // Reserve a conservative upper bound before dispatch. Failed requests consume quota too.
-    const tokenReservation = Buffer.byteLength(request.input, "utf8") + request.maxOutputTokens + 1024;
+    const promptBytes = Buffer.byteLength(request.input, "utf8") + Buffer.byteLength(request.systemPrompt ?? "", "utf8");
+    const tokenReservation = promptBytes + request.maxOutputTokens + 1024;
     await this.#quota.reserve(tokenReservation);
     const response = await fetch(new URL("/v1/chat/completions", this.#baseUrl), {
       method: "POST",
@@ -76,7 +77,10 @@ export class NvidiaNimProvider {
       },
       body: JSON.stringify({
         model: this.#model,
-        messages: [{ role: "user", content: request.input }],
+        messages: [
+          ...(request.systemPrompt ? [{ role: "system", content: request.systemPrompt }] : []),
+          { role: "user", content: request.input }
+        ],
         max_tokens: request.maxOutputTokens,
         temperature: 0.2,
         stream: false
