@@ -9,8 +9,8 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | Push-triggered CI is configured; latest observed main run #42501427547 failed before any step (empty runner name, zero steps, job logs unavailable); no build/test result is evidenced | Implemented; CI infrastructure blocked |
-| Reproducible dependency lockfile | No | No npm/pnpm lockfile; offline package metadata is unavailable in this environment | Not implemented |
-| Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, NIM model discovery, database migration/owner bootstrap and health-check installer | Registered remote device is offline; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
+| Reproducible dependency lockfile | No | Repository declares pnpm 10.0.0; registry DNS lookup from this execution environment failed (`EAI_AGAIN`), so no lockfile was fabricated | Blocked on registry access; installer now consistently requires pnpm 10.0.0 |
+| Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, NIM model discovery, database migration/owner bootstrap and health-check installer; installer/runbook aligned to pnpm 10.0.0 | Registered remote device is offline; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
 | Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
 | Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Lifecycle event instrumentation and focused coordinator tests added; CI and live worker not executed | Implemented, unverified |
@@ -74,7 +74,7 @@ Never put secret values in this ledger or Git history.
 
 ## Remaining implementation priorities
 
-1. Generate and commit a dependency lockfile when registry access is available; confirm no-cost GitHub Actions minutes, trigger the manual CI workflow, and repair every TypeScript/build/test failure.
+1. Generate and commit `pnpm-lock.yaml` when registry access is available; confirm GitHub Actions runner availability, then repair every TypeScript/build/test failure.
 2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
 3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
 4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
