@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 
 interface TelegramMessage {
-  chat: { id: number };
+  chat: { id: number; type: string };
   from?: { id: number };
   text?: string;
 }
