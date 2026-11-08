@@ -10,7 +10,7 @@ PostgreSQL is the canonical store. All mutable business entities use UUID primar
 - `tasks`: owner_id, objective, status, risk, priority, idempotency_key, deadline, created_at; unique owner/idempotency key.
 - `task_dependencies`: task_id, depends_on_task_id; cycle prevention in orchestration layer.
 - `task_runs`: task_id, attempt, worker_id, lease_until, started_at, finished_at, outcome.
-- `task_events`: task_id, sequence, event_type, payload_json, created_at; unique task/sequence.
+- `task_events`: task_id, monotonic bigserial `id`, event_type, JSONB `payload`, actor_id, created_at; indexed by task/id.
 - `approvals`: action_hash, requested_by, status, expires_at, decided_by, decided_at, decision_reason; one-time consumption.
 - `tool_invocations`: actor, capability, resource, input_hash, policy_decision, outcome, correlation_id.
 - `provider_accounts`: provider, model, enabled, verified_at, quota metadata; secret references only.
