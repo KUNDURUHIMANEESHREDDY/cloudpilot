@@ -8,11 +8,11 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Architecture / threat model / data model | Yes | Design review pending | Drafted |
 | TypeScript project scaffold | Yes | CI not yet run | Unverified |
 | Policy: INR 0 and approval rules | Yes | Unit tests committed; CI not yet run | Unverified |
-| PostgreSQL schema and task store | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
+| PostgreSQL schema, task store, task/event API, worker lease/retry loop, memory and approvals | Yes | No DATABASE_URL supplied; migrations not run | Foundation implemented, unverified |
 | Task worker loop | Yes | No executor or database configured | Foundation only |
 | Specialist role catalogue | Yes | Agent runtime not connected | Catalogue only |
-| NVIDIA NIM | No | No credentials/entitlement verified | Not implemented |
-| Provider failover | No | — | Not implemented |
+| NVIDIA NIM adapter and model discovery | Yes | No credentials/entitlement verified | Code implemented, runtime not verified |
+| Provider failover router | Yes | Only NIM adapter currently wired; no second free adapter | Router foundation only |
 | Telegram live control | Existing app may have credentials; repo adapter not wired | Not verified from this repository | Not implemented here |
 | WhatsApp Business API | No | — | Not implemented |
 | GitHub autonomous engineering | No | — | Not implemented |
