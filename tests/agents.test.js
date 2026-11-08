@@ -70,3 +70,9 @@ test("coordinator resumes already completed DAG nodes", async () => {
   assert.equal(called, false);
   assert.deepEqual(result.synthesis, { evidence: 4 });
 });
+
+test("planner rejects an executor outside the task department", () => {
+  assert.throws(() => validatePlan("task-5", { version: 1, steps: [
+    step("research", "product-researcher", ["research.search"])
+  ] }, "unit-test", "test-model", "low", "engineering"), /outside the task department/);
+});
