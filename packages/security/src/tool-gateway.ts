@@ -42,6 +42,7 @@ export interface ToolInvocationRequest<TInput> {
   correlationId: string;
   approvalId?: string;
   taskId?: string;
+  stepId?: string;
   signal: AbortSignal;
 }
 
@@ -85,6 +86,7 @@ export class ToolGateway {
     const approvalAction = {
       version: 1,
       taskId,
+      stepId: request.stepId ?? null,
       actorId: request.actor.actorId,
       agentId: request.actor.agentId,
       capability: request.capability,
@@ -146,9 +148,9 @@ export class ToolGateway {
     return output as TOutput;
   }
 
-  async resumeApproved(actor: ToolActor, taskId: string, signal: AbortSignal): Promise<Array<{ approvalId: string; output: unknown }>> {
+  async resumeApproved(actor: ToolActor, taskId: string, stepId: string, signal: AbortSignal): Promise<Array<{ approvalId: string; output: unknown }>> {
     const result = await this.#pool.query<{ id: string; action: unknown }>(
-      "SELECT id,action FROM approvals WHERE owner_id=$1 AND task_id=$2 AND status='approved' AND consumed_at IS NULL AND expires_at>now() ORDER BY decided_at ASC",
+      "SELECT id,action FROM approvals WHERE owner_id=$1 AND task_id=$2 AND action->>'stepId'=$3 AND status='approved' AND consumed_at IS NULL AND expires_at>now() ORDER BY decided_at ASC",
       [actor.ownerId,taskId]
     );
     const resumed: Array<{ approvalId: string; output: unknown }> = [];
@@ -163,6 +165,7 @@ export class ToolGateway {
         input: payload.input,
         correlationId: typeof payload.correlationId === "string" ? payload.correlationId : randomUUID(),
         taskId,
+        stepId,
         approvalId: row.id,
         signal
       });
