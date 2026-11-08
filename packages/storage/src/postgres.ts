@@ -105,6 +105,16 @@ export class PostgresTaskStore {
     return result.rows;
   }
 
+  async appendEvent(ownerId: string, taskId: string, eventType: string, payload: unknown, actorId: string): Promise<void> {
+    if (!eventType.trim() || eventType.length > 100) throw new Error("Invalid task event type");
+    assertNoLikelySecrets(JSON.stringify(payload ?? {}) ?? "null", "Task event payload");
+    const result = await this.#pool.query(
+      "INSERT INTO task_events(task_id,event_type,payload,actor_id) SELECT id,$3,$4,$5 FROM tasks WHERE owner_id=$1 AND id=$2 RETURNING id",
+      [ownerId,taskId,eventType,JSON.stringify(payload ?? {}),actorId]
+    );
+    if (result.rowCount !== 1) throw new Error("Task not found in owner scope; event was not appended");
+  }
+
   async events(ownerId: string, taskId: string): Promise<Array<{ id: number; event_type: string; payload: unknown; actor_id: string; created_at: Date }>> {
     const result = await this.#pool.query(
       "SELECT e.id,e.event_type,e.payload,e.actor_id,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=$1 AND t.id=$2 ORDER BY e.id ASC",
