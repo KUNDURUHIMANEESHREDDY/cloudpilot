@@ -21,6 +21,7 @@ export interface ToolContext {
   correlationId: string;
   taskId?: string;
   stepId?: string;
+  approvalId?: string;
   signal: AbortSignal;
 }
 export interface ToolDefinition<TInput, TOutput> {
@@ -59,6 +60,10 @@ export class ToolGateway {
     this.#approvals = approvals;
   }
   async close(): Promise<void> { await this.#pool.end(); }
+
+  has(capability: string): boolean { return this.#tools.has(capability); }
+
+  capabilities(): string[] { return [...this.#tools.keys()].sort(); }
 
   register<TInput, TOutput>(definition: ToolDefinition<TInput, TOutput>): void {
     if (!/^[a-z][a-z0-9.-]{2,100}$/.test(definition.capability)) throw new Error("Invalid tool capability name");
@@ -109,6 +114,7 @@ export class ToolGateway {
       await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, decision.reason);
       throw new Error(!hasCapability ? "Agent does not hold the required capability" : decision.reason);
     }
+    let approvedToolInvocation: string | undefined;
     if (decision.requiresApproval) {
       const consumed = await this.#approvals.consume({
         ownerId: request.actor.ownerId, action: approvalAction,
@@ -123,6 +129,7 @@ export class ToolGateway {
           requestedBy: request.actor.actorId
         });
         await this.#pool.query("UPDATE tool_invocations SET approval_id=$2 WHERE id=$1", [invocationId,approval.id]);
+        await this.#notifyApprovalRequired(request.actor.ownerId, approval.id, request.capability, resource);
         await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "waiting_approval", request.correlationId, "Approval request created");
         throw new ApprovalRequiredError(approval.id);
       }
@@ -130,6 +137,7 @@ export class ToolGateway {
         await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "The supplied approval is invalid, expired, already consumed, or does not match this action");
         throw new Error("The supplied approval is invalid, expired, already consumed, or does not match this action");
       }
+      approvedToolInvocation = consumed;
     } else if (approvalId) {
       await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "Unexpected approval token for an action that does not require approval");
       throw new Error("Unexpected approval token for an action that does not require approval");
@@ -138,7 +146,13 @@ export class ToolGateway {
     let output: unknown;
     try {
       if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
-      output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, ...(taskId ? { taskId } : {}), ...(request.stepId ? { stepId: request.stepId } : {}), signal: request.signal });
+      output = await tool.execute(request.input as never, {
+        actor: request.actor, correlationId: request.correlationId,
+        ...(taskId ? { taskId } : {}),
+        ...(request.stepId ? { stepId: request.stepId } : {}),
+        ...(approvedToolInvocation ? { approvalId: approvedToolInvocation } : {}),
+        signal: request.signal
+      });
       assertNoLikelySecrets(JSON.stringify(output) ?? "null", "Tool output");
     } catch (error) {
       const reason = error instanceof Error ? error.name + ": " + error.message : "Tool failed";
@@ -174,6 +188,31 @@ export class ToolGateway {
       resumed.push({ approvalId: row.id, output });
     }
     return resumed;
+  }
+
+  /**
+   * Queues the owner-facing alert for a newly created approval so every channel surface can
+   * deliver it durably, even if the worker that requested the approval exits immediately.
+   */
+  async #notifyApprovalRequired(ownerId: string, approvalId: string, capability: string, resource: string): Promise<void> {
+    const message = [
+      "Approval required",
+      capability,
+      resource,
+      "Approve: /approve " + approvalId + " <reason>",
+      "Reject: /reject " + approvalId + " <reason>"
+    ].join("\n").slice(0,4000);
+    try { assertNoLikelySecrets(message, "Approval notification"); } catch { return; }
+    try {
+      await this.#pool.query(
+        "INSERT INTO notifications(owner_id,channel,kind,message) VALUES($1,'owner',$2,$3)",
+        [ownerId,"approval_required",message]
+      );
+    } catch (error) {
+      // The approval itself is already durable and visible through the control plane; a failed
+      // alert must never invalidate the approval or fail the tool invocation that created it.
+      process.stderr.write(JSON.stringify({ event: "approval_notification_failed", approvalId, errorType: error instanceof Error ? error.name : "Error" }) + "\n");
+    }
   }
 
   async #completeAudit(

@@ -3,6 +3,9 @@ import { timingSafeEqual } from "node:crypto";
 import { PostgresTaskStore } from "../../../packages/storage/src/postgres.js";
 import { MemoryStore } from "../../../packages/storage/src/memory.js";
 import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
+import { OrganizationStore } from "../../../packages/storage/src/organization.js";
+import { IntelligenceStore } from "../../../packages/storage/src/intelligence.js";
+import { AgentRegistry } from "../../../packages/agents/src/dynamic-registry.js";
 import { assertNoLikelySecrets } from "../../../packages/security/src/secrets.js";
 
 class ApiError extends Error {
@@ -27,6 +30,15 @@ if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const tasks = new PostgresTaskStore(databaseUrl);
 const memory = new MemoryStore(databaseUrl);
 const approvals = new ApprovalStore(databaseUrl);
+const organization = new OrganizationStore(databaseUrl);
+const intelligence = new IntelligenceStore(databaseUrl);
+const agents = new AgentRegistry(databaseUrl);
+
+const DEPARTMENTS = ["orchestration","engineering","intelligence","innovation","operations","security","evolution"] as const;
+type Department = (typeof DEPARTMENTS)[number];
+
+const EVOLUTION_ACTIONS = ["validate","apply","rollback"] as const;
+type EvolutionAction = (typeof EVOLUTION_ACTIONS)[number];
 
 function send(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, {
@@ -76,6 +88,17 @@ function textField(body: Record<string, unknown>, key: string, max: number): str
   return normalized;
 }
 function uuid(value: string): boolean { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
+function limitParam(url: URL, fallback: number, max: number): number {
+  const limit = Number(url.searchParams.get("limit") ?? String(fallback));
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) throw new ApiError(400, "limit must be an integer from 1 to " + max);
+  return limit;
+}
+function statusParam<T extends string>(url: URL, allowed: readonly T[]): T | undefined {
+  const value = url.searchParams.get("status");
+  if (value === null || value === "") return undefined;
+  if (!allowed.includes(value as T)) throw new ApiError(400, "status must be one of " + allowed.join(", "));
+  return value as T;
+}
 
 async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? "/", "http://localhost");
@@ -104,13 +127,13 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     const objective = textField(body, "objective", 12000);
     const idempotencyKey = textField(body, "idempotencyKey", 200);
     const department = body.department;
-    if (!["orchestration","engineering","intelligence","innovation","operations","security"].includes(String(department))) throw new ApiError(400, "department must be one of orchestration, engineering, intelligence, innovation, operations, security");
+    if (!DEPARTMENTS.includes(department as Department)) throw new ApiError(400, "department must be one of " + DEPARTMENTS.join(", "));
     const risk = body.risk ?? "low";
     if (!["low","medium","high","critical"].includes(String(risk))) throw new ApiError(400, "Invalid risk classification");
     const priority = body.priority === undefined ? 100 : Number(body.priority);
     if (!Number.isInteger(priority) || priority < 0 || priority > 1000) throw new ApiError(400, "priority must be an integer from 0 to 1000");
     const result = await tasks.enqueue({
-      ownerId, title, objective, department: department as "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security", risk: risk as "low" | "medium" | "high" | "critical",
+      ownerId, title, objective, department: department as Department, risk: risk as "low" | "medium" | "high" | "critical",
       priority, idempotencyKey, requestedBy: { id: ownerId, kind: "owner" }
     });
     send(response, result.created ? 201 : 200, result); return;
@@ -176,6 +199,124 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (!approval) throw new ApiError(404, "Pending approval not found or already decided");
     send(response, 200, { approval }); return;
   }
+  if (request.method === "GET" && parts[0] === "v1" && parts[1] === "agents") {
+    const includeInactive = url.searchParams.get("includeInactive") === "true";
+    send(response, 200, { agents: await agents.list(undefined, includeInactive) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/organization") {
+    const [evidence, incidents, cycles, deployments, proposals] = await Promise.all([
+      organization.auditEvidence(ownerId),
+      organization.openIncidentCounts(ownerId),
+      organization.listCycles(ownerId,5),
+      organization.listDeployments(ownerId,5),
+      organization.listProposals(ownerId,10)
+    ]);
+    send(response, 200, {
+      organization: { score: evidence.score, metrics: evidence.metrics },
+      openIncidents: incidents,
+      latestCycle: cycles[0] ?? null,
+      recentDeployments: deployments,
+      recentProposals: proposals
+    }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/organization/cycles") {
+    send(response, 200, { cycles: await organization.listCycles(ownerId,limitParam(url,20,100)) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/organization/audits") {
+    send(response, 200, { audits: await organization.listAudits(ownerId,limitParam(url,20,100)) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/organization/evidence") {
+    send(response, 200, { evidence: await organization.auditEvidence(ownerId) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/incidents") {
+    const status = statusParam(url,["open","acknowledged","resolved"] as const);
+    send(response, 200, { incidents: await organization.listIncidents(ownerId,limitParam(url,50,100),status) }); return;
+  }
+  if (request.method === "POST" && parts[0] === "v1" && parts[1] === "incidents" && parts[2] && uuid(parts[2]) && parts[3] === "status") {
+    const body = await readJson(request);
+    const status = body.status;
+    if (status !== "acknowledged" && status !== "resolved" && status !== "open") throw new ApiError(400, "status must be open, acknowledged or resolved");
+    const incident = await organization.setIncidentStatus(ownerId,parts[2],status);
+    if (!incident) throw new ApiError(404, "Incident not found");
+    send(response, 200, { incident }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/notifications") {
+    const status = statusParam(url,["queued","sent","failed"] as const);
+    send(response, 200, { notifications: await organization.listNotifications(ownerId,limitParam(url,50,100),status) }); return;
+  }
+  if (request.method === "POST" && url.pathname === "/v1/notifications/ack") {
+    const body = await readJson(request);
+    if (!Array.isArray(body.ids)) throw new ApiError(400, "ids must be an array of notification ids");
+    const ids = body.ids.filter((value): value is string => typeof value === "string");
+    if (ids.length !== body.ids.length) throw new ApiError(400, "ids must be an array of notification ids");
+    send(response, 200, { acknowledged: await organization.ackLocalNotifications(ownerId,ids) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/reports") {
+    send(response, 200, { reports: await intelligence.listReports(ownerId,limitParam(url,20,100)) }); return;
+  }
+  if (request.method === "GET" && parts[0] === "v1" && parts[1] === "reports" && parts[2] && uuid(parts[2])) {
+    const report = await intelligence.getReport(ownerId,parts[2]);
+    if (!report) throw new ApiError(404, "Report not found");
+    send(response, 200, { report }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/opportunities") {
+    const eligibleOnly = url.searchParams.get("eligible") === "true";
+    send(response, 200, { opportunities: await intelligence.listOpportunities(ownerId,limitParam(url,50,100),eligibleOnly) }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/projects") {
+    send(response, 200, { projects: await organization.listProjects(ownerId,limitParam(url,50,100)) }); return;
+  }
+  if (request.method === "GET" && parts[0] === "v1" && parts[1] === "projects" && parts[2] && uuid(parts[2])) {
+    const project = await organization.getProject(ownerId,parts[2]);
+    if (!project) throw new ApiError(404, "Project not found");
+    send(response, 200, { project }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/deployments") {
+    send(response, 200, { deployments: await organization.listDeployments(ownerId,limitParam(url,50,100)) }); return;
+  }
+  if (request.method === "GET" && parts[0] === "v1" && parts[1] === "deployments" && parts[2] && uuid(parts[2])) {
+    const deployment = await organization.getDeployment(ownerId,parts[2]);
+    if (!deployment) throw new ApiError(404, "Deployment not found");
+    send(response, 200, { deployment }); return;
+  }
+  if (request.method === "GET" && url.pathname === "/v1/evolution/proposals") {
+    const status = statusParam(url,["proposed","validated","validation_failed","awaiting_approval","applied","rolled_back","rejected"] as const);
+    send(response, 200, { proposals: await organization.listProposals(ownerId,limitParam(url,50,100),status) }); return;
+  }
+  if (request.method === "GET" && parts[0] === "v1" && parts[1] === "evolution" && parts[2] === "proposals" && parts[3] && uuid(parts[3])) {
+    const proposal = await organization.getProposal(ownerId,parts[3]);
+    if (!proposal) throw new ApiError(404, "Proposal not found");
+    send(response, 200, { proposal }); return;
+  }
+  /**
+   * Applying or rolling back a self-evolution change is an approval-gated, sandbox-validated
+   * action owned by the worker's tool gateway. The API never mutates the repository itself: it
+   * enqueues one deterministic task that asks the evolution agent to run the exact tool, which
+   * then requests the owner approval. Repeating the request is idempotent.
+   */
+  if (request.method === "POST" && parts[0] === "v1" && parts[1] === "evolution" && parts[2] === "proposals" && parts[3] && uuid(parts[3]) && parts[4] && EVOLUTION_ACTIONS.includes(parts[4] as EvolutionAction)) {
+    const proposalId = parts[3];
+    const action = parts[4] as EvolutionAction;
+    const proposal = await organization.getProposal(ownerId,proposalId);
+    if (!proposal) throw new ApiError(404, "Proposal not found");
+    if (action === "validate" && !["proposed","validation_failed","validated"].includes(proposal.status)) throw new ApiError(409, "Proposal status " + proposal.status + " cannot be validated");
+    if (action === "apply" && proposal.status !== "validated") throw new ApiError(409, "Only a validated proposal can be applied");
+    if (action === "rollback" && proposal.status !== "applied") throw new ApiError(409, "Only an applied proposal can be rolled back");
+    const result = await tasks.enqueue({
+      ownerId,
+      title: "Evolution " + action + ": " + proposal.title.slice(0,120),
+      objective: "Call the evolution." + action + " tool with proposalId " + proposalId + " and report the real outcome. "
+        + (action === "validate"
+          ? "Validation must run in the isolated sandbox against the stored change set; never claim success without the sandbox result."
+          : "The tool requests owner approval before touching the repository. If the approval is pending, report that the change is awaiting the owner and stop. Never bypass the approval, never force-push and never edit unrelated files."),
+      department: "evolution",
+      risk: "high",
+      priority: 30,
+      idempotencyKey: "api:evolution:" + action + ":" + proposalId,
+      requestedBy: { id: ownerId, kind: "owner" }
+    });
+    send(response, result.created ? 201 : 200, { task: result.task, created: result.created, proposalId, action }); return;
+  }
   send(response, 404, { error: "not_found" });
 }
 
@@ -193,7 +334,7 @@ const server = createServer((request, response) => {
 server.listen(port, host, () => process.stdout.write(JSON.stringify({ event: "server_started", host, port }) + "\n"));
 async function shutdown(): Promise<void> {
   server.close(() => {
-    void Promise.all([tasks.close(), memory.close(), approvals.close()]).finally(() => process.exit(0));
+    void Promise.all([tasks.close(), memory.close(), approvals.close(), organization.close(), intelligence.close(), agents.close()]).finally(() => process.exit(0));
   });
 }
 for (const signal of ["SIGINT","SIGTERM"] as const) process.on(signal, () => { void shutdown(); });

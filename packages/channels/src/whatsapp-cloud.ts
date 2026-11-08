@@ -1,12 +1,12 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Pool } from "pg";
-import { createApprovalDecisionHeaders } from "./control-plane-headers.js";
+import { OrganizationStore } from "../../storage/src/organization.js";
+import { NotificationDispatcher } from "../../organization/src/notifications.js";
+import { ControlSurface } from "./control-surface.js";
 
 interface WhatsAppTextMessage { id: string; from: string; type: string; text?: { body?: string }; }
 interface WhatsAppPayload { entry?: Array<{ changes?: Array<{ value?: { messages?: WhatsAppTextMessage[] } }> }>; }
-interface TaskSummary { id: string; title: string; department: string; status: string; risk: string; attempt: number; }
-interface ApprovalSummary { id: string; action: unknown; }
 
 function required(name: string): string {
   const value = process.env[name];
@@ -22,9 +22,9 @@ export class WhatsAppCloudControl {
   readonly #phoneNumberId: string;
   readonly #graphVersion: string;
   readonly #allowedUsers: ReadonlySet<string>;
-  readonly #controlPlaneUrl: URL;
-  readonly #apiToken: string;
-  readonly #approvalToken: string;
+  readonly #surface: ControlSurface;
+  readonly #organization: OrganizationStore;
+  readonly #dispatcher: NotificationDispatcher;
   readonly #webhookPath: string;
   readonly #workerId = randomUUID();
   readonly #server = createServer((request,response) => { void this.#handleHttp(request,response); });
@@ -32,7 +32,7 @@ export class WhatsAppCloudControl {
   constructor(input: {
     connectionString: string; appSecret: string; verifyToken: string; accessToken: string;
     phoneNumberId: string; graphVersion: string; allowedUsers: readonly string[];
-    controlPlaneUrl: string; apiToken: string; approvalToken: string; webhookPath?: string;
+    controlPlaneUrl: string; apiToken: string; approvalToken: string; ownerId: string; webhookPath?: string;
   }) {
     if ([input.connectionString,input.appSecret,input.verifyToken,input.accessToken,input.phoneNumberId,input.apiToken,input.approvalToken].some((value) => !value.trim())) throw new Error("WhatsApp and control-plane credentials are required");
     if (!/^v\d+\.\d+$/.test(input.graphVersion)) throw new Error("WHATSAPP_GRAPH_API_VERSION must look like vNN.0");
@@ -45,23 +45,37 @@ export class WhatsAppCloudControl {
     this.#phoneNumberId = input.phoneNumberId;
     this.#graphVersion = input.graphVersion;
     this.#allowedUsers = new Set(input.allowedUsers);
-    this.#controlPlaneUrl = new URL(input.controlPlaneUrl);
-    if (this.#controlPlaneUrl.protocol !== "https:" && !(this.#controlPlaneUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(this.#controlPlaneUrl.hostname))) throw new Error("Control-plane URL must use HTTPS or loopback HTTP");
-    this.#apiToken = input.apiToken;
-    this.#approvalToken = input.approvalToken;
+    this.#surface = new ControlSurface({
+      controlPlaneUrl: input.controlPlaneUrl,
+      apiToken: input.apiToken,
+      approvalToken: input.approvalToken
+    });
+    this.#organization = new OrganizationStore(input.connectionString);
+    this.#dispatcher = new NotificationDispatcher({
+      store: this.#organization,
+      ownerId: input.ownerId,
+      workerId: "whatsapp-" + this.#workerId,
+      channels: ["whatsapp","owner"],
+      sender: async (notification) => {
+        for (const recipient of this.#allowedUsers) {
+          await this.#send(recipient,"CloudPilot " + notification.kind + "\n\n" + notification.message);
+        }
+      }
+    });
     this.#webhookPath = input.webhookPath ?? "/webhook";
     if (!this.#webhookPath.startsWith("/") || this.#webhookPath.includes("..")) throw new Error("Invalid WhatsApp webhook path");
   }
 
   async close(): Promise<void> {
     if (this.#server.listening) await new Promise<void>((resolve,reject) => this.#server.close((error) => error ? reject(error) : resolve()));
-    await this.#pool.end();
+    await Promise.allSettled([this.#organization.close(),this.#pool.end()]);
   }
 
   async run(signal: AbortSignal,port: number,host = "127.0.0.1"): Promise<void> {
     await this.listen(port,host);
     while (!signal.aborted) {
       try {
+        await this.#dispatcher.dispatchOnce(signal);
         const processed = await this.#processNext();
         if (!processed) await this.#delay(1000,signal);
       } catch {
@@ -187,48 +201,12 @@ export class WhatsAppCloudControl {
     });
   }
 
-  async #api<T>(path: string,init: RequestInit = {}): Promise<T> {
-    const headers = new Headers(init.headers);
-    headers.set("authorization","Bearer " + this.#apiToken);
-    if (init.body) headers.set("content-type","application/json");
-    const response = await fetch(new URL(path,this.#controlPlaneUrl),{ ...init,headers,signal:init.signal ?? AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error("CloudPilot control plane returned HTTP " + response.status);
-    return await response.json() as T;
-  }
-
   async #handleText(sender: string,text: string): Promise<void> {
     const [rawCommand,...args] = text.trim().split(/\s+/);
     const command = (rawCommand ?? "").toLowerCase();
     try {
-      if (command === "/start" || command === "/help") {
-        await this.#send(sender,"CloudPilot control\n/status — service readiness\n/tasks — recent tasks\n/approvals — pending approvals\n/approve <id> <reason>\n/reject <id> <reason>");
-      } else if (command === "/status") {
-        const status = await this.#api<{ status?: string }>("/health/ready");
-        await this.#send(sender,"CloudPilot readiness: " + String(status.status ?? "response received"));
-      } else if (command === "/tasks") {
-        const result = await this.#api<{ tasks: TaskSummary[] }>("/v1/tasks?limit=10");
-        const lines = result.tasks.map((task) => "[" + task.status + "] " + task.title + "\n" + task.department + " · " + task.id.slice(0,8) + " · attempt " + task.attempt);
-        await this.#send(sender,lines.length ? "Recent CloudPilot tasks\n\n" + lines.join("\n\n") : "No tasks found.");
-      } else if (command === "/approvals") {
-        const result = await this.#api<{ approvals: ApprovalSummary[] }>("/v1/approvals?limit=10");
-        const lines = result.approvals.map((approval) => {
-          const action = approval.action as { capability?: string; resource?: string };
-          return approval.id + "\n" + String(action.capability ?? "unknown action") + "\n" + String(action.resource ?? "resource unavailable");
-        });
-        await this.#send(sender,lines.length ? "Pending approvals\n\n" + lines.join("\n\n") : "No pending approvals.");
-      } else if (command === "/approve" || command === "/reject") {
-        const id = args.shift();
-        const reason = args.join(" ").trim();
-        if (!id || !/^[0-9a-f-]{36}$/i.test(id) || !reason) { await this.#send(sender,"Usage: " + command + " <approval-id> <reason>"); return; }
-        const decision = command === "/approve" ? "approved" : "rejected";
-        await this.#api("/v1/approvals/" + id + "/decision",{
-          method: "POST",headers: createApprovalDecisionHeaders(this.#approvalToken),
-          body: JSON.stringify({ decision,reason })
-        });
-        await this.#send(sender,"Approval " + decision + ": " + id);
-      } else {
-        await this.#send(sender,"Unknown command. Send /help.");
-      }
+      const reply = await this.#surface.execute(command,args);
+      await this.#send(sender,reply ?? "Unknown command. Send /help.");
     } catch {
       await this.#send(sender,"CloudPilot could not complete that request. Check the control-plane logs and approval status.");
     }
@@ -257,6 +235,7 @@ export function createWhatsAppCloudControl(): WhatsAppCloudControl {
     controlPlaneUrl: required("CONTROL_PLANE_URL"),
     apiToken: required("CONTROL_PLANE_API_TOKEN"),
     approvalToken: required("CONTROL_PLANE_APPROVAL_TOKEN"),
+    ownerId: required("CLOUDPILOT_OWNER_ID"),
     webhookPath: process.env.WHATSAPP_WEBHOOK_PATH ?? "/webhook"
   });
 }

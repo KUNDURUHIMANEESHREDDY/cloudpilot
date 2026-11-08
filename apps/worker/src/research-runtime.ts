@@ -1,8 +1,5 @@
-import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
 import { PostgresSearchQuota } from "../../../packages/storage/src/search-quota.js";
-import { ToolGateway } from "../../../packages/security/src/tool-gateway.js";
 import { TavilySearchProvider } from "../../../packages/research/src/tavily-search.js";
-import { registerResearchTools } from "../../../packages/research/src/tools.js";
 import { SearchEvidenceRegistry } from "../../../packages/research/src/evidence-registry.js";
 
 function required(name: string): string {
@@ -16,10 +13,15 @@ function positiveInteger(name: string, fallback: number): number {
   return value;
 }
 
-export function createResearchRuntime(): { provider: TavilySearchProvider; gateway: ToolGateway; close: () => Promise<void> } {
+/** Creates the real Tavily provider and evidence registry; registration happens on the shared gateway. */
+export function createResearchRuntime(): {
+  provider: TavilySearchProvider;
+  evidence: SearchEvidenceRegistry;
+  quota: PostgresSearchQuota;
+  close: () => Promise<void>;
+} {
   const databaseUrl = required("DATABASE_URL");
   const quota = new PostgresSearchQuota(databaseUrl);
-  const approvals = new ApprovalStore(databaseUrl);
   try {
     const provider = new TavilySearchProvider({
       apiKey: required("TAVILY_API_KEY"),
@@ -28,15 +30,14 @@ export function createResearchRuntime(): { provider: TavilySearchProvider; gatew
       creditCap: positiveInteger("TAVILY_MONTHLY_CREDIT_CAP",800),
       paygDisabledConfirmed: process.env.TAVILY_PAYG_DISABLED_CONFIRMED === "true"
     });
-    const gateway = new ToolGateway(databaseUrl,approvals);
-    const evidence = new SearchEvidenceRegistry();
-    registerResearchTools(gateway,provider,evidence);
     return {
-      provider,gateway,
-      close: async () => { await gateway.close(); await approvals.close(); await quota.close(); }
+      provider,
+      evidence: new SearchEvidenceRegistry(),
+      quota,
+      close: async () => { await quota.close(); }
     };
   } catch (error) {
-    void Promise.all([approvals.close(),quota.close()]);
+    void quota.close();
     throw error;
   }
 }

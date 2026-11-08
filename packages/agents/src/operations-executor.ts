@@ -2,6 +2,7 @@ import { Pool } from "pg";
 import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import { summarizeAgentPerformance, type AgentPerformanceRow } from "./evaluation.js";
+import { getAgentDefinition } from "./registry.js";
 
 interface StatusCount { status: string; count: string; }
 interface ProviderStatus { provider: string; model: string; status: string; observed_at: Date; }
@@ -19,7 +20,7 @@ export class OperationsAgentExecutor implements AgentExecutor {
 
   async execute(context: AgentExecutionContext): Promise<unknown> {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Operations task cancelled");
-    const allowed = new Set(["system.observe","incident.analyze","recovery.propose"]);
+    const allowed = new Set(getAgentDefinition("site-reliability-engineer")?.capabilities ?? ["system.observe","incident.analyze","recovery.propose"]);
     if (context.step.capabilities.length === 0 || context.step.capabilities.some((capability) => !allowed.has(capability))) {
       throw new Error("Operations agent was asked to use an undeclared capability");
     }

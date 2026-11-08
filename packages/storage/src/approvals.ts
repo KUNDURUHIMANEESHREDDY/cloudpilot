@@ -86,12 +86,12 @@ export class ApprovalStore {
     finally { client.release(); }
   }
 
-  async consume(input: { ownerId: string; action: unknown; taskId?: string; approvalId?: string }): Promise<boolean> {
+  async consume(input: { ownerId: string; action: unknown; taskId?: string; approvalId?: string }): Promise<string | null> {
     const expectedHash = hashApprovalAction(input.action);
-    const result = await this.#pool.query(
+    const result = await this.#pool.query<{ id: string }>(
       "WITH candidate AS (SELECT id FROM approvals WHERE owner_id=$1 AND action_hash=$2 AND status='approved' AND consumed_at IS NULL AND expires_at > now() AND (($3::uuid IS NULL AND task_id IS NULL) OR task_id=$3) AND ($4::uuid IS NULL OR id=$4) ORDER BY decided_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE approvals a SET consumed_at=now() FROM candidate c WHERE a.id=c.id RETURNING a.id",
       [input.ownerId,expectedHash,input.taskId ?? null,input.approvalId ?? null]
     );
-    return result.rowCount === 1;
+    return result.rows[0]?.id ?? null;
   }
 }

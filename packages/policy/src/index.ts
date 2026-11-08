@@ -10,8 +10,11 @@ export type Action =
   | { kind: "production_deploy" }
   | { kind: "destructive_operation" }
   | { kind: "permission_change" }
+  | { kind: "agent_creation" }
+  | { kind: "system_change" }
+  | { kind: "deployment_rollback" }
   | { kind: "external_message"; recipientAllowlisted: boolean };
-const APPROVAL_ACTIONS = new Set<Action["kind"]>(["production_deploy", "destructive_operation", "permission_change"]);
+const APPROVAL_ACTIONS = new Set<Action["kind"]>(["production_deploy", "destructive_operation", "permission_change", "agent_creation", "system_change", "deployment_rollback"]);
 export function authorizeAction(action: Action, risk: RiskLevel): PolicyDecision {
   const deny = (reason: string): PolicyDecision => ({ allowed: false, requiresApproval: false, reason, policyVersion: POLICY_VERSION });
   if (action.kind === "model_inference" || action.kind === "external_search" || action.kind === "local_computation") {

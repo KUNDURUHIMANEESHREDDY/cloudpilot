@@ -1,25 +1,51 @@
+import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
 import { PostgresTaskStore } from "../../../packages/storage/src/postgres.js";
+import { MemoryStore } from "../../../packages/storage/src/memory.js";
+import { IntelligenceStore } from "../../../packages/storage/src/intelligence.js";
+import { OrganizationStore } from "../../../packages/storage/src/organization.js";
+import { AgentRegistry } from "../../../packages/agents/src/dynamic-registry.js";
+import { WorkforceRuntime, type ExecutorFactory } from "../../../packages/agents/src/workforce.js";
+import { PlannedTaskExecutor } from "../../../packages/agents/src/task-executor.js";
 import { OperationsAgentExecutor } from "../../../packages/agents/src/operations-executor.js";
 import { GitHubEngineeringAgentExecutor } from "../../../packages/agents/src/github-engineering-executor.js";
-import { PlannedTaskExecutor } from "../../../packages/agents/src/task-executor.js";
+import { ResearchAgentExecutor } from "../../../packages/agents/src/research-executor.js";
+import { InnovationAgentExecutor } from "../../../packages/agents/src/innovation-executor.js";
 import { TaskWorker } from "../../../packages/orchestrator/src/worker.js";
+import { ToolGateway } from "../../../packages/security/src/tool-gateway.js";
+import { registerGitHubTools } from "../../../packages/github/src/tools.js";
+import { registerResearchTools } from "../../../packages/research/src/tools.js";
+import { registerSandboxTools } from "../../../packages/sandbox/src/tools.js";
+import { DockerSandboxRunner } from "../../../packages/sandbox/src/docker-runner.js";
+import { OperationsMonitor } from "../../../packages/organization/src/operations.js";
+import { SecurityAuditor } from "../../../packages/organization/src/security.js";
+import { DeploymentEngine } from "../../../packages/organization/src/deployments.js";
+import { EvolutionEngine } from "../../../packages/organization/src/evolution.js";
+import { registerOrganizationTools } from "../../../packages/organization/src/tools.js";
 import { createProviderRuntime } from "./provider-runtime.js";
 import { createGitHubRuntime } from "./github-runtime.js";
 import { createResearchRuntime } from "./research-runtime.js";
-import { ResearchAgentExecutor } from "../../../packages/agents/src/research-executor.js";
-import { InnovationAgentExecutor } from "../../../packages/agents/src/innovation-executor.js";
-import type { AgentExecutor } from "../../../packages/agents/src/coordinator.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
+
 const providerRuntime = createProviderRuntime();
+const approvals = new ApprovalStore(databaseUrl);
+const gateway = new ToolGateway(databaseUrl, approvals);
 const store = new PostgresTaskStore(databaseUrl);
-const operations = new OperationsAgentExecutor(databaseUrl,providerRuntime.router);
+const organizationStore = new OrganizationStore(databaseUrl);
+const intelligenceStore = new IntelligenceStore(databaseUrl);
+const memoryStore = new MemoryStore(databaseUrl);
+const operations = new OperationsMonitor(databaseUrl);
+const securityAuditor = new SecurityAuditor(databaseUrl);
+const registry = new AgentRegistry(databaseUrl);
+
 let githubRuntime: ReturnType<typeof createGitHubRuntime> | undefined;
 let researchRuntime: ReturnType<typeof createResearchRuntime> | undefined;
+let sandboxRunner: DockerSandboxRunner | undefined;
+let operationsExecutor: OperationsAgentExecutor | undefined;
 
 function hasAnyGitHubConfig(): boolean {
-  return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY"]
+  return ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY","GITHUB_REPOSITORY_ALLOWLIST"]
     .some((key) => Boolean(process.env[key]?.trim()));
 }
 function hasCompleteGitHubConfig(): boolean {
@@ -27,8 +53,7 @@ function hasCompleteGitHubConfig(): boolean {
     .every((key) => Boolean(process.env[key]?.trim()));
 }
 function hasAnyResearchConfig(): boolean {
-  return ["TAVILY_API_KEY"]
-    .some((key) => Boolean(process.env[key]?.trim()));
+  return ["TAVILY_API_KEY"].some((key) => Boolean(process.env[key]?.trim()));
 }
 
 const controller = new AbortController();
@@ -36,31 +61,91 @@ process.on("SIGINT", () => controller.abort(new Error("SIGINT")));
 process.on("SIGTERM", () => controller.abort(new Error("SIGTERM")));
 
 try {
-  const executors: AgentExecutor[] = [operations];
+  await registry.ensureStaticAgents();
+
   if (hasAnyGitHubConfig()) {
     if (!hasCompleteGitHubConfig()) throw new Error("GitHub App configuration is partial; provide all required values or leave all unset");
     githubRuntime = createGitHubRuntime();
-    executors.push(
-      new GitHubEngineeringAgentExecutor("engineering-lead", providerRuntime.router, githubRuntime.gateway),
-      new GitHubEngineeringAgentExecutor("software-engineer", providerRuntime.router, githubRuntime.gateway),
-      new GitHubEngineeringAgentExecutor("quality-engineer", providerRuntime.router, githubRuntime.gateway)
-    );
+    registerGitHubTools(gateway, githubRuntime.client);
   }
   if (hasAnyResearchConfig()) {
     researchRuntime = createResearchRuntime();
-    executors.push(new ResearchAgentExecutor(providerRuntime.router,researchRuntime.gateway));
+    registerResearchTools(gateway,researchRuntime.provider,researchRuntime.evidence,intelligenceStore);
   }
-  if (researchRuntime && githubRuntime && process.env.GITHUB_REPOSITORY_CREATE_TOKEN?.trim()) {
-    executors.push(new InnovationAgentExecutor(providerRuntime.router,researchRuntime.gateway,githubRuntime.gateway));
+  if (process.env.CLOUDPILOT_SANDBOX_IMAGE?.trim()) {
+    sandboxRunner = new DockerSandboxRunner({
+      imageDigest: process.env.CLOUDPILOT_SANDBOX_IMAGE.trim(),
+      ...(process.env.CLOUDPILOT_DOCKER_BINARY?.trim() ? { dockerBinary: process.env.CLOUDPILOT_DOCKER_BINARY.trim() } : {})
+    });
+    registerSandboxTools(gateway,sandboxRunner);
   }
-  const executor = new PlannedTaskExecutor({ store, providers: providerRuntime.router, executors, globalConcurrency: 6 });
+
+  const deployments = githubRuntime
+    ? new DeploymentEngine({ store: organizationStore, repository: githubRuntime.client })
+    : undefined;
+  const evolution = githubRuntime && sandboxRunner
+    ? new EvolutionEngine({
+        store: organizationStore,
+        repository: githubRuntime.client,
+        sandbox: sandboxRunner,
+        repositoryName: process.env.CLOUDPILOT_EVOLUTION_REPOSITORY?.trim() || "KUNDURUHIMANEESHREDDY/cloudpilot"
+      })
+    : undefined;
+
+  registerOrganizationTools(gateway, {
+    store: organizationStore,
+    memory: memoryStore,
+    intelligence: intelligenceStore,
+    operations,
+    registry,
+    taskStore: store,
+    approvals,
+    security: securityAuditor,
+    ...(deployments ? { deployments } : {}),
+    ...(evolution ? { evolution } : {})
+  });
+
+  operationsExecutor = new OperationsAgentExecutor(databaseUrl,providerRuntime.router);
+  const factories = new Map<string, ExecutorFactory>();
+  factories.set("site-reliability-engineer", () => operationsExecutor);
+  if (githubRuntime) {
+    factories.set("engineering-lead", () => new GitHubEngineeringAgentExecutor("engineering-lead",providerRuntime.router,gateway));
+    factories.set("software-engineer", () => new GitHubEngineeringAgentExecutor("software-engineer",providerRuntime.router,gateway));
+    factories.set("quality-engineer", () => new GitHubEngineeringAgentExecutor("quality-engineer",providerRuntime.router,gateway));
+  }
+  if (researchRuntime) {
+    factories.set("product-researcher", () => new ResearchAgentExecutor(providerRuntime.router,gateway,intelligenceStore));
+  }
+  if (researchRuntime && githubRuntime) {
+    factories.set("innovation-architect", () => new InnovationAgentExecutor(providerRuntime.router,gateway,gateway));
+  }
+
+  const workforce = new WorkforceRuntime({
+    registry,
+    providers: providerRuntime.router,
+    tools: gateway,
+    availableCapabilities: gateway.capabilities(),
+    factories
+  });
+  const snapshot = await workforce.refresh(true);
+  const executor = new PlannedTaskExecutor({ store, providers: providerRuntime.router, workforce, globalConcurrency: 6 });
   const worker = new TaskWorker(store, executor, {
     workerId: process.env.CLOUDPILOT_WORKER_ID?.trim() || "cloudpilot-worker-" + process.pid,
     leaseSeconds: 90,
     idlePollMs: 1500,
     retryDelaySeconds: 45
   });
-  process.stdout.write(JSON.stringify({ event: "worker_started", departments: executor.supportedDepartments, githubEnabled: Boolean(githubRuntime), researchEnabled: Boolean(researchRuntime), innovationEnabled: Boolean(researchRuntime && githubRuntime && process.env.GITHUB_REPOSITORY_CREATE_TOKEN?.trim()) }) + "\n");
+  process.stdout.write(JSON.stringify({
+    event: "worker_started",
+    departments: executor.supportedDepartments,
+    agents: snapshot.definitions.map((definition) => definition.id),
+    registeredCapabilities: gateway.capabilities().length,
+    githubEnabled: Boolean(githubRuntime),
+    researchEnabled: Boolean(researchRuntime),
+    sandboxEnabled: Boolean(sandboxRunner),
+    deploymentEnabled: Boolean(deployments),
+    evolutionEnabled: Boolean(evolution)
+  }) + "\n");
   await worker.run(controller.signal);
 } catch (error) {
   process.stderr.write(JSON.stringify({ event: "worker_stopped_with_error", message: error instanceof Error ? error.message : "unknown" }) + "\n");
@@ -68,9 +153,17 @@ try {
 } finally {
   await Promise.allSettled([
     store.close(),
+    organizationStore.close(),
+    intelligenceStore.close(),
+    memoryStore.close(),
     operations.close(),
+    securityAuditor.close(),
+    registry.close(),
+    gateway.close(),
+    approvals.close(),
     providerRuntime.close(),
-    ...(githubRuntime ? [githubRuntime.close()] : []),
-    ...(researchRuntime ? [researchRuntime.close()] : [])
+    ...(operationsExecutor ? [operationsExecutor.close()] : []),
+    ...(researchRuntime ? [researchRuntime.close()] : []),
+    ...(githubRuntime ? [githubRuntime.close()] : [])
   ]);
 }

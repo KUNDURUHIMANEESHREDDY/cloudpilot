@@ -1,6 +1,6 @@
 import type { RiskLevel, TaskDepartment } from "../../contracts/src/index.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
-import { AGENT_CATALOGUE, getAgentDefinition } from "./registry.js";
+import { buildAgentCatalogue, STATIC_AGENT_CATALOGUE, type AgentCatalogue } from "./catalogue.js";
 
 export interface PlanningTask { id: string; title: string; objective: string; department: TaskDepartment; risk: RiskLevel; }
 export interface PlannedStep {
@@ -11,6 +11,11 @@ export interface ExecutionPlan {
   version: 1; taskId: string; steps: PlannedStep[];
   provider: string; model: string; createdAt: string;
 }
+
+export type AgentCatalogueSource =
+  | AgentCatalogue
+  | readonly import("../../contracts/src/index.js").AgentDefinition[]
+  | (() => Promise<readonly import("../../contracts/src/index.js").AgentDefinition[]>);
 
 const SYSTEM_PROMPT = [
   "You are CloudPilot's task planner. Return only one valid JSON object and no markdown.",
@@ -26,7 +31,15 @@ function isRisk(value: unknown): value is RiskLevel {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
 
-export function validatePlan(taskId: string, value: unknown, provider: string, model: string, minimumRisk: RiskLevel = "low", department?: TaskDepartment): ExecutionPlan {
+export function validatePlan(
+  taskId: string,
+  value: unknown,
+  provider: string,
+  model: string,
+  minimumRisk: RiskLevel = "low",
+  department?: TaskDepartment,
+  catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE
+): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
   if (raw.version !== 1 || !Array.isArray(raw.steps) || raw.steps.length < 1 || raw.steps.length > 12) throw new Error("Planner output does not match execution plan schema v1");
@@ -37,7 +50,7 @@ export function validatePlan(taskId: string, value: unknown, provider: string, m
     if (typeof step.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(step.id) || seen.has(step.id)) throw new Error("Plan step IDs must be unique and valid");
     seen.add(step.id);
     if (typeof step.agentId !== "string") throw new Error("Plan step agentId is required");
-    const agent = getAgentDefinition(step.agentId);
+    const agent = catalogue.get(step.agentId);
     if (!agent) throw new Error("Planner selected an unknown agent: " + step.agentId);
     if (department && agent.department !== department) throw new Error("Planner selected an agent outside the task department");
     if (typeof step.objective !== "string" || !step.objective.trim() || step.objective.length > 4000) throw new Error("Plan step objective is invalid");
@@ -70,35 +83,46 @@ export function validatePlan(taskId: string, value: unknown, provider: string, m
   return { version: 1, taskId, steps, provider, model, createdAt: new Date().toISOString() };
 }
 
+function fixedSource(source: AgentCatalogueSource): (() => Promise<readonly import("../../contracts/src/index.js").AgentDefinition[]>) | AgentCatalogue {
+  if (typeof source === "function") return source;
+  if (Array.isArray(source)) return buildAgentCatalogue(source);
+  return source as AgentCatalogue;
+}
+
 export class AgentPlanner {
   readonly #providers: ProviderRouter;
   readonly #model: string;
-  readonly #availableAgentIds: ReadonlySet<string>;
-  constructor(providers: ProviderRouter, model = "provider-default", availableAgentIds: readonly string[] = AGENT_CATALOGUE.map((agent) => agent.id)) {
-    if (availableAgentIds.length === 0) throw new Error("At least one real agent executor must be configured");
+  readonly #source: AgentCatalogue | (() => Promise<readonly import("../../contracts/src/index.js").AgentDefinition[]>);
+
+  constructor(providers: ProviderRouter, model = "provider-default", source: AgentCatalogueSource = STATIC_AGENT_CATALOGUE) {
     this.#providers = providers;
     this.#model = model;
-    this.#availableAgentIds = new Set(availableAgentIds);
-    for (const id of this.#availableAgentIds) if (!getAgentDefinition(id)) throw new Error("Unknown configured agent executor: " + id);
+    this.#source = fixedSource(source);
   }
+
+  async #catalogue(): Promise<AgentCatalogue> {
+    if (typeof this.#source === "function") return buildAgentCatalogue(await this.#source());
+    return this.#source;
+  }
+
   async plan(task: PlanningTask): Promise<ExecutionPlan> {
-    const catalogue = AGENT_CATALOGUE.filter((agent) => this.#availableAgentIds.has(agent.id) && agent.department === task.department).map((agent) => ({
-      id: agent.id, department: agent.department, capabilities: agent.capabilities,
-      maxConcurrentTasks: agent.maxConcurrentTasks
+    const catalogue = await this.#catalogue();
+    const candidates = catalogue.list(task.department).map((agent) => ({
+      id: agent.id, name: agent.name, department: agent.department,
+      capabilities: agent.capabilities, maxConcurrentTasks: agent.maxConcurrentTasks,
+      systemPrompt: agent.systemPrompt
     }));
-    if (catalogue.length === 0) throw new Error("No real executors are configured for department " + task.department);
+    if (candidates.length === 0) throw new Error("No real executors are configured for department " + task.department);
     const response = await this.#providers.complete({
       model: this.#model,
       systemPrompt: SYSTEM_PROMPT,
-      input: JSON.stringify({ task, availableAgents: catalogue }),
+      input: JSON.stringify({ task, availableAgents: candidates }),
       maxOutputTokens: 3000,
       estimatedCostInr: 0
     });
     let parsed: unknown;
     try { parsed = JSON.parse(response.output); }
     catch { throw new Error("Planner returned invalid JSON; task was not dispatched"); }
-    const plan = validatePlan(task.id, parsed, response.provider, response.model, task.risk, task.department);
-    if (plan.steps.some((step) => !this.#availableAgentIds.has(step.agentId))) throw new Error("Planner selected an agent without a configured executor");
-    return plan;
+    return validatePlan(task.id, parsed, response.provider, response.model, task.risk, task.department, catalogue);
   }
 }

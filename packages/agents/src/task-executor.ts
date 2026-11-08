@@ -2,34 +2,47 @@ import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ClaimedTask, PostgresTaskStore } from "../../storage/src/postgres.js";
 import type { TaskDepartment } from "../../contracts/src/index.js";
 import type { TaskExecutor } from "../../orchestrator/src/worker.js";
-import { AgentCoordinator, type AgentExecutor } from "./coordinator.js";
-import { getAgentDefinition } from "./registry.js";
+import { AgentCoordinator } from "./coordinator.js";
 import { AgentPlanner, validatePlan, type ExecutionPlan } from "./planner.js";
+import type { WorkforceRuntime } from "./workforce.js";
 
 export class PlannedTaskExecutor implements TaskExecutor {
-  readonly supportedDepartments: readonly TaskDepartment[];
   readonly #store: PostgresTaskStore;
-  readonly #planner: AgentPlanner;
-  readonly #coordinator: AgentCoordinator;
+  readonly #workforce: WorkforceRuntime;
+  readonly #providers: ProviderRouter;
+  readonly #model: string;
+  readonly #globalConcurrency: number;
 
   constructor(input: {
     store: PostgresTaskStore;
     providers: ProviderRouter;
-    executors: readonly AgentExecutor[];
+    workforce: WorkforceRuntime;
     model?: string;
     globalConcurrency?: number;
   }) {
     this.#store = input.store;
-    this.supportedDepartments = [...new Set(input.executors.map((executor) => {
-      const definition = getAgentDefinition(executor.agentId);
-      if (!definition) throw new Error("Executor has no registered agent definition");
-      return definition.department;
-    }))];
-    this.#planner = new AgentPlanner(input.providers, input.model ?? "provider-default", input.executors.map((executor) => executor.agentId));
-    this.#coordinator = new AgentCoordinator(input.executors, input.globalConcurrency ?? 6);
+    this.#workforce = input.workforce;
+    this.#providers = input.providers;
+    this.#model = input.model ?? "provider-default";
+    this.#globalConcurrency = input.globalConcurrency ?? 6;
+  }
+
+  /** Kept for the TaskWorker contract; dynamic departments are resolved asynchronously below. */
+  get supportedDepartments(): readonly TaskDepartment[] {
+    return this.#workforce.supportedDepartments();
+  }
+
+  async departments(): Promise<readonly TaskDepartment[]> {
+    await this.#workforce.refresh();
+    return this.#workforce.supportedDepartments();
   }
 
   async execute(task: ClaimedTask, signal: AbortSignal): Promise<unknown> {
+    const snapshot = await this.#workforce.refresh(true);
+    if (snapshot.catalogue.list(task.department).length === 0) {
+      throw new Error("No executable agent is available for department " + task.department + "; task remains blocked until the required tools are configured");
+    }
+    const planner = new AgentPlanner(this.#providers, this.#model, snapshot.catalogue);
     const events = await this.#store.events(task.owner_id, task.id);
     const planEvent = [...events].reverse().find((event) => event.event_type === "task.plan_created");
     let plan: ExecutionPlan;
@@ -39,9 +52,9 @@ export class PlannedTaskExecutor implements TaskExecutor {
       if (!stored || stored.taskId !== task.id || typeof stored.provider !== "string" || typeof stored.model !== "string") {
         throw new Error("Persisted task plan is invalid; refusing to re-plan implicitly");
       }
-      plan = validatePlan(task.id, { version: stored.version, steps: stored.steps }, stored.provider, stored.model, task.risk, task.department);
+      plan = validatePlan(task.id, { version: stored.version, steps: stored.steps }, stored.provider, stored.model, task.risk, task.department, snapshot.catalogue);
     } else {
-      plan = await this.#planner.plan({ id: task.id, title: task.title, objective: task.objective, department: task.department, risk: task.risk });
+      plan = await planner.plan({ id: task.id, title: task.title, objective: task.objective, department: task.department, risk: task.risk });
       await this.#store.appendEvent(task.owner_id, task.id, "task.plan_created", { plan }, "system");
     }
 
@@ -51,7 +64,8 @@ export class PlannedTaskExecutor implements TaskExecutor {
       const payload = event.payload as { stepId?: unknown; result?: unknown };
       if (typeof payload.stepId === "string") completedResults[payload.stepId] = payload.result;
     }
-    const results = await this.#coordinator.execute(plan,signal,task.owner_id,completedResults,{
+    const coordinator = new AgentCoordinator(snapshot.executors, this.#globalConcurrency, snapshot.catalogue);
+    const results = await coordinator.execute(plan,signal,task.owner_id,completedResults,{
       onStarted:(stepId,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_started",{ stepId,executionId },agentId),
       onCompleted:(stepId,result,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_completed",{ stepId,executionId,result },agentId),
       onFailed:(stepId,agentId,executionId,errorType) => this.#store.appendEvent(task.owner_id,task.id,"task.step_failed",{ stepId,executionId,errorType },agentId),

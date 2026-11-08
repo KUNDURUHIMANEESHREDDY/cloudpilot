@@ -3,6 +3,7 @@ import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
 import { registrableDomain } from "../../intelligence/src/opportunity-scoring.js";
+import { getAgentDefinition } from "./registry.js";
 
 interface SearchOutput {
   provider: "tavily";
@@ -13,30 +14,45 @@ interface ToolReply { type: "tool_call" | "final"; capability?: string; input?: 
 interface Finding { claim: string; impact: string; evidenceUrls: string[]; }
 interface Recommendation { idea: string; whyNow: string; priority: "high" | "medium" | "low"; evidenceUrls: string[]; }
 
+/** Durable report sink implemented by IntelligenceStore. */
+export interface ResearchReportWriter {
+  saveReport(input: {
+    ownerId: string; taskId?: string; summary: string;
+    findings: unknown; recommendations: unknown;
+    sources: readonly string[]; scores: unknown;
+  }): Promise<unknown>;
+}
+
 export class ResearchAgentExecutor implements AgentExecutor {
   readonly agentId = "product-researcher";
   readonly #providers: ProviderRouter;
   readonly #tools: ToolGateway;
+  readonly #reports: ResearchReportWriter | undefined;
   readonly #maxToolCalls: number;
 
-  constructor(providers: ProviderRouter, tools: ToolGateway, maxToolCalls = 6) {
+  constructor(providers: ProviderRouter, tools: ToolGateway, reports?: ResearchReportWriter, maxToolCalls = 6) {
     if (!Number.isInteger(maxToolCalls) || maxToolCalls < 1 || maxToolCalls > 8) throw new Error("maxToolCalls must be between 1 and 8");
     this.#providers = providers;
     this.#tools = tools;
+    this.#reports = reports;
     this.#maxToolCalls = maxToolCalls;
   }
 
   async execute(context: AgentExecutionContext): Promise<unknown> {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Research task cancelled");
-    const allowed = ["research.search","opportunity.score"];
-    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || !context.step.capabilities.includes("research.search") || !context.step.capabilities.includes("opportunity.score")) throw new Error("Research agent requires both real search and evidence scoring capabilities");
+    const definition = getAgentDefinition(this.agentId);
+    const allowed = definition?.capabilities ?? ["research.search","opportunity.score"];
+    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || !context.step.capabilities.includes("research.search") || !context.step.capabilities.includes("opportunity.score")) throw new Error("Research agent requires both real search and evidence scoring capabilities within its grant");
     const actor = {
       ownerId: context.ownerId,
       actorId: this.agentId,
       agentId: this.agentId,
       capabilities: context.step.capabilities
     };
-    const history: Array<{ capability: string; output: unknown }> = [];
+    const history: Array<{ capability: string; output: unknown }> = (await this.#tools.resumeApproved(actor,context.taskId,context.step.id,context.signal)).map((item) => ({
+      capability: "approved-action-resume",
+      output: item.output
+    }));
     const knownResults = new Map<string,{ title: string; url: string; content: string; score: number; publishedAt?: string }>();
     const opportunityScores: unknown[] = [];
     const systemPrompt = [
@@ -99,10 +115,22 @@ export class ResearchAgentExecutor implements AgentExecutor {
         if (cited.size < 3 || domains.size < 2) throw new Error("Research report requires at least three cited sources across two independent domains");
         if (opportunityScores.length === 0) throw new Error("Daily intelligence report must include at least one tool-generated opportunity score");
         const sources = [...cited].map((url) => knownResults.get(url)!);
+        const report = this.#reports
+          ? await this.#reports.saveReport({
+              ownerId: context.ownerId,
+              taskId: context.taskId,
+              summary: result.summary.slice(0,5000),
+              findings,
+              recommendations,
+              sources: [...cited],
+              scores: opportunityScores
+            })
+          : null;
         return {
           agentId: this.agentId, provider: response.provider, model: response.model,
           summary: result.summary.slice(0,5000), findings, recommendations,
-          sources, opportunityScores
+          sources, opportunityScores,
+          reportId: report && typeof report === "object" && "id" in report ? (report as { id: string }).id : null
         };
       }
       if (reply.type !== "tool_call" || typeof reply.capability !== "string" || !reply.input || typeof reply.input !== "object" || Array.isArray(reply.input)) {

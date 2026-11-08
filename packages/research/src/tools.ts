@@ -9,7 +9,13 @@ import type { OpportunityScore } from "../../intelligence/src/opportunity-scorin
 
 type CandidateInput = Omit<OpportunityCandidate,"evidence"> & { evidenceUrls: string[] };
 
-export function registerResearchTools(gateway: ToolGateway, search: TavilySearchProvider, evidence: SearchEvidenceRegistry): void {
+export interface ResearchToolPersistence {
+  recordSearch(input: { ownerId: string; taskId: string; response: import("./tavily-search.js").SearchResponse }): Promise<void>;
+  recordEvidence(input: { ownerId: string; taskId: string; items: readonly import("../../intelligence/src/opportunity-scoring.js").EvidenceItem[] }): Promise<void>;
+  recordOpportunity(input: { ownerId: string; taskId: string; candidate: OpportunityCandidate; score: OpportunityScore }): Promise<void>;
+}
+
+export function registerResearchTools(gateway: ToolGateway, search: TavilySearchProvider, evidence: SearchEvidenceRegistry, persistence?: ResearchToolPersistence): void {
   gateway.register<SearchRequest, unknown>({
     capability: "research.search",
     resource: (input) => "web-search:" + input.query.slice(0,300),
@@ -17,7 +23,10 @@ export function registerResearchTools(gateway: ToolGateway, search: TavilySearch
     risk: (): RiskLevel => "low",
     execute: async (input, context) => {
       const response = await search.search(input,context.signal);
-      if (context.taskId) evidence.add(context.taskId,response.results);
+      if (context.taskId) {
+        evidence.add(context.taskId,response.results);
+        if (persistence) await persistence.recordSearch({ ownerId: context.actor.ownerId, taskId: context.taskId, response });
+      }
       return response;
     }
   });
@@ -37,7 +46,13 @@ export function registerResearchTools(gateway: ToolGateway, search: TavilySearch
       if (!context.taskId) throw new Error("Opportunity scoring must be scoped to a task");
       const { evidenceUrls, ...candidate } = input.candidate;
       const evidenceItems = evidence.resolve(context.taskId,evidenceUrls);
-      return scoreOpportunity({ ...candidate,evidence: evidenceItems },input.asOf ? new Date(input.asOf) : new Date());
+      const scoredCandidate: OpportunityCandidate = { ...candidate,evidence: evidenceItems };
+      const score = scoreOpportunity(scoredCandidate,input.asOf ? new Date(input.asOf) : new Date());
+      if (persistence) {
+        await persistence.recordEvidence({ ownerId: context.actor.ownerId, taskId: context.taskId, items: evidenceItems });
+        await persistence.recordOpportunity({ ownerId: context.actor.ownerId, taskId: context.taskId, candidate: scoredCandidate, score });
+      }
+      return score;
     }
   });
 }

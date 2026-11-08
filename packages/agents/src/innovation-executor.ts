@@ -4,9 +4,12 @@ import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
 import type { OpportunityScore } from "../../intelligence/src/opportunity-scoring.js";
 import type { ProjectQualityResult, ProjectSpecification } from "../../innovation/src/quality-gate.js";
+import { getAgentDefinition } from "./registry.js";
 
 interface ToolReply { type: "tool_call" | "final"; capability?: string; input?: Record<string, unknown>; result?: unknown; }
 interface RepoResult { fullName: string; htmlUrl: string; defaultBranch: string; private: true; installationAccess: "ready" | "not_installed"; }
+interface SandboxVerificationResult { passed: boolean; exitCode: number | null; timedOut: boolean; stdout: string; stderr: string; }
+interface PersistedProject { id: string; status: string; repository_full_name: string; }
 const REQUIRED_FILES = ["README.md","package.json","tsconfig.json","docs/ARCHITECTURE.md","docs/SECURITY.md","docs/PROJECT_SPEC.md","docs/RESEARCH.md","src/index.ts","tests/smoke.test.ts",".gitignore",".github/workflows/ci.yml"];
 
 export class InnovationAgentExecutor implements AgentExecutor {
@@ -26,14 +29,18 @@ export class InnovationAgentExecutor implements AgentExecutor {
 
   async execute(context: AgentExecutionContext): Promise<unknown> {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Innovation task cancelled");
-    const allowed = ["research.search","opportunity.score","project.quality.evaluate","github.repo.create","github.file.write"];
-    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || allowed.some((capability) => !context.step.capabilities.includes(capability))) throw new Error("Innovation agent requires all five gated research, quality and private-repository capabilities");
+    const definition = getAgentDefinition(this.agentId);
+    const gateCapabilities = ["research.search","opportunity.score","project.quality.evaluate","github.repo.create","github.file.write","sandbox.verify","innovation.persist"];
+    const allowed = definition?.capabilities ?? gateCapabilities;
+    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || gateCapabilities.some((capability) => !context.step.capabilities.includes(capability))) throw new Error("Innovation agent requires the gated research, quality, repository, sandbox and persistence capabilities");
     const actor = { ownerId: context.ownerId, actorId: this.agentId, agentId: this.agentId, capabilities: context.step.capabilities };
     const history: Array<{ capability: string; output: unknown }> = [];
     let opportunityScore: OpportunityScore | undefined;
     let qualityResult: ProjectQualityResult | undefined;
+    let specification: ProjectSpecification | undefined;
     let createdRepo: RepoResult | undefined;
     const filesWritten = new Set<string>();
+    const fileContents = new Map<string,string>();
     const systemPrompt = [
       "You are CloudPilot's innovation architect. Your objective is to produce a genuinely useful, evidence-backed private software project.",
       "First discover a real problem and recent market evidence using research.search. Use at least three independent source URLs across at least two domains.",
@@ -43,9 +50,9 @@ export class InnovationAgentExecutor implements AgentExecutor {
       "Create a repository only after the score and quality gate both approve. The repository tool creates a private repository under the configured owner.",
       "After repository creation, write these files on its default branch: README.md, package.json, tsconfig.json, docs/ARCHITECTURE.md, docs/SECURITY.md, docs/PROJECT_SPEC.md, docs/RESEARCH.md, src/index.ts, tests/smoke.test.ts, .gitignore, .github/workflows/ci.yml. The CI workflow must be manual workflow_dispatch only, read-only permissions, and contain no secrets references or automatic triggers.",
       "Do not create a public repository, spend money, or write to any repository other than the new repository returned by github.repo.create.",
-      "Do not claim tests passed: this executor does not run untrusted code. Clearly label the result as scaffolded and awaiting isolated build/test verification.",
+      "After the required files exist, the executor validates the generated workspace in the isolated sandbox and persists the project record. Never claim tests passed yourself; report only the real verification returned.",
       "Return only JSON tool calls or a final JSON result.",
-      "Tool call: {\"type\":\"tool_call\",\"capability\":\"research.search|opportunity.score|project.quality.evaluate|github.repo.create|github.file.write\",\"input\":{...}}.",
+      "Tool call: {\"type\":\"tool_call\",\"capability\":\"research.search|opportunity.score|project.quality.evaluate|github.repo.create|github.file.write|sandbox.verify|innovation.persist\",\"input\":{...}}.",
       "Final: {\"type\":\"final\",\"result\":{\"status\":\"no_candidate_passed_90|quality_gate_rejected|scaffolded\",\"summary\":\"...\",\"projectName\":\"...\",\"files\":[...]}}."
     ].join("\n");
 
@@ -79,11 +86,29 @@ export class InnovationAgentExecutor implements AgentExecutor {
         if (result.status === "scaffolded") {
           if (!opportunityScore?.eligible || !qualityResult?.approved || !createdRepo || createdRepo.installationAccess !== "ready") throw new Error("Innovation agent claimed completion without passing all gates");
           for (const path of REQUIRED_FILES) if (!filesWritten.has(path)) throw new Error("Required project scaffold file is missing: " + path);
+          if (!specification) throw new Error("Project specification is missing from the quality gate call");
+          if (fileContents.size !== filesWritten.size) throw new Error("Not every written project file has captured content for sandbox verification");
+          const verification = await this.#githubTools.invoke<{ files: Record<string,string>; preset: string }, SandboxVerificationResult>({
+            actor, capability: "sandbox.verify",
+            input: { files: Object.fromEntries(fileContents), preset: "cloudpilot-verify" },
+            correlationId: randomUUID(), taskId: context.taskId, stepId: context.step.id, signal: context.signal
+          });
+          const status = verification.passed ? "verified" : "validation_failed";
+          const project = await this.#githubTools.invoke<Record<string, unknown>, PersistedProject>({
+            actor, capability: "innovation.persist",
+            input: {
+              name: specification.name, repositoryFullName: createdRepo.fullName,
+              repositoryUrl: createdRepo.htmlUrl, specification,
+              opportunityScore, verification, status
+            },
+            correlationId: randomUUID(), taskId: context.taskId, stepId: context.step.id, signal: context.signal
+          });
           return {
             agentId: this.agentId, provider: response.provider, model: response.model,
-            status: "scaffolded_not_tested", summary: result.summary,
+            status, summary: result.summary,
             opportunityScore, qualityResult, repository: createdRepo,
-            files: [...filesWritten], testsExecuted: false
+            files: [...filesWritten], testsExecuted: true,
+            verification, projectId: project.id, projectStatus: project.status
           };
         }
         if (createdRepo) throw new Error("Innovation agent cannot report a rejected candidate after creating a repository");
@@ -126,7 +151,10 @@ export class InnovationAgentExecutor implements AgentExecutor {
         });
       }
       if (reply.capability === "opportunity.score") opportunityScore = output as OpportunityScore;
-      if (reply.capability === "project.quality.evaluate") qualityResult = output as ProjectQualityResult;
+      if (reply.capability === "project.quality.evaluate") {
+        qualityResult = output as ProjectQualityResult;
+        specification = reply.input.specification as ProjectSpecification;
+      }
       if (reply.capability === "github.repo.create") {
         createdRepo = output as RepoResult;
         if (createdRepo.private !== true || createdRepo.installationAccess !== "ready") throw new Error("Private repository exists but the GitHub App installation cannot access it");
@@ -135,6 +163,7 @@ export class InnovationAgentExecutor implements AgentExecutor {
         const path = reply.input.path;
         if (typeof path !== "string") throw new Error("Project file write is missing a path");
         filesWritten.add(path);
+        fileContents.set(path,String(reply.input.content ?? ""));
       }
       const serialized = JSON.stringify(output) ?? "null";
       if (serialized.length > 100000) throw new Error("Innovation tool output exceeds the context limit");

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionPlan, PlannedStep } from "./planner.js";
-import { getAgentDefinition } from "./registry.js";
+import { STATIC_AGENT_CATALOGUE, type AgentCatalogue } from "./catalogue.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
 
 export interface AgentExecutionContext {
@@ -83,17 +83,19 @@ export class AgentCoordinator {
   readonly #executors: ReadonlyMap<string, AgentExecutor>;
   readonly #semaphores: Map<string, Semaphore>;
   readonly #global: Semaphore;
-  constructor(executors: readonly AgentExecutor[], globalConcurrency = 6) {
+  readonly #catalogue: AgentCatalogue;
+  constructor(executors: readonly AgentExecutor[], globalConcurrency = 6, catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE) {
     if (!Number.isInteger(globalConcurrency) || globalConcurrency < 1 || globalConcurrency > 24) throw new Error("globalConcurrency must be between 1 and 24");
     this.#executors = new Map(executors.map((executor) => [executor.agentId, executor]));
     if (this.#executors.size !== executors.length) throw new Error("Duplicate agent executor registration");
     this.#semaphores = new Map();
     this.#global = new Semaphore(globalConcurrency);
+    this.#catalogue = catalogue;
   }
 
   async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>> = {}, handlers: StepLifecycleHandlers = {}): Promise<Readonly<Record<string, unknown>>> {
     for (const step of plan.steps) {
-      const agent = getAgentDefinition(step.agentId);
+      const agent = this.#catalogue.get(step.agentId);
       if (!agent || !this.#executors.has(step.agentId)) throw new Error("No real executor is registered for agent " + step.agentId);
       if (step.capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan exceeds agent capability grant");
       if (!this.#semaphores.has(agent.id)) this.#semaphores.set(agent.id, new Semaphore(agent.maxConcurrentTasks));

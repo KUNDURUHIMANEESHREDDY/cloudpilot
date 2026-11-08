@@ -1,7 +1,4 @@
-import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
-import { ToolGateway } from "../../../packages/security/src/tool-gateway.js";
 import { GitHubAppClient } from "../../../packages/github/src/app-client.js";
-import { registerGitHubTools } from "../../../packages/github/src/tools.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -9,27 +6,17 @@ function required(name: string): string {
   return value.trim();
 }
 
-export function createGitHubRuntime(): { client: GitHubAppClient; gateway: ToolGateway; close: () => Promise<void> } {
-  const databaseUrl = required("DATABASE_URL");
+/** Creates the real GitHub App client. Tool registration is owned by the shared worker gateway. */
+export function createGitHubRuntime(): { client: GitHubAppClient; close: () => Promise<void> } {
   const allowlist = required("GITHUB_REPOSITORY_ALLOWLIST").split(",").map((value) => value.trim()).filter(Boolean);
-  const approvals = new ApprovalStore(databaseUrl);
-  try {
-    const client = new GitHubAppClient({
-      appId: required("GITHUB_APP_ID"),
-      installationId: required("GITHUB_APP_INSTALLATION_ID"),
-      privateKeyPem: required("GITHUB_APP_PRIVATE_KEY"),
-      repositoryAllowlist: allowlist,
-      ...(process.env.GITHUB_REPOSITORY_CREATE_TOKEN ? { repositoryCreationToken: process.env.GITHUB_REPOSITORY_CREATE_TOKEN } : {}),
-      ...(process.env.GITHUB_REPOSITORY_OWNER ? { repositoryOwner: process.env.GITHUB_REPOSITORY_OWNER } : {})
-    });
-    const gateway = new ToolGateway(databaseUrl, approvals);
-    registerGitHubTools(gateway, client);
-    return {
-      client, gateway,
-      close: async () => { await gateway.close(); await approvals.close(); }
-    };
-  } catch (error) {
-    void approvals.close();
-    throw error;
-  }
+  if (allowlist.length === 0) throw new Error("GITHUB_REPOSITORY_ALLOWLIST must contain at least one repository");
+  const client = new GitHubAppClient({
+    appId: required("GITHUB_APP_ID"),
+    installationId: required("GITHUB_APP_INSTALLATION_ID"),
+    privateKeyPem: required("GITHUB_APP_PRIVATE_KEY"),
+    repositoryAllowlist: allowlist,
+    ...(process.env.GITHUB_REPOSITORY_CREATE_TOKEN?.trim() ? { repositoryCreationToken: process.env.GITHUB_REPOSITORY_CREATE_TOKEN.trim() } : {}),
+    ...(process.env.GITHUB_REPOSITORY_OWNER?.trim() ? { repositoryOwner: process.env.GITHUB_REPOSITORY_OWNER.trim() } : {})
+  });
+  return { client, close: async () => undefined };
 }

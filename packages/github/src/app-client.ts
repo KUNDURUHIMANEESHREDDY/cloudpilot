@@ -30,6 +30,11 @@ function splitRepository(fullName: string): { owner: string; name: string; canon
   if (!match) throw new Error("Repository must be supplied as owner/name");
   return { owner: match[1]!, name: match[2]!, canonical: (match[1] + "/" + match[2]).toLowerCase() };
 }
+function assertWorkflowFile(workflowFile: string): void {
+  if (!/^[A-Za-z0-9._/-]{1,200}\.ya?ml$/.test(workflowFile) || workflowFile.startsWith("/") || workflowFile.split("/").includes("..")) {
+    throw new Error("Workflow file must be a safe repository-relative YAML path");
+  }
+}
 
 export class GitHubAppClient {
   readonly #appId: string;
@@ -275,6 +280,79 @@ export class GitHubAppClient {
       method: "POST",
       body: JSON.stringify({ body: input.body, event: input.event })
     });
+  }
+
+  async commentOnIssue(input: { repository: string; issueNumber: number; body: string }): Promise<{ id: number; html_url: string; body: string }> {
+    const parsed = await this.#assertPrivate(input.repository);
+    if (!Number.isInteger(input.issueNumber) || input.issueNumber < 1) throw new Error("Invalid issue number");
+    if (!input.body.trim() || input.body.length > 65536) throw new Error("Issue comment must be between 1 and 65536 characters");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/issues/" + input.issueNumber + "/comments", {
+      method: "POST",
+      body: JSON.stringify({ body: input.body })
+    });
+  }
+
+  async getBranchHead(repository: string, branch = "main"): Promise<{ sha: string; branch: string }> {
+    const parsed = this.#assertAllowed(repository);
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch) || branch.includes("..")) throw new Error("Invalid branch name");
+    const ref = await this.#request<{ object: { sha: string } }>(
+      parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/git/ref/heads/" + encodeURIComponent(branch)
+    );
+    if (!/^[a-f0-9]{40}$/i.test(ref.object.sha)) throw new Error("GitHub returned an invalid commit SHA");
+    return { sha: ref.object.sha, branch };
+  }
+
+  async deleteFile(input: { repository: string; path: string; message: string; branch?: string }): Promise<{ commitSha: string }> {
+    const parsed = await this.#assertPrivate(input.repository);
+    const branch = input.branch ?? "main";
+    if (parsed.canonical === CLOUDPILOT_REPO && branch !== "main") throw new Error("CloudPilot repository is main-only; non-main deletes are prohibited");
+    if (!input.path.trim() || input.path.startsWith("/") || input.path.split("/").includes("..")) throw new Error("Invalid repository file path");
+    if (!input.message.trim()) throw new Error("Commit message is required");
+    const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
+    const existing = await this.getFile(input.repository, input.path, branch);
+    const result = await this.#request<{ commit: { sha: string } }>(
+      parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/contents/" + encodedPath,
+      { method: "DELETE", body: JSON.stringify({ message: input.message, sha: existing.sha, branch }) }
+    );
+    return { commitSha: result.commit.sha };
+  }
+
+  async dispatchWorkflow(input: { repository: string; workflowFile: string; ref: string; inputs?: Record<string, string> }): Promise<{ dispatched: true; workflowFile: string; ref: string }> {
+    const parsed = await this.#assertPrivate(input.repository);
+    assertWorkflowFile(input.workflowFile);
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(input.ref) || input.ref.includes("..")) throw new Error("Invalid workflow ref");
+    const inputs = input.inputs ?? {};
+    for (const [key, value] of Object.entries(inputs)) {
+      if (!/^[A-Za-z0-9_]{1,64}$/.test(key) || typeof value !== "string" || value.length > 1000) throw new Error("Workflow dispatch inputs are invalid");
+    }
+    const encoded = input.workflowFile.split("/").map(encodeURIComponent).join("/");
+    await this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/actions/workflows/" + encoded + "/dispatches", {
+      method: "POST",
+      body: JSON.stringify({ ref: input.ref, inputs })
+    });
+    return { dispatched: true, workflowFile: input.workflowFile, ref: input.ref };
+  }
+
+  async listWorkflowRuns(repository: string, workflowFile?: string, limit = 20): Promise<Array<{ id: number; status: string; conclusion: string | null; head_sha: string; html_url: string; created_at: string; event: string }>> {
+    const parsed = this.#assertAllowed(repository);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Workflow run limit must be between 1 and 100");
+    const path = workflowFile
+      ? (assertWorkflowFile(workflowFile), "/repos/" + parsed.owner + "/" + parsed.name + "/actions/workflows/" + workflowFile.split("/").map(encodeURIComponent).join("/") + "/runs?per_page=" + limit)
+      : "/repos/" + parsed.owner + "/" + parsed.name + "/actions/runs?per_page=" + limit;
+    const result = await this.#request<{ workflow_runs: Array<{ id: number; status: string; conclusion: string | null; head_sha: string; html_url: string; created_at: string; event: string }> }>(parsed, path);
+    return result.workflow_runs;
+  }
+
+  async getWorkflowRun(repository: string, runId: number): Promise<{ id: number; status: string; conclusion: string | null; head_sha: string; html_url: string; created_at: string; event: string }> {
+    const parsed = this.#assertAllowed(repository);
+    if (!Number.isInteger(runId) || runId < 1) throw new Error("Invalid workflow run ID");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/actions/runs/" + runId);
+  }
+
+  async getCommitChecks(repository: string, ref: string): Promise<{ total_count: number; check_runs: Array<{ name: string; status: string; conclusion: string | null; html_url?: string }> }> {
+    const parsed = this.#assertAllowed(repository);
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(ref) || ref.includes("..")) throw new Error("Invalid commit ref");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/commits/" + encodeURIComponent(ref) + "/check-runs?per_page=100");
   }
 
   async mergePullRequest(repository: string, pullNumber: number, method: "merge" | "squash" | "rebase" = "squash"): Promise<{ merged: boolean; sha: string }> {

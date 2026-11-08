@@ -5,6 +5,7 @@ import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface TaskExecutor {
   readonly supportedDepartments: readonly TaskDepartment[];
+  departments?(): Promise<readonly TaskDepartment[]>;
   execute(task: ClaimedTask, signal: AbortSignal): Promise<unknown>;
 }
 export interface WorkerOptions {
@@ -21,7 +22,6 @@ export class TaskWorker {
 
   constructor(store: PostgresTaskStore, executor: TaskExecutor, options: WorkerOptions) {
     if (!options.workerId.trim()) throw new Error("workerId is required");
-    if (executor.supportedDepartments.length === 0) throw new Error("Worker must have at least one supported task department");
     this.#store = store;
     this.#executor = executor;
     this.#options = {
@@ -37,7 +37,12 @@ export class TaskWorker {
 
   async run(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      const task = await this.#store.claimNext(this.#options.workerId, this.#options.leaseSeconds, this.#executor.supportedDepartments);
+      const departments = this.#executor.departments ? await this.#executor.departments() : this.#executor.supportedDepartments;
+      if (departments.length === 0) {
+        await this.#delay(this.#options.idlePollMs, signal);
+        continue;
+      }
+      const task = await this.#store.claimNext(this.#options.workerId, this.#options.leaseSeconds, departments);
       if (!task) {
         await this.#delay(this.#options.idlePollMs, signal);
         continue;
