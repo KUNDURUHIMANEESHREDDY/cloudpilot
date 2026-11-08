@@ -10,11 +10,13 @@
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc -b --pretty false",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "dev:api": "node --experimental-strip-types apps/control-plane/src/server.ts",
+    "test": "node --test tests/*.test.js",
+    "dev:api": "npm run build && node dist/apps/control-plane/src/server.js",
     "start:api": "node dist/apps/control-plane/src/server.js",
     "db:migrate": "node --experimental-strip-types apps/control-plane/src/migrate.ts",
-    "db:bootstrap-owner": "node --experimental-strip-types apps/control-plane/src/bootstrap-owner.ts"
+    "db:bootstrap-owner": "node --experimental-strip-types apps/control-plane/src/bootstrap-owner.ts",
+    "start:worker": "npm run build && node dist/apps/worker/src/main.js",
+    "verify": "npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
