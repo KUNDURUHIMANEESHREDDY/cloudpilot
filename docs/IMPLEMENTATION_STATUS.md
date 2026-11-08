@@ -18,7 +18,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | GitHub App authentication and private repository allowlist | Yes | No App credentials or installation permissions | Code implemented, not activated |
 | GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
 | Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
-| Isolated coding workspace and secure test runner | No | — | Not implemented |
+| Isolated coding workspace and secure test runner | Yes: digest-pinned Docker runner, network disabled, read-only root filesystem, dropped capabilities, no-new-privileges, PID/memory/CPU/output/time limits, ephemeral workspace and traversal checks | Docker host/image not configured; runner not executed or wired into GitHub engineering loop | Execution primitive implemented; integration and runtime verification pending |
 | GitHub Actions execution | Workflow committed | Jobs have no assigned runner and no steps have run | Blocked/unverified |
 | Tavily web search, evidence registry, citation validation and 90-point opportunity scoring | Yes | Requires free-plan API key and confirmed PAYG-disabled setting | Code implemented, not activated |
 | Daily intelligence and 48-hour durable scheduler | Yes | Scheduler not deployed; intelligence requires Tavily; innovation requires GitHub repo creation token | Implemented, unverified |
@@ -41,6 +41,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 - Tavily free Researcher API key and confirmation that Pay As You Go is disabled.
 - WhatsApp Business Cloud API app/phone-number credentials and webhook configuration.
 - Deployment target with verified free-tier quotas, persistent storage, networking and always-on worker support.
+- Docker host with a pre-pulled, digest-pinned CloudPilot sandbox image; the runner deliberately uses --pull=never and network isolation.
 
 Never put secret values in this ledger or Git history.
 
@@ -59,7 +60,7 @@ Never put secret values in this ledger or Git history.
 1. Get a GitHub Actions runner assigned and repair every TypeScript/build/test failure.
 2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
 3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
-4. Build an isolated, resource-limited coding/test workspace and CI-driven engineering loop.
+4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
 5. Add vector memory, knowledge graph, dynamic agent lifecycle and independent agent evaluation.
 6. Complete daily intelligence, 48-hour project generation, repository validation and deployment gates.
 7. Implement self-evolution with rollback, full monitoring, backups and recovery.
