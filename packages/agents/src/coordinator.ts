@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ExecutionPlan, PlannedStep } from "./planner.js";
 import { getAgentDefinition } from "./registry.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
@@ -9,7 +10,12 @@ export interface AgentExecutionContext {
   dependencyResults: Readonly<Record<string, unknown>>;
   signal: AbortSignal;
 }
-export type StepCompletionHandler = (stepId: string, result: unknown, agentId: string) => Promise<void>;
+export interface StepLifecycleHandlers {
+  onStarted?: (stepId: string,agentId: string,executionId: string) => Promise<void>;
+  onCompleted?: (stepId: string,result: unknown,agentId: string,executionId: string) => Promise<void>;
+  onFailed?: (stepId: string,agentId: string,executionId: string,errorType: string) => Promise<void>;
+  onWaitingApproval?: (stepId: string,agentId: string,executionId: string) => Promise<void>;
+}
 export interface AgentExecutor {
   readonly agentId: string;
   execute(context: AgentExecutionContext): Promise<unknown>;
@@ -81,7 +87,7 @@ export class AgentCoordinator {
     this.#global = new Semaphore(globalConcurrency);
   }
 
-  async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>> = {}, onStepCompleted?: StepCompletionHandler): Promise<Readonly<Record<string, unknown>>> {
+  async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>> = {}, handlers: StepLifecycleHandlers = {}): Promise<Readonly<Record<string, unknown>>> {
     for (const step of plan.steps) {
       const agent = getAgentDefinition(step.agentId);
       if (!agent || !this.#executors.has(step.agentId)) throw new Error("No real executor is registered for agent " + step.agentId);
@@ -96,31 +102,45 @@ export class AgentCoordinator {
       if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
       const ready = [...pending.values()].filter((step) => step.dependsOn.every((id) => results.has(id)));
       if (ready.length === 0) throw new Error("Execution plan is blocked by a dependency cycle or missing result");
-      const outcomes = await Promise.allSettled(ready.map(async (step) => {
-        const executor = this.#executors.get(step.agentId);
-        const semaphore = this.#semaphores.get(step.agentId);
-        if (!executor || !semaphore) throw new Error("Agent executor unavailable: " + step.agentId);
-        const dependencyResults = Object.fromEntries(step.dependsOn.map((id) => [id, results.get(id)]));
-        return semaphore.run(
-          () => this.#global.run(() => executor.execute({ taskId: plan.taskId, ownerId, step, dependencyResults, signal }), signal),
-          signal
-        );
+      const outcomes = await Promise.all(ready.map(async (step) => {
+        const executionId = randomUUID();
+        try {
+          const executor = this.#executors.get(step.agentId);
+          const semaphore = this.#semaphores.get(step.agentId);
+          if (!executor || !semaphore) throw new Error("Agent executor unavailable: " + step.agentId);
+          const dependencyResults = Object.fromEntries(step.dependsOn.map((id) => [id, results.get(id)]));
+          const result = await semaphore.run(
+            () => this.#global.run(async () => {
+              await handlers.onStarted?.(step.id,step.agentId,executionId);
+              return executor.execute({ taskId: plan.taskId, ownerId, step, dependencyResults, signal });
+            },signal),
+            signal
+          );
+          return { status:"fulfilled" as const,step,executionId,result };
+        } catch (error) {
+          return { status:"rejected" as const,step,executionId,error };
+        }
       }));
       const failures: Error[] = [];
-      for (let index = 0; index < outcomes.length; index += 1) {
-        const outcome = outcomes[index];
-        const step = ready[index];
-        if (!step || !outcome) continue;
+      for (const outcome of outcomes) {
+        const step = outcome.step;
         if (outcome.status === "fulfilled") {
           try {
-            await onStepCompleted?.(step.id, outcome.value, step.agentId);
-            results.set(step.id, outcome.value);
+            await handlers.onCompleted?.(step.id,outcome.result,step.agentId,outcome.executionId);
+            results.set(step.id,outcome.result);
             pending.delete(step.id);
           } catch (error) {
             failures.push(error instanceof Error ? error : new Error(String(error)));
           }
         } else {
-          failures.push(outcome.reason instanceof Error ? outcome.reason : new Error(String(outcome.reason)));
+          const failure = outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
+          try {
+            if (failure instanceof ApprovalRequiredError) await handlers.onWaitingApproval?.(step.id,step.agentId,outcome.executionId);
+            else if (!signal.aborted) await handlers.onFailed?.(step.id,step.agentId,outcome.executionId,failure.name);
+          } catch (eventError) {
+            failures.push(eventError instanceof Error ? eventError : new Error(String(eventError)));
+          }
+          failures.push(failure);
         }
       }
       if (failures.length > 0) {
