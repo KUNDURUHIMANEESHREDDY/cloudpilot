@@ -86,3 +86,23 @@ test("only one half-open provider probe runs at a time", async () => {
   assert.equal(result.provider,"nim");
   assert.equal(router.getCircuitStates()[0].state,"closed");
 });
+
+test("provider health events persist sanitized success and failure status", async () => {
+  const events = [];
+  let calls = 0;
+  const router = new ProviderRouter([
+    fakeProvider("nim",async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("sensitive provider response details");
+      return response("nim");
+    })
+  ],{ onHealth:async (event) => { events.push(event); } });
+  await assert.rejects(() => router.complete(request),AggregateError);
+  await router.complete(request);
+  assert.equal(events.length,2);
+  assert.equal(events[0].status,"degraded");
+  assert.equal(events[0].failureReason,"provider_request_failed");
+  assert.equal("sensitive provider response details".includes(events[0].failureReason),false);
+  assert.equal(events[1].status,"healthy");
+  assert.equal(events[1].model,"test-model");
+});
