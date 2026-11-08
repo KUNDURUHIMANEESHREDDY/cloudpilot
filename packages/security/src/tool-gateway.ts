@@ -6,6 +6,10 @@ import { authorizeAction, POLICY_VERSION } from "../../policy/src/index.js";
 import { ApprovalStore } from "../../storage/src/approvals.js";
 import { assertNoLikelySecrets } from "./secrets.js";
 
+export class ApprovalRequiredError extends Error {
+  constructor(readonly approvalId: string) { super("Owner approval required: " + approvalId); }
+}
+
 export interface ToolActor {
   ownerId: string;
   actorId: string;
@@ -89,10 +93,25 @@ export class ToolGateway {
       throw new Error(!hasCapability ? "Agent does not hold the required capability" : decision.reason);
     }
     if (decision.requiresApproval) {
-      const consumed = approvalId ? await this.#approvals.consume({ ownerId: request.actor.ownerId, approvalId, action }) : false;
+      const consumed = await this.#approvals.consume({
+        ownerId: request.actor.ownerId, action,
+        ...(taskId ? { taskId } : {}),
+        ...(approvalId ? { approvalId } : {})
+      });
+      if (!consumed && !approvalId) {
+        const approval = await this.#approvals.request({
+          ownerId: request.actor.ownerId,
+          ...(taskId ? { taskId } : {}),
+          action,
+          requestedBy: request.actor.actorId
+        });
+        await this.#pool.query("UPDATE tool_invocations SET approval_id=$2 WHERE id=$1", [invocationId,approval.id]);
+        await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "waiting_approval", request.correlationId, "Approval request created");
+        throw new ApprovalRequiredError(approval.id);
+      }
       if (!consumed) {
-        await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "A matching, unexpired, single-use owner approval is required");
-        throw new Error("A matching, unexpired, single-use owner approval is required");
+        await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "The supplied approval is invalid, expired, already consumed, or does not match this action");
+        throw new Error("The supplied approval is invalid, expired, already consumed, or does not match this action");
       }
     } else if (approvalId) {
       await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "denied", request.correlationId, "Unexpected approval token for an action that does not require approval");
@@ -115,7 +134,7 @@ export class ToolGateway {
 
   async #completeAudit(
     invocationId: string, actor: ToolActor, capability: string, resource: string,
-    inputHash: string, outcome: "succeeded" | "failed" | "denied",
+    inputHash: string, outcome: "succeeded" | "failed" | "denied" | "waiting_approval",
     correlationId: string, reason: string
   ): Promise<void> {
     try { assertNoLikelySecrets(reason, "Tool audit reason"); } catch { reason = "redacted_error"; }
