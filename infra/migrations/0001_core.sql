@@ -45,3 +45,12 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
   UNIQUE(owner_id,job_key)
 );
 CREATE INDEX IF NOT EXISTS scheduled_jobs_due_idx ON scheduled_jobs(enabled,next_run_at) WHERE enabled=true;
+
+CREATE TABLE IF NOT EXISTS search_usage_monthly (
+  provider text NOT NULL,
+  month_start date NOT NULL,
+  requests_used integer NOT NULL DEFAULT 0 CHECK (requests_used >= 0),
+  credits_used integer NOT NULL DEFAULT 0 CHECK (credits_used >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(provider,month_start)
+);
