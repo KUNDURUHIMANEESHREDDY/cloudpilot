@@ -113,3 +113,23 @@ test("coordinator distinguishes approval waits from agent execution failures", a
   assert.deepEqual(events.map((event) => event.type),["started","approval"]);
   assert.equal(events[0].executionId,events[1].executionId);
 });
+
+test("coordinator records sanitized error types without persisting error messages", async () => {
+  const events = [];
+  const coordinator = new AgentCoordinator([
+    { agentId:"product-researcher",async execute() {
+      const error = new Error("private token should not be persisted");
+      error.name = "token-should-not-leak";
+      throw error;
+    } }
+  ]);
+  const plan = validatePlan("task-8",{ version:1,steps:[
+    step("research","product-researcher",["research.search"])
+  ]},"unit-test","test-model");
+  await assert.rejects(() => coordinator.execute(plan,new AbortController().signal,ownerId,{},{
+    onFailed:async (stepId,agentId,executionId,errorType) => events.push({ stepId,agentId,executionId,errorType })
+  }),AggregateError);
+  assert.equal(events.length,1);
+  assert.equal(events[0].errorType,"Error");
+  assert.equal(JSON.stringify(events).includes("private token"),false);
+});
