@@ -1,15 +1,15 @@
 import { Pool, type PoolClient } from "pg";
-import type { RiskLevel, TaskStatus } from "../../contracts/src/index.js";
+import type { RiskLevel, TaskStatus, TaskDepartment } from "../../contracts/src/index.js";
 import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface EnqueueTaskInput {
-  ownerId: string; title: string; objective: string; risk: RiskLevel;
+  ownerId: string; title: string; objective: string; department: TaskDepartment; risk: RiskLevel;
   priority?: number; idempotencyKey: string;
   requestedBy: { id: string; kind: "owner" | "agent" | "system" };
   maxAttempts?: number; deadlineAt?: Date;
 }
 export interface StoredTask {
-  id: string; owner_id: string; title: string; objective: string;
+  id: string; owner_id: string; title: string; objective: string; department: TaskDepartment;
   status: TaskStatus; risk: RiskLevel; attempt: number; max_attempts: number;
   idempotency_key: string; created_at: Date;
 }
@@ -31,8 +31,8 @@ export class PostgresTaskStore {
     try {
       await client.query("BEGIN");
       const inserted = await client.query<StoredTask>(
-        "INSERT INTO tasks (owner_id,title,objective,risk,priority,idempotency_key,requested_by,max_attempts,deadline_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (owner_id,idempotency_key) DO NOTHING RETURNING *",
-        [input.ownerId,input.title,input.objective,input.risk,input.priority ?? 100,input.idempotencyKey,JSON.stringify(input.requestedBy),input.maxAttempts ?? 3,input.deadlineAt ?? null]
+        "INSERT INTO tasks (owner_id,title,objective,department,risk,priority,idempotency_key,requested_by,max_attempts,deadline_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (owner_id,idempotency_key) DO NOTHING RETURNING *",
+        [input.ownerId,input.title,input.objective,input.department,input.risk,input.priority ?? 100,input.idempotencyKey,JSON.stringify(input.requestedBy),input.maxAttempts ?? 3,input.deadlineAt ?? null]
       );
       let task = inserted.rows[0];
       const created = Boolean(task);
@@ -41,7 +41,7 @@ export class PostgresTaskStore {
         task = existing.rows[0];
       }
       if (!task) throw new Error("Idempotent task lookup failed after insert conflict");
-      if (!created && (task.title !== input.title || task.objective !== input.objective || task.risk !== input.risk)) {
+      if (!created && (task.title !== input.title || task.objective !== input.objective || task.department !== input.department || task.risk !== input.risk)) {
         throw new Error("Idempotency key was already used for a different task payload");
       }
       if (created) await this.#event(client, task.id, "task.queued", { title: input.title, risk: input.risk }, input.requestedBy.id);
@@ -51,8 +51,9 @@ export class PostgresTaskStore {
     finally { client.release(); }
   }
 
-  async claimNext(workerId: string, leaseSeconds = 60): Promise<ClaimedTask | null> {
+  async claimNext(workerId: string, leaseSeconds = 60, departments: readonly TaskDepartment[] = []): Promise<ClaimedTask | null> {
     if (!workerId.trim()) throw new Error("workerId is required");
+    if (departments.length === 0) return null;
     if (!Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 3600) throw new Error("leaseSeconds must be between 5 and 3600");
     const client = await this.#pool.connect();
     try {
@@ -74,7 +75,8 @@ export class PostgresTaskStore {
       );
       for (const row of expiredApprovals.rows) await this.#event(client, row.id, "task.approval_expired", {}, "system");
       const selected = await client.query<StoredTask>(
-        "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
+        "SELECT * FROM tasks WHERE department = ANY($1::text[]) AND ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
+        [departments]
       );
       const task = selected.rows[0];
       if (!task) { await client.query("COMMIT"); return null; }
