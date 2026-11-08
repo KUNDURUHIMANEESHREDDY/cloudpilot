@@ -100,7 +100,7 @@ export class InnovationAgentExecutor implements AgentExecutor {
           reply.input.branch = createdRepo.defaultBranch;
           if (reply.input.path === ".github/workflows/ci.yml") {
             const workflow = String(reply.input.content ?? "");
-            if (!/workflow_dispatch\\s*:/m.test(workflow) || /^\\s*(push|pull_request|schedule):/m.test(workflow) || /secrets\\./i.test(workflow) || /write-all|permissions:\\s*write/i.test(workflow)) {
+            if (!/workflow_dispatch\s*:/m.test(workflow) || /^\s*(push|pull_request|schedule):/m.test(workflow) || /secrets\./i.test(workflow) || /write-all|permissions:\s*write/i.test(workflow)) {
               throw new Error("Generated CI must be manual-only, read-only and contain no secrets or automatic triggers");
             }
           }
