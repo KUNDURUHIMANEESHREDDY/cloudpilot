@@ -13,7 +13,7 @@ export class PostgresProviderHealthStore {
   readonly #pool: Pool;
   constructor(connectionString: string) {
     if (!connectionString.trim()) throw new Error("DATABASE_URL is required");
-    this.#pool = new Pool({ connectionString,max:2,application_name:"cloudpilot-provider-health" });
+    this.#pool = new Pool({ connectionString,max:2,application_name:"cloudpilot-provider-health",connectionTimeoutMillis:5000,query_timeout:5000 });
   }
   async close(): Promise<void> { await this.#pool.end(); }
 
