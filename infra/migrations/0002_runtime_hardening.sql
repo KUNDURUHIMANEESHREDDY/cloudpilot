@@ -44,3 +44,9 @@ CREATE TABLE IF NOT EXISTS channel_state (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(channel,state_key)
 );
+
+CREATE TABLE IF NOT EXISTS whatsapp_processed_messages (
+  message_id text PRIMARY KEY,
+  sender text NOT NULL,
+  processed_at timestamptz NOT NULL DEFAULT now()
+);
