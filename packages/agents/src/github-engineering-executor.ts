@@ -39,7 +39,7 @@ export class GitHubEngineeringAgentExecutor implements AgentExecutor {
       agentId: this.agentId,
       capabilities: context.step.capabilities
     };
-    const resumed = await this.#tools.resumeApproved(actor, context.taskId, context.signal);
+    const resumed = await this.#tools.resumeApproved(actor, context.taskId, context.step.id, context.signal);
     const history: Array<{ capability: string; output: unknown }> = resumed.map((item) => ({
       capability: "approved-action-resume",
       output: item.output
@@ -50,7 +50,7 @@ export class GitHubEngineeringAgentExecutor implements AgentExecutor {
       "Never invent repository contents, tool results, test results, or approvals.",
       "All GitHub operations must be performed through tool calls. Do not claim an operation succeeded without its returned result.",
       "The tool gateway independently enforces repository allowlists, private repository policy, zero-spend policy and human approvals.",
-      "Return only JSON: {type:'tool_call',capability:'exact.capability',input:{...}} or {type:'final',result:{...}}.",
+      "Return only JSON with double-quoted keys: {\"type\":\"tool_call\",\"capability\":\"exact.capability\",\"input\":{...}} or {\"type\":\"final\",\"result\":{...}}.",
       "If blocked by missing access, missing evidence, approval, or tests, report that explicitly in the final result.",
       "Do not include credentials, tokens, private keys, or other secrets in tool inputs or final output."
     ].join("\n");
@@ -87,6 +87,7 @@ export class GitHubEngineeringAgentExecutor implements AgentExecutor {
         input: parsed.input,
         correlationId: randomUUID(),
         taskId: context.taskId,
+        stepId: context.step.id,
         signal: context.signal
       });
       const serialized = JSON.stringify(output) ?? "null";
