@@ -1,0 +1,38 @@
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS department text NOT NULL DEFAULT 'engineering';
+ALTER TABLE tasks ALTER COLUMN department DROP DEFAULT;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='tasks_department_check') THEN
+    ALTER TABLE tasks ADD CONSTRAINT tasks_department_check CHECK (department IN ('orchestration','engineering','intelligence','innovation','operations','security'));
+  END IF;
+END $$;
+
+ALTER TABLE tool_invocations DROP CONSTRAINT IF EXISTS tool_invocations_outcome_check;
+ALTER TABLE tool_invocations ADD CONSTRAINT tool_invocations_outcome_check CHECK (outcome IN ('pending','waiting_approval','succeeded','failed','denied'));
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES owners(id),
+  job_key text NOT NULL,
+  department text NOT NULL CHECK (department IN ('orchestration','engineering','intelligence','innovation','operations','security')),
+  title text NOT NULL,
+  objective text NOT NULL,
+  interval_seconds integer NOT NULL CHECK (interval_seconds >= 60),
+  priority integer NOT NULL DEFAULT 100,
+  enabled boolean NOT NULL DEFAULT true,
+  next_run_at timestamptz NOT NULL DEFAULT now(),
+  last_enqueued_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(owner_id,job_key)
+);
+CREATE INDEX IF NOT EXISTS scheduled_jobs_due_idx ON scheduled_jobs(enabled,next_run_at) WHERE enabled=true;
+
+CREATE TABLE IF NOT EXISTS search_usage_monthly (
+  provider text NOT NULL,
+  month_start date NOT NULL,
+  requests_used integer NOT NULL DEFAULT 0 CHECK (requests_used >= 0),
+  credits_used integer NOT NULL DEFAULT 0 CHECK (credits_used >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(provider,month_start)
+);
