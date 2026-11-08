@@ -95,3 +95,12 @@ Never put secret values in this ledger or Git history.
 7. Schedule encrypted backups on a durable host, complete an isolated restore drill, then verify alert delivery and incident automation.
 8. Activate and verify Telegram, WhatsApp and local channel delivery, including approval notification routing.
 9. Build and deploy the documented TLS ingress, then confirm the dashboard over the real public endpoint.
+
+
+## Portfolio checkpoint — 9 November 2026, 04:12 IST
+
+- Main is `c345f442c6c1a0885ab9acd415c637928c3cf3b9`; exact-main CI [#42529608291](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42529608291) completed successfully on that commit.
+- GitHub currently reports only `main` and `fix/sandbox-require-rootless-docker-20261109`. The latter is `39f15a97ad82936030734526d6771feca55c6e89`, **5 commits ahead and 2 behind** main; the refs have diverged. It changes the sandbox runner, tests, threat model, and readiness ledger.
+- The repository's documented single-branch policy is therefore still violated. No branch was deleted or merged in this run. Main remains unprotected.
+- The production sandbox gap remains: main still invokes Docker as `--user=0:0`; the candidate branch's rootless preflight has not been verified against a live rootless Docker daemon or wired into the GitHub engineering loop.
+- A green CI run verifies the main commit's automated checks only. PostgreSQL, NVIDIA NIM, GitHub App, worker host, and messaging integrations remain unverified without their authorized runtime environment and credentials.
