@@ -159,6 +159,7 @@ export class GitHubAppClient {
     if (parsed.canonical === CLOUDPILOT_REPO && branch !== "main") throw new Error("CloudPilot repository is main-only; non-main writes are prohibited");
     if (!input.path.trim() || input.path.startsWith("/") || input.path.split("/").includes("..")) throw new Error("Invalid repository file path");
     if (!input.message.trim()) throw new Error("Commit message is required");
+    if (Buffer.byteLength(input.content, "utf8") > 1_000_000) throw new Error("GitHub file write is limited to 1 MB per operation");
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
     const body = {
       message: input.message,
@@ -189,7 +190,7 @@ export class GitHubAppClient {
     if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot is main-only; pull requests requiring extra branches are disabled for this repository");
     return this.#request<GitHubPullRequest>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls", {
       method: "POST",
-      body: JSON.stringify({ title: input.title, body: input.body, head: input.head, base: input.base ?? "main", draft: input.draft ?? true })
+      body: JSON.stringify({ title: input.title, body: input.body, head: input.head, base: input.base ?? "main", draft: input.draft ?? false })
     });
   }
 
@@ -209,7 +210,7 @@ export class GitHubAppClient {
     if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits PR branch merges");
     if (!Number.isInteger(pullNumber) || pullNumber < 1) throw new Error("Invalid pull request number");
     const pull = await this.getPullRequest(repository, pullNumber);
-    if (pull.state !== "open" || pull.merged || pull.draft || pull.mergeable !== true || pull.mergeable_state !== "clean" || !pull.head?.sha) {
+    if (pull.state !== "open" || pull.merged || pull.draft !== false || pull.mergeable !== true || pull.mergeable_state !== "clean" || !pull.head?.sha) {
       throw new Error("Pull request is not clean, ready, open and mergeable");
     }
     const checks = await this.#request<{ total_count: number; check_runs: Array<{ name: string; status: string; conclusion: string | null }> }>(
