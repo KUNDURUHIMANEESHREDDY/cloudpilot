@@ -19,20 +19,20 @@ function required(name: string): string {
 export class TelegramControlBot {
   readonly #pool: Pool;
   readonly #token: string;
-  readonly #allowedChats: ReadonlySet<string>;
+  readonly #allowedUsers: ReadonlySet<string>;
   readonly #controlPlaneUrl: URL;
   readonly #apiToken: string;
   readonly #approvalToken: string;
 
   constructor(input: {
-    connectionString: string; botToken: string; allowedChatIds: readonly string[];
+    connectionString: string; botToken: string; allowedUserIds: readonly string[];
     controlPlaneUrl: string; apiToken: string; approvalToken: string;
   }) {
     if (!input.connectionString.trim() || !input.botToken.trim() || !input.apiToken.trim() || !input.approvalToken.trim()) throw new Error("Telegram and control-plane credentials are required");
-    if (input.allowedChatIds.length === 0 || input.allowedChatIds.some((id) => !/^-?\d+$/.test(id))) throw new Error("At least one numeric Telegram chat ID must be allowlisted");
+    if (input.allowedUserIds.length === 0 || input.allowedUserIds.some((id) => !/^-?\d+$/.test(id))) throw new Error("At least one numeric Telegram chat ID must be allowlisted");
     this.#pool = new Pool({ connectionString: input.connectionString, max: 2, application_name: "cloudpilot-telegram" });
     this.#token = input.botToken;
-    this.#allowedChats = new Set(input.allowedChatIds);
+    this.#allowedUsers = new Set(input.allowedUserIds);
     this.#controlPlaneUrl = new URL(input.controlPlaneUrl);
     if (this.#controlPlaneUrl.protocol !== "https:" && !(this.#controlPlaneUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(this.#controlPlaneUrl.hostname))) {
       throw new Error("Telegram control-plane URL must use HTTPS or loopback HTTP");
@@ -44,7 +44,11 @@ export class TelegramControlBot {
   async close(): Promise<void> { await this.#pool.end(); }
 
   async run(signal: AbortSignal): Promise<void> {
+    const lockClient = await this.#pool.connect();
+    const lock = await lockClient.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(246813580) AS locked");
+    if (!lock.rows[0]?.locked) { lockClient.release(); throw new Error("Another Telegram polling process already owns this bot token"); }
     let offset = await this.#getOffset();
+    try {
     while (!signal.aborted) {
       try {
         const query = new URLSearchParams({ timeout: "25", allowed_updates: JSON.stringify(["message"]) });
@@ -62,6 +66,9 @@ export class TelegramControlBot {
       } catch {
         if (!signal.aborted) await this.#delay(5000,signal);
       }
+    }
+    } finally {
+      try { await lockClient.query("SELECT pg_advisory_unlock(246813580)"); } finally { lockClient.release(); }
     }
   }
 
@@ -90,7 +97,7 @@ export class TelegramControlBot {
 
   async #handleMessage(message: TelegramMessage): Promise<void> {
     const chatId = String(message.chat.id);
-    if (!this.#allowedChats.has(chatId) || typeof message.text !== "string") return;
+    if (message.chat.type !== "private" || !message.from || String(message.from.id) !== chatId || !this.#allowedUsers.has(chatId) || typeof message.text !== "string") return;
     const [rawCommand,...args] = message.text.trim().split(/\s+/);
     const command = (rawCommand ?? "").split("@")[0]?.toLowerCase();
     try {
@@ -155,7 +162,7 @@ export function createTelegramControlBot(): TelegramControlBot {
   return new TelegramControlBot({
     connectionString: required("DATABASE_URL"),
     botToken: required("TELEGRAM_BOT_TOKEN"),
-    allowedChatIds: required("TELEGRAM_ALLOWED_CHAT_IDS").split(",").map((value) => value.trim()).filter(Boolean),
+    allowedUserIds: required("TELEGRAM_ALLOWED_USER_IDS").split(",").map((value) => value.trim()).filter(Boolean),
     controlPlaneUrl: required("CONTROL_PLANE_URL"),
     apiToken: required("CONTROL_PLANE_API_TOKEN"),
     approvalToken: required("CONTROL_PLANE_APPROVAL_TOKEN")
