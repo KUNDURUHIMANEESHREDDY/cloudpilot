@@ -65,6 +65,14 @@ export class PostgresTaskStore {
         "UPDATE tasks SET status='failed', error=jsonb_build_object('message','Task deadline expired before execution'), updated_at=now() WHERE status='queued' AND deadline_at <= now() RETURNING id"
       );
       for (const row of expired.rows) await this.#event(client, row.id, "task.failed", { reason: "deadline_expired" }, "system");
+      const approvedTasks = await client.query<{ id: string }>(
+        "UPDATE tasks t SET status='queued',available_at=now(),lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE t.status='waiting_approval' AND EXISTS (SELECT 1 FROM approvals a WHERE a.task_id=t.id AND a.status='approved' AND a.consumed_at IS NULL AND a.expires_at>now()) RETURNING t.id"
+      );
+      for (const row of approvedTasks.rows) await this.#event(client, row.id, "task.approval_granted", { recovered: true }, "system");
+      const expiredApprovals = await client.query<{ id: string }>(
+        "UPDATE tasks t SET status='failed',error=jsonb_build_object('message','Owner approval expired or was not granted'),lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE t.status='waiting_approval' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.task_id=t.id AND a.status='pending' AND a.expires_at>now()) AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.task_id=t.id AND a.status='approved' AND a.consumed_at IS NULL AND a.expires_at>now()) RETURNING t.id"
+      );
+      for (const row of expiredApprovals.rows) await this.#event(client, row.id, "task.approval_expired", {}, "system");
       const selected = await client.query<StoredTask>(
         "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
       );
@@ -103,6 +111,23 @@ export class PostgresTaskStore {
       [ownerId,taskId]
     );
     return result.rows;
+  }
+
+  async awaitApproval(taskId: string, workerId: string, approvalId: string): Promise<boolean> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query<{ status: TaskStatus }>(
+        "UPDATE tasks SET status=CASE WHEN EXISTS (SELECT 1 FROM approvals a WHERE a.id=$3 AND a.task_id=tasks.id AND a.status='approved' AND a.consumed_at IS NULL AND a.expires_at>now()) THEN 'queued' ELSE 'waiting_approval' END,lease_owner=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until>now() RETURNING status",
+        [taskId,workerId,approvalId]
+      );
+      const status = result.rows[0]?.status;
+      if (!status) { await client.query("COMMIT"); return false; }
+      await this.#event(client, taskId, status === "queued" ? "task.approval_already_granted" : "task.waiting_approval", { approvalId }, workerId);
+      await client.query("COMMIT");
+      return true;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
   }
 
   async renewLease(taskId: string, workerId: string, leaseSeconds = 60): Promise<boolean> {
