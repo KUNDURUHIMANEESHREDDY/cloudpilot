@@ -27,6 +27,10 @@ CloudPilot is designed as a persistent, multi-agent organization that researches
 7. **Operations:** persistent state, scheduling, monitoring, incident response, recovery, audit, security, memory, and provider health/failover.
 8. **Control center:** Telegram, WhatsApp Business Cloud API, local access, authenticated encrypted public access, and finally the web dashboard.
 
+## Dedicated Linux worker
+
+The hardened systemd services and secure provisioning procedure are documented in [the Linux worker runbook](infra/worker/README.md). Installation requires a dedicated Linux host; the repository does not claim that a worker is running until the installer has passed the full test suite, applied migrations, started services and verified local readiness.
+
 ## Engineering sequence
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
