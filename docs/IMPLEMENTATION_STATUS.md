@@ -10,7 +10,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | CI workflow is manual-only and has no recorded run; local full-repository build not executed | Unverified |
 | Reproducible dependency lockfile | No | No npm/pnpm lockfile; offline package metadata is unavailable in this environment | Not implemented |
-| Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, database migration/owner bootstrap and health-check installer | No dedicated Linux host connected; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
+| Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, NIM model discovery, database migration/owner bootstrap and health-check installer | Registered remote device is offline; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
 | Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
 | Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Lifecycle event instrumentation and focused coordinator tests added; CI and live worker not executed | Implemented, unverified |
@@ -43,7 +43,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 - Strict isolated TypeScript checks passed for the touched provider, sandbox, agent and operations modules using local stubs for external dependencies. This is not a full monorepo type-check.
 - Backup/restore shell syntax and the guarded flow passed with fake PostgreSQL/age CLI tools; no real database backup or restore was run.
 - The Nginx ingress configuration passed `nginx -t` using a temporary self-signed certificate; no real domain, certificate or public host was configured.
-- Not verified: full `npm test`, real PostgreSQL migrations, a Docker daemon/image execution, live NVIDIA NIM or secondary-provider calls, GitHub App operations, Telegram/WhatsApp delivery, scheduled backups, or production deployment.
+- Not verified: full `npm test`, real PostgreSQL migrations, a Docker daemon/image execution, live NVIDIA NIM or secondary-provider calls, GitHub App operations, Telegram/WhatsApp delivery, scheduled backups, or production deployment. The Linux installer is committed but has not been run on a host.
 
 ## External inputs required
 
