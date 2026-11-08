@@ -41,7 +41,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 - Tavily free Researcher API key and confirmation that Pay As You Go is disabled.
 - WhatsApp Business Cloud API app/phone-number credentials and webhook configuration.
 - Deployment target with verified free-tier quotas, persistent storage, networking and always-on worker support.
-- Docker host with a pre-pulled, digest-pinned CloudPilot sandbox image; the runner deliberately uses --pull=never and network isolation.
+- Dedicated Linux Docker host (rootless daemon preferred) with a pre-pulled, digest-pinned CloudPilot sandbox image; the runner deliberately uses --pull=never, a private ephemeral host workspace and network isolation. Docker shares the host kernel and is not a VM boundary.
 
 Never put secret values in this ledger or Git history.
 
