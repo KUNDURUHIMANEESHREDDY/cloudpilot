@@ -36,3 +36,11 @@ CREATE TABLE IF NOT EXISTS search_usage_monthly (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(provider,month_start)
 );
+
+CREATE TABLE IF NOT EXISTS channel_state (
+  channel text NOT NULL,
+  state_key text NOT NULL,
+  state_value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(channel,state_key)
+);
