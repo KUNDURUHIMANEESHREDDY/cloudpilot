@@ -46,13 +46,14 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 
 ## External inputs required
 
-- Persistent PostgreSQL connection string and database owner bootstrap.
+- Persistent PostgreSQL connection string, database owner bootstrap and `CLOUDPILOT_OWNER_ID`.
 - NVIDIA NIM API key, model ID and current account-specific no-cost entitlement/quotas.
 - Optional secondary OpenAI-compatible provider API key, `/v1` base URL, exact model ID, recent free-tier verification timestamp and independent monthly request/token caps; leave disabled unless billing terms are verified.
 - GitHub App ID, installation ID, private key, least-privilege repository permissions and installation access to newly created repositories.
 - GitHub App user access token with **Repository creation: write** permission, plus the expected GitHub owner. This token is used only for creating private repositories; it currently requires manual renewal when expired.
 - Tavily free Researcher API key and confirmation that Pay As You Go is disabled.
-- WhatsApp Business Cloud API app/phone-number credentials and webhook configuration.
+- Telegram bot token and explicit owner user-ID allowlist.
+- WhatsApp Business Cloud API app/phone-number credentials, webhook configuration and explicit sender allowlist.
 - Deployment target with verified free-tier quotas, persistent storage, networking and always-on worker support.
 - Dedicated Linux Docker host (rootless daemon preferred) with a pre-pulled, digest-pinned CloudPilot sandbox image; the runner deliberately uses --pull=never, a private ephemeral host workspace and network isolation. Docker shares the host kernel and is not a VM boundary.
 - A dedicated durable backup directory/volume, PostgreSQL client tools, the `age` utility and an offline age private identity for restore drills.
