@@ -70,7 +70,7 @@ export function createProviderRuntime(): {
       close:async () => { await Promise.all([...quotas.map((quota) => quota.close()),health.close()]); }
     };
   } catch (error) {
-    void Promise.all([...quotas.map((quota) => quota.close()),health.close()]);
+    void Promise.all([...quotas.map((quota) => quota.close()),health.close()]).catch(() => undefined);
     throw error;
   }
 }
