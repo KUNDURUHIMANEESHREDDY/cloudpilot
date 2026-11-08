@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
+import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export type ApprovalDecision = "approved" | "rejected";
 export interface ApprovalRecord {
@@ -30,6 +31,7 @@ export class ApprovalStore {
   async request(input: { ownerId: string; taskId?: string; action: unknown; requestedBy: string; ttlSeconds?: number }): Promise<ApprovalRecord> {
     const ttl = input.ttlSeconds ?? 900;
     if (!Number.isInteger(ttl) || ttl < 30 || ttl > 86400) throw new Error("Approval TTL must be between 30 and 86400 seconds");
+    assertNoLikelySecrets(canonicalize(input.action), "Approval action");
     const hash = hashApprovalAction(input.action);
     const result = await this.#pool.query<ApprovalRecord>(
       "INSERT INTO approvals(owner_id,task_id,action_hash,action,requested_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+($6 * interval '1 second')) RETURNING id,owner_id,task_id,action_hash,status,expires_at,created_at",
