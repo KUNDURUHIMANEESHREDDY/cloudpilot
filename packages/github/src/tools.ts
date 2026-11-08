@@ -8,6 +8,13 @@ const readAction = (): Action => ({ kind: "repository_read" });
 const writeAction = (): Action => ({ kind: "repository_write" });
 
 export function registerGitHubTools(gateway: ToolGateway, github: GitHubAppClient): void {
+  gateway.register<{ name: string; description: string }, unknown>({
+    capability: "github.repo.create",
+    resource: (input) => "new-private-repo:" + input.name,
+    action: writeAction,
+    risk: (): RiskLevel => "medium",
+    execute: (input) => github.createPrivateRepository(input)
+  });
   gateway.register<{ repository: string; limit?: number }, unknown>({
     capability: "github.issues.read",
     resource: (input) => "repo:" + input.repository + ":issues",
