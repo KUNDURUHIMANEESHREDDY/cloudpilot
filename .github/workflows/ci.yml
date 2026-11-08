@@ -27,7 +27,5 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Build and type check
-        run: npm run build
-      - name: Policy tests
+      - name: Build, type check and tests
         run: npm test
