@@ -3,7 +3,7 @@ export type TaskStatus = "queued" | "running" | "waiting_approval" | "succeeded"
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
 export type TaskDepartment = "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security";
 export interface Actor { id: string; kind: "owner" | "agent" | "system"; }
-export interface TaskRequest { id: string; title: string; objective: string; requestedBy: Actor; risk: RiskLevel; createdAt: string; idempotencyKey: string; }
+export interface TaskRequest { id: string; title: string; objective: string; department: TaskDepartment; requestedBy: Actor; risk: RiskLevel; createdAt: string; idempotencyKey: string; }
 export interface PolicyDecision { allowed: boolean; requiresApproval: boolean; reason: string; policyVersion: string; }
 export interface AgentDefinition { id: string; name: string; department: "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security"; capabilities: readonly string[]; maxConcurrentTasks: number; }
 export interface ProviderRequest { model?: string; systemPrompt?: string; input: string; maxOutputTokens: number; estimatedCostInr: number; }
