@@ -46,7 +46,7 @@ export function registerGitHubTools(gateway: ToolGateway, github: GitHubAppClien
     capability: "github.file.write",
     resource: (input) => "repo:" + input.repository + ":file:" + input.path,
     action: writeAction,
-    risk: (): RiskLevel => "high",
+    risk: (input): RiskLevel => input.repository.toLowerCase() === "kunduruhimaneeshreddy/cloudpilot" ? "high" : "medium",
     execute: (input) => github.putFile(input)
   });
 
