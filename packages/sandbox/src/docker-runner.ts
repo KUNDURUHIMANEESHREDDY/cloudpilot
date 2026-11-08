@@ -57,7 +57,7 @@ export function buildDockerRunArguments(
     "--network=none", "--read-only", "--cap-drop=ALL",
     "--security-opt=no-new-privileges:true",
     "--pids-limit=128", "--memory=1g", "--memory-swap=1g", "--cpus=2",
-    "--user=65532:65532", "--env", "HOME=/tmp",
+    "--user=0:0", "--env", "HOME=/tmp",
     "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
     "--label=cloudpilot.sandbox=true",
     "--cidfile", cidFilePath,
@@ -167,15 +167,15 @@ export class DockerSandboxRunner {
     const workspace = await mkdtemp(join(tmpdir(),"cloudpilot-sandbox-"));
     const cidFile = join(tmpdir(),"cloudpilot-sandbox-" + randomUUID() + ".cid");
     try {
-      await chmod(workspace,0o777);
+      await chmod(workspace,0o700);
       for (const [filePath,content] of entries) {
         const parts = validateSandboxFilePath(filePath);
         const target = resolve(workspace,...parts);
         const rel = relative(workspace,target);
         if (rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) throw new Error("Sandbox path escaped its workspace");
         const directory = join(target,"..");
-        await mkdir(directory,{ recursive:true,mode:0o777 });
-        await chmod(directory,0o777);
+        await mkdir(directory,{ recursive:true,mode:0o700 });
+        await chmod(directory,0o700);
         await writeFile(target,content,{ encoding:"utf8",mode:0o644,flag:"wx" });
       }
       const args = buildDockerRunArguments(this.#config.imageDigest,workspace,cidFile,request.command);
