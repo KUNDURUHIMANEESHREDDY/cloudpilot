@@ -33,7 +33,7 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ## Current implementation status
 
-This repository is being initialized. Requirements and architecture are being committed first. A documented design or interface is **not** evidence that the corresponding runtime capability is implemented. Every capability must have a real provider integration, persistent state, tests, operational telemetry, and an explicit status.
+The repository now contains substantial implementation foundations across orchestration, provider routing, agent coordination, channels, security, isolated execution, ingress and operations tooling. Many capabilities remain unverified or incomplete. A documented design or interface is **not** evidence that the corresponding runtime capability is operational. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for the evidence-based ledger.
 
 ## Development
 
@@ -61,11 +61,14 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 12. Start the worker separately: `npm run start:worker`.
 13. Start the daily/48-hour scheduler: `npm run start:scheduler`.
 14. Configure an allowlisted Telegram bot and start the control channel: `npm run start:telegram` (see [docs/TELEGRAM.md](docs/TELEGRAM.md)).
+15. Configure WhatsApp Business Cloud credentials, an allowlisted sender, and the signed webhook callback before starting `npm run start:whatsapp`.
+16. For isolated code execution, configure a dedicated Linux Docker host and a pre-pulled, digest-pinned sandbox image in `CLOUDPILOT_SANDBOX_IMAGE`. The runner uses `--pull=never` and has not yet been integrated into the GitHub engineering loop.
+17. For encrypted database backups, configure `BACKUP_DIR`, `BACKUP_ENCRYPTION_RECIPIENT`, and `DATABASE_URL`, then run `bash infra/scripts/backup-postgres.sh`. Restore is destructive and requires the explicit confirmation documented in [infra/scripts/README.md](infra/scripts/README.md).
 
 The worker only claims departments for which real executors and required provider credentials are configured. The scheduler may enqueue intelligence and innovation tasks that remain queued until their required executors are enabled. The innovation executor creates a private project scaffold and CI workflow after both quality gates pass, but it does not yet execute generated code in an isolated sandbox.
 
-The API binds to loopback by default. Do not expose it directly to the internet. Public access requires a TLS reverse proxy, strong network controls, and the documented API and step-up approval credentials.
+The control plane and WhatsApp webhook listener bind to loopback by default. Do not expose either port directly to the internet. A hardened Nginx TLS reverse-proxy template is provided at [infra/nginx/cloudpilot.conf.example](infra/nginx/cloudpilot.conf.example); domain, certificate, firewall and host configuration are still required. See [infra/nginx/README.md](infra/nginx/README.md). API bearer authentication and the separate step-up approval token remain mandatory.
 
 ## Current implementation boundary
 
-The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. These have not yet been validated against live credentials or infrastructure. Isolated code execution, vector/graph memory, dynamic agent management, self-evolution, WhatsApp, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. Provider circuit breakers and persisted provider-health observations are implemented. Telegram and WhatsApp channel code is present, including signed webhook verification and owner allowlists, but neither channel is verified against this repository's live runtime. A digest-pinned Docker execution primitive, encrypted PostgreSQL backup/restore scripts, and a hardened Nginx ingress template are committed; the Docker runner is not yet wired into engineering, and backups/ingress are not deployed. Vector/graph memory, dynamic agent lifecycle management, self-evolution, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
