@@ -42,6 +42,8 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 - WhatsApp Business Cloud API app/phone-number credentials and webhook configuration.
 - Deployment target with verified free-tier quotas, persistent storage, networking and always-on worker support.
 - Dedicated Linux Docker host (rootless daemon preferred) with a pre-pulled, digest-pinned CloudPilot sandbox image; the runner deliberately uses --pull=never, a private ephemeral host workspace and network isolation. Docker shares the host kernel and is not a VM boundary.
+- A dedicated durable backup directory/volume, PostgreSQL client tools, the `age` utility and an offline age private identity for restore drills.
+- A domain, DNS, TLS certificate and host firewall/Nginx configuration for public ingress.
 
 Never put secret values in this ledger or Git history.
 
