@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Pool } from "pg";
 
@@ -25,6 +25,7 @@ export class WhatsAppCloudControl {
   readonly #apiToken: string;
   readonly #approvalToken: string;
   readonly #webhookPath: string;
+  readonly #workerId = randomUUID();
   readonly #server = createServer((request,response) => { void this.#handleHttp(request,response); });
 
   constructor(input: {
@@ -52,8 +53,16 @@ export class WhatsAppCloudControl {
   }
 
   async close(): Promise<void> {
-    await new Promise<void>((resolve,reject) => this.#server.close((error) => error ? reject(error) : resolve()));
+    if (this.#server.listening) await new Promise<void>((resolve,reject) => this.#server.close((error) => error ? reject(error) : resolve()));
     await this.#pool.end();
+  }
+
+  async run(signal: AbortSignal,port: number,host = "0.0.0.0"): Promise<void> {
+    await this.listen(port,host);
+    while (!signal.aborted) {
+      const processed = await this.#processNext();
+      if (!processed) await this.#delay(1000,signal);
+    }
   }
 
   async listen(port: number, host = "0.0.0.0"): Promise<void> {
@@ -78,8 +87,8 @@ export class WhatsAppCloudControl {
       const raw = await this.#readBody(request,1024 * 1024);
       if (!this.#verifySignature(raw,request.headers["x-hub-signature-256"])) { response.writeHead(401).end("Invalid signature"); return; }
       const payload = JSON.parse(raw) as WhatsAppPayload;
+      await this.#enqueuePayload(payload);
       response.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({ received: true }));
-      void this.#processPayload(payload).catch(() => undefined);
     } catch (error) {
       const status = error instanceof Error && error.message === "Payload too large" ? 413 : 400;
       if (!response.headersSent) response.writeHead(status).end(status === 413 ? "Payload too large" : "Invalid webhook payload");
@@ -106,33 +115,71 @@ export class WhatsAppCloudControl {
     return receivedBuffer.length === expectedBuffer.length && timingSafeEqual(receivedBuffer,expectedBuffer);
   }
 
-  async #processPayload(payload: WhatsAppPayload): Promise<void> {
+  async #enqueuePayload(payload: WhatsAppPayload): Promise<void> {
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
-        for (const message of change.value?.messages ?? []) await this.#processMessage(message);
+        for (const message of change.value?.messages ?? []) {
+          if (!message.id || !message.from || !this.#allowedUsers.has(message.from)) continue;
+          const safeMessage: WhatsAppTextMessage = {
+            id: message.id, from: message.from, type: message.type,
+            ...(message.text?.body ? { text: { body: message.text.body.slice(0,4000) } } : {})
+          };
+          await this.#pool.query(
+            "INSERT INTO whatsapp_inbox(message_id,sender,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(message_id) DO NOTHING",
+            [safeMessage.id,safeMessage.from,JSON.stringify(safeMessage)]
+          );
+        }
       }
     }
   }
 
-  async #processMessage(message: WhatsAppTextMessage): Promise<void> {
-    if (!message.id || !message.from) return;
-    const exists = await this.#pool.query("SELECT 1 FROM whatsapp_processed_messages WHERE message_id=$1",[message.id]);
-    if (exists.rowCount) return;
-    if (!this.#allowedUsers.has(message.from)) {
-      await this.#markProcessed(message.id,message.from);
-      return;
+  async #processNext(): Promise<boolean> {
+    const client = await this.#pool.connect();
+    let message: WhatsAppTextMessage | undefined;
+    let attempt = 0;
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query<{ message_id: string; sender: string; payload: WhatsAppTextMessage; attempts: number }>(
+        "SELECT message_id,sender,payload,attempts FROM whatsapp_inbox WHERE (status='queued' AND available_at<=now()) OR (status='processing' AND lease_until<now()) ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
+      );
+      const row = selected.rows[0];
+      if (!row) { await client.query("COMMIT"); return false; }
+      message = row.payload;
+      attempt = row.attempts + 1;
+      await client.query(
+        "UPDATE whatsapp_inbox SET status='processing',attempts=$2,lease_owner=$3,lease_until=now()+interval '60 seconds',updated_at=now() WHERE message_id=$1",
+        [row.message_id,attempt,this.#workerId]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
-    if (message.type !== "text" || typeof message.text?.body !== "string") {
-      await this.#send(message.from,"CloudPilot currently accepts text commands only. Send /help.");
-      await this.#markProcessed(message.id,message.from);
-      return;
+    if (!message) return false;
+    try {
+      if (message.type === "text" && typeof message.text?.body === "string") await this.#handleText(message.from,message.text.body);
+      else await this.#send(message.from,"CloudPilot currently accepts text commands only. Send /help.");
+      await this.#pool.query("UPDATE whatsapp_inbox SET status='succeeded',lease_owner=NULL,lease_until=NULL,last_error=NULL,updated_at=now() WHERE message_id=$1 AND lease_owner=$2",[message.id,this.#workerId]);
+    } catch {
+      const delaySeconds = Math.min(300,5 * (2 ** Math.min(attempt,6)));
+      await this.#pool.query(
+        "UPDATE whatsapp_inbox SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'queued' END,available_at=now()+($3 * interval '1 second'),lease_owner=NULL,lease_until=NULL,last_error='message_processing_failed',updated_at=now() WHERE message_id=$1 AND lease_owner=$2",
+        [message.id,this.#workerId,delaySeconds]
+      );
     }
-    await this.#handleText(message.from,message.text.body);
-    await this.#markProcessed(message.id,message.from);
+    return true;
   }
 
-  async #markProcessed(messageId: string,sender: string): Promise<void> {
-    await this.#pool.query("INSERT INTO whatsapp_processed_messages(message_id,sender) VALUES($1,$2) ON CONFLICT(message_id) DO NOTHING",[messageId,sender]);
+  async #delay(ms: number,signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done,ms);
+      function done(): void { signal.removeEventListener("abort",abort); resolve(); }
+      function abort(): void { clearTimeout(timer); done(); }
+      signal.addEventListener("abort",abort,{ once: true });
+    });
   }
 
   async #api<T>(path: string,init: RequestInit = {}): Promise<T> {
