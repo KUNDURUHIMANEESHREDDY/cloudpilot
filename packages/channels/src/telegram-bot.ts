@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { createApprovalDecisionHeaders } from "./control-plane-headers.js";
 
 interface TelegramMessage {
   chat: { id: number; type: string };
@@ -149,7 +150,7 @@ export class TelegramControlBot {
         const decision = command === "/approve" ? "approved" : "rejected";
         await this.#api("/v1/approvals/" + id + "/decision",{
           method: "POST",
-          headers: { "x-approval-token": this.#approvalToken },
+          headers: createApprovalDecisionHeaders(this.#approvalToken),
           body: JSON.stringify({ decision,reason })
         });
         await this.#send(chatId,"Approval " + decision + ": " + id);
