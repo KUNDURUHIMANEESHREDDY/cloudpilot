@@ -6,7 +6,7 @@ This runbook installs the CloudPilot core runtime on a dedicated Linux host. It 
 
 - Ubuntu 22.04/24.04 or another systemd-based Linux distribution with systemd 247 or newer.
 - Dedicated host; recommended starting point 4 vCPU, 8 GB RAM and persistent encrypted storage.
-- Node.js 22+ at `/usr/bin/node`, npm 10+ at `/usr/bin/npm`, Git, curl and systemd.
+- Node.js 22+ at `/usr/bin/node`, pnpm 10.0.0 at `/usr/bin/pnpm`, Git, curl and systemd.
 - Network access to the private GitHub repository, the configured PostgreSQL server and the configured no-cost provider endpoints.
 - A PostgreSQL database and owner identity subject.
 - NVIDIA NIM account credentials and current account-specific evidence that the selected model is available at no cost. Monthly request and token caps must be finite and positive.
@@ -38,7 +38,7 @@ sudo bash infra/scripts/install-linux-worker.sh
 
 The first run may stop for one of two deliberate gates:
 
-1. **Lockfile gate:** the repository currently has no committed npm lockfile. The installer generates `package-lock.json` on the Linux host and exits. Review it, commit it directly to `main`, push it, update the clone, and rerun the installer. No second branch is created.
+1. **Lockfile gate:** the repository currently has no committed pnpm lockfile. The installer generates `pnpm-lock.yaml` on the Linux host using the exact package-manager version declared in `package.json`, then exits. Review it, commit it directly to `main`, push it, update the clone, and rerun the installer. No second branch is created.
 2. **Secret configuration gate:** the installer creates `/etc/cloudpilot/cloudpilot.env` with mode 0600 and exits. Populate it with `sudoedit /etc/cloudpilot/cloudpilot.env`; never commit it or paste its values into ChatGPT.
 
 Required values:
@@ -47,7 +47,7 @@ Required values:
 - `NVIDIA_NIM_API_KEY`, `NVIDIA_NIM_MODEL`, `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`, `NVIDIA_NIM_MONTHLY_REQUEST_CAP`, and `NVIDIA_NIM_MONTHLY_TOKEN_CAP`.
 - `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` must be a recent timestamp (within 30 days); do not attest to free access unless you have checked the actual account/model terms and quotas.
 
-The installer generates separate random API and approval tokens if they are blank, keeps them in the root-only environment file, enforces `MONTHLY_SPEND_LIMIT_INR=0`, runs the full test suite, applies versioned migrations, and bootstraps the owner record. It writes the generated owner UUID back to the protected environment file. It does not print secret values.
+The installer uses `pnpm install --frozen-lockfile`, runs the full test suite, then generates separate random API and approval tokens if they are blank, keeps them in the root-only environment file, enforces `MONTHLY_SPEND_LIMIT_INR=0`, applies versioned migrations, and bootstraps the owner record. It writes the generated owner UUID back to the protected environment file. It does not print secret values.
 
 Optional integrations are enabled only when fully configured:
 - GitHub App ID, installation ID and private key; add the repository-creation token only when its permissions and zero-cost policy are verified.
