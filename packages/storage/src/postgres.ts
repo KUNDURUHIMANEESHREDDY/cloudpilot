@@ -1,0 +1,104 @@
+import { Pool, type PoolClient } from "pg";
+import type { RiskLevel, TaskStatus } from "../../contracts/src/index.js";
+
+export interface EnqueueTaskInput {
+  ownerId: string; title: string; objective: string; risk: RiskLevel;
+  priority?: number; idempotencyKey: string;
+  requestedBy: { id: string; kind: "owner" | "agent" | "system" };
+  maxAttempts?: number; deadlineAt?: Date;
+}
+export interface StoredTask {
+  id: string; owner_id: string; title: string; objective: string;
+  status: TaskStatus; risk: RiskLevel; attempt: number; max_attempts: number;
+  idempotency_key: string; created_at: Date;
+}
+export interface ClaimedTask extends StoredTask { lease_owner: string; lease_until: Date; }
+
+export class PostgresTaskStore {
+  readonly #pool: Pool;
+  constructor(connectionString: string, options: { maxConnections?: number } = {}) {
+    if (!connectionString.trim()) throw new Error("DATABASE_URL is required");
+    this.#pool = new Pool({ connectionString, max: options.maxConnections ?? 5, application_name: "cloudpilot" });
+  }
+  async ping(): Promise<void> { await this.#pool.query("SELECT 1"); }
+  async close(): Promise<void> { await this.#pool.end(); }
+
+  async enqueue(input: EnqueueTaskInput): Promise<{ task: StoredTask; created: boolean }> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inserted = await client.query<StoredTask>(
+        "INSERT INTO tasks (owner_id,title,objective,risk,priority,idempotency_key,requested_by,max_attempts,deadline_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (owner_id,idempotency_key) DO NOTHING RETURNING *",
+        [input.ownerId,input.title,input.objective,input.risk,input.priority ?? 100,input.idempotencyKey,JSON.stringify(input.requestedBy),input.maxAttempts ?? 3,input.deadlineAt ?? null]
+      );
+      let task = inserted.rows[0];
+      const created = Boolean(task);
+      if (!task) {
+        const existing = await client.query<StoredTask>("SELECT * FROM tasks WHERE owner_id=$1 AND idempotency_key=$2 FOR UPDATE", [input.ownerId,input.idempotencyKey]);
+        task = existing.rows[0];
+      }
+      if (!task) throw new Error("Idempotent task lookup failed after insert conflict");
+      if (created) await this.#event(client, task.id, "task.queued", { title: input.title, risk: input.risk }, input.requestedBy.id);
+      await client.query("COMMIT");
+      return { task, created };
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+
+  async claimNext(workerId: string, leaseSeconds = 60): Promise<ClaimedTask | null> {
+    if (!workerId.trim()) throw new Error("workerId is required");
+    if (!Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 3600) throw new Error("leaseSeconds must be between 5 and 3600");
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const selected = await client.query<StoredTask>(
+        "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1"
+      );
+      const task = selected.rows[0];
+      if (!task) { await client.query("COMMIT"); return null; }
+      const updated = await client.query<ClaimedTask>(
+        "UPDATE tasks SET status='running', lease_owner=$2, lease_until=now()+($3 * interval '1 second'), attempt=attempt+1, updated_at=now() WHERE id=$1 RETURNING *",
+        [task.id,workerId,leaseSeconds]
+      );
+      await this.#event(client, task.id, "task.claimed", { workerId, leaseSeconds }, workerId);
+      await client.query("COMMIT");
+      return updated.rows[0] ?? null;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+
+  async finish(taskId: string, workerId: string, result: unknown): Promise<void> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        "UPDATE tasks SET status='succeeded', result=$3, lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until > now() RETURNING id",
+        [taskId,workerId,JSON.stringify(result ?? null)]
+      );
+      if (updated.rowCount !== 1) throw new Error("Task lease lost or task is not owned by this worker");
+      await this.#event(client, taskId, "task.succeeded", { result }, workerId);
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
+  }
+
+  async fail(taskId: string, workerId: string, error: unknown, retryDelaySeconds = 30): Promise<void> {
+    if (!Number.isInteger(retryDelaySeconds) || retryDelaySeconds < 0 || retryDelaySeconds > 86400) throw new Error("retryDelaySeconds must be between 0 and 86400");
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query<{ status: TaskStatus }>(
+        "UPDATE tasks SET status=CASE WHEN attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) THEN 'queued' ELSE 'failed' END, error=$3, available_at=now()+($4 * interval '1 second'), lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until > now() RETURNING status",
+        [taskId,workerId,JSON.stringify(error ?? { message: "Unknown task failure" }),retryDelaySeconds]
+      );
+      if (updated.rowCount !== 1) throw new Error("Task lease lost or task is not owned by this worker");
+      await this.#event(client, taskId, updated.rows[0]?.status === "queued" ? "task.retry_scheduled" : "task.failed", { error, retryDelaySeconds }, workerId);
+      await client.query("COMMIT");
+    } catch (err) { await client.query("ROLLBACK"); throw err; }
+    finally { client.release(); }
+  }
+
+  async #event(client: PoolClient, taskId: string, eventType: string, payload: unknown, actorId: string): Promise<void> {
+    await client.query("INSERT INTO task_events(task_id,event_type,payload,actor_id) VALUES($1,$2,$3,$4)", [taskId,eventType,JSON.stringify(payload ?? {}),actorId]);
+  }
+}
