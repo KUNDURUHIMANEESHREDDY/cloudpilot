@@ -82,8 +82,8 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (request.method === "GET" && url.pathname === "/health/ready") {
     try {
       const ready = await tasks.checkSchema();
-      send(response, ready ? 200 : 503, { status: ready ? "ready" : "not_ready", database: ready ? "connected" : "schema_missing" });
-    } catch { send(response, 503, { status: "not_ready", database: "unavailable" }); }
+      send(response, ready ? 200 : 503, { service:"cloudpilot-control-plane",scope:"database-schema",status:ready?"ready":"not_ready",database:ready?"connected":"schema_missing" });
+    } catch { send(response,503,{service:"cloudpilot-control-plane",scope:"database-schema",status:"not_ready",database:"unavailable"}); }
     return;
   }
   if (!url.pathname.startsWith("/v1/")) { send(response, 404, { error: "not_found" }); return; }
