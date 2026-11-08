@@ -85,7 +85,7 @@ export class GitHubAppClient {
       body: JSON.stringify({ repositories: [repository.name] }),
       signal: AbortSignal.timeout(20000)
     });
-    if (!response.ok) throw new Error("GitHub App installation token request failed with HTTP " + response.status);
+    if (!response.ok) throw new GitHubApiError(response.status);
     const payload = await response.json() as InstallationTokenResponse;
     const expiresAt = Date.parse(payload.expires_at);
     if (!payload.token || !Number.isFinite(expiresAt)) throw new Error("GitHub returned an invalid installation token response");
