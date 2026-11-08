@@ -1,5 +1,6 @@
 import type { ExecutionPlan, PlannedStep } from "./planner.js";
 import { getAgentDefinition } from "./registry.js";
+import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
 
 export interface AgentExecutionContext {
   taskId: string;
@@ -122,7 +123,11 @@ export class AgentCoordinator {
           failures.push(outcome.reason instanceof Error ? outcome.reason : new Error(String(outcome.reason)));
         }
       }
-      if (failures.length > 0) throw new AggregateError(failures, "One or more agent steps failed; dependent steps were not started");
+      if (failures.length > 0) {
+        const approvalRequired = failures.find((failure): failure is ApprovalRequiredError => failure instanceof ApprovalRequiredError);
+        if (approvalRequired) throw approvalRequired;
+        throw new AggregateError(failures, "One or more agent steps failed; dependent steps were not started");
+      }
     }
     return Object.freeze(Object.fromEntries(results));
   }
