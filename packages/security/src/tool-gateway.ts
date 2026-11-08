@@ -73,11 +73,11 @@ export class ToolGateway {
     const hasCapability = request.actor.capabilities.includes(request.capability);
     const action = tool.action(request.input as never);
     assertNoLikelySecrets(JSON.stringify(action) ?? "null", "Tool policy action");
-    if (approvalId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)) throw new Error("approvalId must be a UUID");
     const risk = tool.risk(request.input as never);
     const decision = authorizeAction(action, risk);
     const taskId = request.taskId ?? null;
     const approvalId = request.approvalId ?? null;
+    if (approvalId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)) throw new Error("approvalId must be a UUID");
 
     await this.#pool.query(
       "INSERT INTO tool_invocations(id,task_id,actor_id,capability,resource,input_hash,policy_version,allowed,approval_id,outcome,correlation_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10)",
