@@ -1,0 +1,52 @@
+import type { ProviderRouter } from "../../providers/src/router.js";
+import type { ClaimedTask, PostgresTaskStore } from "../../storage/src/postgres.js";
+import type { TaskExecutor } from "../../orchestrator/src/worker.js";
+import { AgentCoordinator, type AgentExecutor } from "./coordinator.js";
+import { AgentPlanner, validatePlan, type ExecutionPlan } from "./planner.js";
+
+export class PlannedTaskExecutor implements TaskExecutor {
+  readonly #store: PostgresTaskStore;
+  readonly #planner: AgentPlanner;
+  readonly #coordinator: AgentCoordinator;
+
+  constructor(input: {
+    store: PostgresTaskStore;
+    providers: ProviderRouter;
+    executors: readonly AgentExecutor[];
+    model?: string;
+    globalConcurrency?: number;
+  }) {
+    this.#store = input.store;
+    this.#planner = new AgentPlanner(input.providers, input.model ?? "provider-default", input.executors.map((executor) => executor.agentId));
+    this.#coordinator = new AgentCoordinator(input.executors, input.globalConcurrency ?? 6);
+  }
+
+  async execute(task: ClaimedTask, signal: AbortSignal): Promise<unknown> {
+    const events = await this.#store.events(task.owner_id, task.id);
+    const planEvent = [...events].reverse().find((event) => event.event_type === "task.plan_created");
+    let plan: ExecutionPlan;
+    if (planEvent) {
+      const payload = planEvent.payload as { plan?: unknown };
+      const stored = payload.plan as Partial<ExecutionPlan> | undefined;
+      if (!stored || stored.taskId !== task.id || typeof stored.provider !== "string" || typeof stored.model !== "string") {
+        throw new Error("Persisted task plan is invalid; refusing to re-plan implicitly");
+      }
+      plan = validatePlan(task.id, { version: stored.version, steps: stored.steps }, stored.provider, stored.model, task.risk);
+    } else {
+      plan = await this.#planner.plan({ id: task.id, title: task.title, objective: task.objective, risk: task.risk });
+      await this.#store.appendEvent(task.owner_id, task.id, "task.plan_created", { plan }, "system");
+    }
+
+    const completedResults: Record<string, unknown> = {};
+    for (const event of events) {
+      if (event.event_type !== "task.step_completed") continue;
+      const payload = event.payload as { stepId?: unknown; result?: unknown };
+      if (typeof payload.stepId === "string") completedResults[payload.stepId] = payload.result;
+    }
+    const results = await this.#coordinator.execute(
+      plan, signal, task.owner_id, completedResults,
+      (stepId, result, agentId) => this.#store.appendEvent(task.owner_id, task.id, "task.step_completed", { stepId, result }, agentId)
+    );
+    return { plan, results };
+  }
+}
