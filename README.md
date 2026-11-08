@@ -42,3 +42,24 @@ The intended runtime is TypeScript on Node.js 22+, with PostgreSQL as the durabl
 ## Security
 
 Never commit credentials, tokens, private keys, production data, or provider secrets. Use environment variables or a managed secret store. See [SECURITY.md](SECURITY.md).
+
+## Local setup
+
+Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The PostgreSQL database must be persistent and reachable from the API and worker.
+
+1. Install dependencies: `npm install`.
+2. Copy `.env.example` to `.env` and configure secrets through your local environment or secret manager.
+3. Apply the schema: `npm run db:migrate`.
+4. Set `CLOUDPILOT_OWNER_SUBJECT` and optionally `CLOUDPILOT_OWNER_DISPLAY_NAME`, then run `npm run db:bootstrap-owner`. Copy the emitted UUID into `CLOUDPILOT_OWNER_ID`.
+5. Generate independent random values for `CONTROL_PLANE_API_TOKEN` and `CONTROL_PLANE_APPROVAL_TOKEN`.
+6. Verify NVIDIA NIM's current no-cost entitlement and quotas before configuring its environment variables. Without that verification, the worker refuses to start.
+7. Configure a GitHub App installation and repository allowlist to enable engineering agents. Without it, engineering tasks remain queued; the worker does not simulate GitHub actions.
+8. Build and test: `npm test`.
+9. Start the control plane: `npm run start:api`.
+10. Start the worker separately: `npm run start:worker`.
+
+The API binds to loopback by default. Do not expose it directly to the internet. Public access requires a TLS reverse proxy, strong network controls, and the documented API and step-up approval credentials.
+
+## Current implementation boundary
+
+The repository contains working code foundations for durable task storage, task/event history, lease-based workers, department-scoped planning, specialist coordination, owner approvals, persistent memory, an INR 0 provider guard, an NVIDIA NIM adapter, and a GitHub App adapter. These have not yet been validated against your live PostgreSQL, NVIDIA, or GitHub App credentials. Research, innovation scheduling, WhatsApp, full operations automation, and the final dashboard remain to be implemented. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
