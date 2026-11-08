@@ -72,12 +72,16 @@ export function validatePlan(taskId: string, value: unknown, provider: string, m
 export class AgentPlanner {
   readonly #providers: ProviderRouter;
   readonly #model: string;
-  constructor(providers: ProviderRouter, model = "provider-default") {
+  readonly #availableAgentIds: ReadonlySet<string>;
+  constructor(providers: ProviderRouter, model = "provider-default", availableAgentIds: readonly string[] = AGENT_CATALOGUE.map((agent) => agent.id)) {
+    if (availableAgentIds.length === 0) throw new Error("At least one real agent executor must be configured");
     this.#providers = providers;
     this.#model = model;
+    this.#availableAgentIds = new Set(availableAgentIds);
+    for (const id of this.#availableAgentIds) if (!getAgentDefinition(id)) throw new Error("Unknown configured agent executor: " + id);
   }
   async plan(task: PlanningTask): Promise<ExecutionPlan> {
-    const catalogue = AGENT_CATALOGUE.map((agent) => ({
+    const catalogue = AGENT_CATALOGUE.filter((agent) => this.#availableAgentIds.has(agent.id)).map((agent) => ({
       id: agent.id, department: agent.department, capabilities: agent.capabilities,
       maxConcurrentTasks: agent.maxConcurrentTasks
     }));
@@ -91,6 +95,8 @@ export class AgentPlanner {
     let parsed: unknown;
     try { parsed = JSON.parse(response.output); }
     catch { throw new Error("Planner returned invalid JSON; task was not dispatched"); }
-    return validatePlan(task.id, parsed, response.provider, response.model, task.risk);
+    const plan = validatePlan(task.id, parsed, response.provider, response.model, task.risk);
+    if (plan.steps.some((step) => !this.#availableAgentIds.has(step.agentId))) throw new Error("Planner selected an agent without a configured executor");
+    return plan;
   }
 }
