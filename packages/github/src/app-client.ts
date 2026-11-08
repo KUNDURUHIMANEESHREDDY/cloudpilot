@@ -153,7 +153,11 @@ export class GitHubAppClient {
     const parsed = splitRepository(created.full_name);
     this.#allowedRepos.add(parsed.canonical);
     let installationAccess: "ready" | "not_installed" = "not_installed";
-    try { await this.#installationToken(parsed); installationAccess = "ready"; } catch { installationAccess = "not_installed"; }
+    try { await this.#installationToken(parsed); installationAccess = "ready"; }
+    catch (error) {
+      if (!(error instanceof GitHubApiError) || ![403,404].includes(error.status)) throw error;
+      installationAccess = "not_installed";
+    }
     return { fullName: created.full_name, htmlUrl: created.html_url, defaultBranch: created.default_branch, private: true, installationAccess };
   }
 
