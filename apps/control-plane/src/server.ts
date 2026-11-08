@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { PostgresTaskStore } from "../../../packages/storage/src/postgres.js";
 import { MemoryStore } from "../../../packages/storage/src/memory.js";
 import { ApprovalStore } from "../../../packages/storage/src/approvals.js";
+import { assertNoLikelySecrets } from "../../../packages/security/src/secrets.js";
 
 class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -66,7 +67,9 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
 function textField(body: Record<string, unknown>, key: string, max: number): string {
   const value = body[key];
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new ApiError(400, key + " is required and must be at most " + max + " characters");
-  return value.trim();
+  const normalized = value.trim();
+  assertNoLikelySecrets(normalized, key);
+  return normalized;
 }
 function uuid(value: string): boolean { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 
