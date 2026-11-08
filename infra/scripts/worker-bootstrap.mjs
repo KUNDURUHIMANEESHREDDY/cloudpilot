@@ -108,6 +108,30 @@ if (values.PUBLIC_BASE_URL && !/^https:\/\//i.test(values.PUBLIC_BASE_URL)) thro
 
 await persist(values);
 const runtimeEnv = { ...process.env,...values };
+async function verifyProviderModel(label,baseUrl,apiKey,model) {
+  let endpoint;
+  try { endpoint = new URL(baseUrl); } catch { throw new Error(label + " base URL is invalid"); }
+  const localHttp = endpoint.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(endpoint.hostname);
+  if (endpoint.protocol !== "https:" && !localHttp) throw new Error(label + " model endpoint must use HTTPS");
+  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error(label + " base URL must not contain credentials or URL parameters");
+  let response;
+  try {
+    response = await fetch(new URL("/v1/models",endpoint),{
+      headers:{ authorization:"Bearer " + apiKey,accept:"application/json" },
+      signal:AbortSignal.timeout(15000)
+    });
+  } catch {
+    throw new Error(label + " model discovery request failed; check network, DNS and endpoint reachability");
+  }
+  if (!response.ok) throw new Error(label + " model discovery returned HTTP " + response.status);
+  const payload = await response.json();
+  if (!(payload?.data?.some((item) => item?.id === model) ?? false)) throw new Error(label + " configured model is not listed by the provider endpoint");
+}
+const nimBaseUrl = values.NVIDIA_NIM_BASE_URL?.trim() || "https://integrate.api.nvidia.com";
+await verifyProviderModel("NVIDIA NIM",nimBaseUrl,values.NVIDIA_NIM_API_KEY,values.NVIDIA_NIM_MODEL);
+if (secondaryCount === secondary.length) {
+  await verifyProviderModel("Secondary provider",values.SECONDARY_PROVIDER_BASE_URL,values.SECONDARY_PROVIDER_API_KEY,values.SECONDARY_PROVIDER_MODEL);
+}
 function runNode(file) {
   const result = spawnSync(process.execPath,["--experimental-strip-types",file],{
     cwd:process.cwd(),env:runtimeEnv,encoding:"utf8",maxBuffer:4*1024*1024
