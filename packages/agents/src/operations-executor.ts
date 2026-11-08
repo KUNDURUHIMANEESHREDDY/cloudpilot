@@ -8,7 +8,7 @@ interface ProviderStatus { provider: string; model: string; status: string; obse
 export class OperationsAgentExecutor implements AgentExecutor {
   readonly agentId = "site-reliability-engineer";
   readonly #pool: Pool;
-  readonly #providers?: ProviderRouter;
+  readonly #providers: ProviderRouter | undefined;
   constructor(connectionString: string,providers?: ProviderRouter) {
     if (!connectionString.trim()) throw new Error("DATABASE_URL is required");
     this.#pool = new Pool({ connectionString, max: 2, application_name: "cloudpilot-operations-agent" });
