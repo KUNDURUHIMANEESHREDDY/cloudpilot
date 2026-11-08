@@ -112,26 +112,42 @@ export class GitHubAppClient {
     return await response.json() as T;
   }
 
-  async createPrivateRepository(input: { name: string; description: string }): Promise<{ fullName: string; htmlUrl: string; defaultBranch: string; private: true; installationAccess: "ready" | "not_installed" }> {
+  async createPrivateRepository(input: { name: string; description: string; taskId: string }): Promise<{ fullName: string; htmlUrl: string; defaultBranch: string; private: true; installationAccess: "ready" | "not_installed" }> {
     if (!this.#repositoryCreationToken || !this.#repositoryOwner) throw new Error("GitHub App user access token with Repository creation: write permission is not configured");
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(input.name) || input.name.endsWith(".git")) throw new Error("Invalid repository name");
-    if (!input.description.trim() || input.description.length > 350) throw new Error("Repository description must be between 1 and 350 characters");
-    const response = await fetch(API_ROOT + "/user/repos", {
-      method: "POST",
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: "Bearer " + this.#repositoryCreationToken,
-        "content-type": "application/json",
-        "x-github-api-version": API_VERSION,
-        "user-agent": "CloudPilot-Autonomous-Engineering"
-      },
-      body: JSON.stringify({ name: input.name, description: input.description, private: true, auto_init: true, has_issues: true, has_projects: false, has_wiki: false, allow_auto_merge: false }),
-      signal: AbortSignal.timeout(30000)
-    });
-    if (!response.ok) throw new Error("Private GitHub repository creation failed with HTTP " + response.status);
-    const created = await response.json() as { full_name: string; html_url: string; private: boolean; default_branch: string; owner?: { login: string } };
-    if (created.private !== true || !created.owner?.login || created.owner.login.toLowerCase() !== this.#repositoryOwner) {
-      throw new Error("GitHub created a repository outside the required private owner scope; manual remediation is required");
+    if (!input.taskId.trim()) throw new Error("Task ID is required for idempotent repository creation");
+    const suffix = input.taskId.replace(/-/g,"").slice(0,12).toLowerCase();
+    const name = "cloudpilot-project-" + suffix;
+    const marker = "[cloudpilot-task:" + input.taskId + "]";
+    const description = (input.description.trim().slice(0,250) + " " + marker).trim();
+    const baseUrl = API_ROOT + "/repos/" + this.#repositoryOwner + "/" + name;
+    const headers = {
+      accept: "application/vnd.github+json",
+      authorization: "Bearer " + this.#repositoryCreationToken,
+      "content-type": "application/json",
+      "x-github-api-version": API_VERSION,
+      "user-agent": "CloudPilot-Autonomous-Engineering"
+    };
+    const existingResponse = await fetch(baseUrl, { headers, signal: AbortSignal.timeout(20000) });
+    let created: { full_name: string; html_url: string; private: boolean; default_branch: string; owner?: { login: string }; description?: string };
+    if (existingResponse.ok) {
+      const existing = await existingResponse.json() as typeof created;
+      if (existing.private !== true || existing.owner?.login.toLowerCase() !== this.#repositoryOwner || !existing.description?.includes(marker)) {
+        throw new Error("Deterministic project repository name is already occupied by an unrelated repository");
+      }
+      created = existing;
+    } else if (existingResponse.status === 404) {
+      const response = await fetch(API_ROOT + "/user/repos", {
+        method: "POST", headers,
+        body: JSON.stringify({ name, description, private: true, auto_init: true, has_issues: true, has_projects: false, has_wiki: false, allow_auto_merge: false }),
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!response.ok) throw new Error("Private GitHub repository creation failed with HTTP " + response.status);
+      created = await response.json() as typeof created;
+    } else {
+      throw new Error("GitHub repository preflight failed with HTTP " + existingResponse.status);
+    }
+    if (created.private !== true || !created.owner?.login || created.owner.login.toLowerCase() !== this.#repositoryOwner || !created.full_name || !created.html_url) {
+      throw new Error("GitHub repository is not private or does not belong to the configured owner");
     }
     const parsed = splitRepository(created.full_name);
     this.#allowedRepos.add(parsed.canonical);
