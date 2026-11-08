@@ -20,19 +20,20 @@ export interface SearchResponse {
   creditsReserved: 1;
 }
 
+interface SearchQuota { reserve(input: { provider: string; requests: number; credits: number; requestCap: number; creditCap: number }): Promise<boolean>; }
 interface TavilyPayload {
   results?: Array<{ title?: string; url?: string; content?: string; score?: number; published_date?: string }>;
 }
 
 export class TavilySearchProvider {
   readonly #apiKey: string;
-  readonly #quota: { reserve(input: { provider: string; requests: number; credits: number; requestCap: number; creditCap: number }): Promise<boolean> };
+  readonly #quota: SearchQuota;
   readonly #requestCap: number;
   readonly #creditCap: number;
 
   constructor(input: {
     apiKey: string;
-    quota: TavilySearchProvider["#quota"];
+    quota: SearchQuota;
     requestCap?: number;
     creditCap?: number;
     paygDisabledConfirmed: boolean;
@@ -51,7 +52,12 @@ export class TavilySearchProvider {
     if (!request.query.trim() || request.query.length > 1000) throw new Error("Search query must be between 1 and 1000 characters");
     const maxResults = request.maxResults ?? 8;
     if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10) throw new Error("maxResults must be between 1 and 10");
+    if (request.topic !== undefined && !["general","news","finance"].includes(request.topic)) throw new Error("Invalid Tavily topic");
+    if (request.timeRange !== undefined && !["day","week","month","year"].includes(request.timeRange)) throw new Error("Invalid Tavily time range");
     if (request.topic === "news" && !request.timeRange) throw new Error("News searches require an explicit time range");
+    for (const domains of [request.includeDomains ?? [],request.excludeDomains ?? []]) {
+      if (domains.length > 20 || domains.some((domain) => !/^[a-z0-9.-]+$/i.test(domain) || domain.includes(".."))) throw new Error("Invalid domain filter");
+    }
     const reserved = await this.#quota.reserve({
       provider: "tavily", requests: 1, credits: 1,
       requestCap: this.#requestCap, creditCap: this.#creditCap
