@@ -9,6 +9,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | CI workflow is manual-only and has no recorded run; local full-repository build not executed | Unverified |
+| Reproducible dependency lockfile | No | No npm/pnpm lockfile; offline package metadata is unavailable in this environment | Not implemented |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
 | Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
 | Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Lifecycle event instrumentation and focused coordinator tests added; CI and live worker not executed | Implemented, unverified |
@@ -63,7 +64,7 @@ Never put secret values in this ledger or Git history.
 
 ## Remaining implementation priorities
 
-1. Confirm available no-cost GitHub Actions minutes, trigger the manual CI workflow, and repair every TypeScript/build/test failure.
+1. Generate and commit a dependency lockfile when registry access is available; confirm no-cost GitHub Actions minutes, trigger the manual CI workflow, and repair every TypeScript/build/test failure.
 2. Run database migrations and integration tests for task recovery, approval resume, quota guards and memory.
 3. Activate NIM, Tavily and GitHub App credentials; verify each live call at zero spend.
 4. Integrate the new isolated Docker runner with repository checkout, code-write, test execution and CI-driven engineering; run it on a configured Docker host.
