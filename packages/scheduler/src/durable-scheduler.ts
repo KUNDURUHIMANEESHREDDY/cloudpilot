@@ -46,7 +46,7 @@ export class DurableScheduler {
     try {
       await client.query("BEGIN");
       const result = await client.query<ScheduleRow>(
-        "SELECT * FROM scheduled_jobs WHERE owner_id=$1 AND enabled=true AND next_run_at<=now() ORDER BY next_run_at ASC FOR UPDATE SKIP LOCKED LIMIT 1",
+        "SELECT * FROM scheduled_jobs WHERE owner_id=$1 AND enabled=true AND next_run_at<=now() ORDER BY next_run_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED",
         [this.#ownerId]
       );
       const job = result.rows[0];
