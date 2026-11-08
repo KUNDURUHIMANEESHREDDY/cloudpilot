@@ -54,12 +54,17 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 5. Generate independent random values for `CONTROL_PLANE_API_TOKEN` and `CONTROL_PLANE_APPROVAL_TOKEN`.
 6. Verify NVIDIA NIM's current no-cost entitlement and quotas before configuring its environment variables. Without that verification, the worker refuses to start.
 7. Configure a GitHub App installation and repository allowlist to enable engineering agents. Without it, engineering tasks remain queued; the worker does not simulate GitHub actions.
-8. Build and test: `npm test`.
-9. Start the control plane: `npm run start:api`.
-10. Start the worker separately: `npm run start:worker`.
+8. For research, create a Tavily free Researcher key, verify Pay As You Go is disabled, then set `TAVILY_PAYG_DISABLED_CONFIRMED=true`. The worker enforces an 800-credit monthly hard stop.
+9. For private project creation, supply a GitHub App user access token with `Repository creation: write`, set `GITHUB_REPOSITORY_OWNER`, and ensure the App installation can access newly created repositories.
+10. Build and test: `npm test`.
+11. Start the control plane: `npm run start:api`.
+12. Start the worker separately: `npm run start:worker`.
+13. Start the daily/48-hour scheduler: `npm run start:scheduler`.
+
+The worker only claims departments for which real executors and required provider credentials are configured. The scheduler may enqueue intelligence and innovation tasks that remain queued until their required executors are enabled. The innovation executor creates a private project scaffold and CI workflow after both quality gates pass, but it does not yet execute generated code in an isolated sandbox.
 
 The API binds to loopback by default. Do not expose it directly to the internet. Public access requires a TLS reverse proxy, strong network controls, and the documented API and step-up approval credentials.
 
 ## Current implementation boundary
 
-The repository contains working code foundations for durable task storage, task/event history, lease-based workers, department-scoped planning, specialist coordination, owner approvals, persistent memory, an INR 0 provider guard, an NVIDIA NIM adapter, and a GitHub App adapter. These have not yet been validated against your live PostgreSQL, NVIDIA, or GitHub App credentials. Research, innovation scheduling, WhatsApp, full operations automation, and the final dashboard remain to be implemented. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. These have not yet been validated against live credentials or infrastructure. Isolated code execution, vector/graph memory, dynamic agent management, self-evolution, Telegram, WhatsApp, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
