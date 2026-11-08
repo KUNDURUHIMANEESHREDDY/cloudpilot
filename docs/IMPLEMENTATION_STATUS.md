@@ -14,7 +14,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Capability-scoped tool gateway and audit records | Yes | No live tool calls | Implemented, unverified |
 | Persistent owner memory and full-text search | Yes | No live database; vector search and knowledge graph not implemented | Partial, unverified |
 | NVIDIA NIM adapter, model discovery and monthly INR 0 quota guard | Yes | No NIM credentials or verified account entitlement | Code implemented, not activated |
-| Provider failover | Router includes sequential no-cost fallback, per-provider circuit breaker, cooldown, half-open recovery and persisted provider-health observations | Seven focused router tests and strict isolated type-check passed locally; only NIM adapter wired and no second verified no-cost provider; full worker runtime not tested | Partial; resilience and telemetry implemented |
+| Provider failover | Router includes sequential no-cost fallback, per-provider circuit breaker, cooldown, half-open recovery and persisted provider-health observations; optional generic OpenAI-compatible secondary adapter is available | Seven focused router tests and strict isolated type-check passed locally; only NIM is configured by default, secondary provider credentials/free-tier attestation are absent; full worker runtime not tested | Partial; adapter and resilience logic implemented, cross-provider runtime pending |
 | GitHub App authentication and private repository allowlist | Yes | No App credentials or installation permissions | Code implemented, not activated |
 | GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
 | Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
@@ -36,6 +36,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 
 - Persistent PostgreSQL connection string and database owner bootstrap.
 - NVIDIA NIM API key, model ID and current account-specific no-cost entitlement/quotas.
+- Optional secondary OpenAI-compatible provider API key, `/v1` base URL, exact model ID, recent free-tier verification timestamp and independent monthly request/token caps; leave disabled unless billing terms are verified.
 - GitHub App ID, installation ID, private key, least-privilege repository permissions and installation access to newly created repositories.
 - GitHub App user access token with **Repository creation: write** permission, plus the expected GitHub owner. This token is used only for creating private repositories; it currently requires manual renewal when expired.
 - Tavily free Researcher API key and confirmation that Pay As You Go is disabled.
