@@ -15,6 +15,8 @@ test("Docker sandbox disables network and drops ambient privileges", () => {
   assert.ok(args.includes("--security-opt=no-new-privileges:true"));
   assert.ok(args.includes("--pids-limit=128"));
   assert.ok(args.includes("--memory=1g"));
+  assert.ok(args.includes("--memory-swap=1g"));
+  assert.ok(args.includes("HOME=/tmp"));
   assert.ok(args.includes("--cpus=2"));
   assert.ok(args.includes("--pull=never"));
   assert.ok(args.includes("type=bind,src=/tmp/workspace,dst=/workspace,rw"));
