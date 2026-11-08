@@ -178,7 +178,10 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
 const server = createServer((request, response) => {
   void handle(request, response).catch((error: unknown) => {
     const status = error instanceof ApiError ? error.status : 500;
-    if (status === 500) process.stderr.write(JSON.stringify({ event: "api_error", message: error instanceof Error ? error.message : "unknown" }) + "\n");
+    if (status === 500) {
+      const errorType = error instanceof Error && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name) ? error.name : "Error";
+      process.stderr.write(JSON.stringify({ event: "api_error", errorType }) + "\n");
+    }
     if (!response.headersSent) send(response, status, { error: status === 500 ? "internal_error" : error instanceof Error ? error.message : "request_error" });
     else response.destroy();
   });
