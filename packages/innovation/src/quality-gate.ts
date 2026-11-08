@@ -42,9 +42,9 @@ export function evaluateProjectQuality(spec: ProjectSpecification, opportunity: 
     const value = spec[key];
     if (typeof value !== "string" || !value.trim()) reasons.push(label + " is missing.");
   }
-  if (spec.acceptanceCriteria.length < 3) reasons.push("At least three measurable acceptance criteria are required.");
-  if (spec.successMetrics.length < 2) reasons.push("At least two success metrics are required.");
-  if (spec.evidenceIds.length < 3 || spec.evidenceIds.some((id) => !opportunity.evidenceIds.includes(id))) {
+  if (!Array.isArray(spec.acceptanceCriteria) || spec.acceptanceCriteria.filter((item) => typeof item === "string" && item.trim()).length < 3) reasons.push("At least three measurable acceptance criteria are required.");
+  if (!Array.isArray(spec.successMetrics) || spec.successMetrics.filter((item) => typeof item === "string" && item.trim()).length < 2) reasons.push("At least two success metrics are required.");
+  if (!Array.isArray(spec.evidenceIds) || spec.evidenceIds.length < 3 || spec.evidenceIds.some((id) => !opportunity.evidenceIds.includes(id))) {
     reasons.push("Project specification must cite at least three evidence items from the scored opportunity.");
   }
   if (!Number.isFinite(spec.estimatedMonthlyCostInr) || spec.estimatedMonthlyCostInr !== 0) {
