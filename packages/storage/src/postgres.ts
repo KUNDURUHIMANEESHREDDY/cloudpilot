@@ -38,6 +38,9 @@ export class PostgresTaskStore {
         task = existing.rows[0];
       }
       if (!task) throw new Error("Idempotent task lookup failed after insert conflict");
+      if (!created && (task.title !== input.title || task.objective !== input.objective || task.risk !== input.risk)) {
+        throw new Error("Idempotency key was already used for a different task payload");
+      }
       if (created) await this.#event(client, task.id, "task.queued", { title: input.title, risk: input.risk }, input.requestedBy.id);
       await client.query("COMMIT");
       return { task, created };
@@ -52,7 +55,7 @@ export class PostgresTaskStore {
     try {
       await client.query("BEGIN");
       const selected = await client.query<StoredTask>(
-        "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1"
+        "SELECT * FROM tasks WHERE ((status='queued' AND available_at <= now()) OR (status='running' AND lease_until < now())) AND attempt < max_attempts AND (deadline_at IS NULL OR deadline_at > now()) ORDER BY priority ASC, created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
       );
       const task = selected.rows[0];
       if (!task) { await client.query("COMMIT"); return null; }
