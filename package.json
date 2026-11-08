@@ -17,7 +17,8 @@
     "db:bootstrap-owner": "node --experimental-strip-types apps/control-plane/src/bootstrap-owner.ts",
     "start:worker": "npm run build && node dist/apps/worker/src/main.js",
     "verify": "npm test",
-    "test:unit": "node --test tests/*.test.js"
+    "test:unit": "node --test tests/*.test.js",
+    "start:scheduler": "npm run build && node dist/apps/scheduler/src/main.js"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
