@@ -26,7 +26,7 @@ function isRisk(value: unknown): value is RiskLevel {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
 
-export function validatePlan(taskId: string, value: unknown, provider: string, model: string): ExecutionPlan {
+export function validatePlan(taskId: string, value: unknown, provider: string, model: string, minimumRisk: RiskLevel = "low"): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
   if (raw.version !== 1 || !Array.isArray(raw.steps) || raw.steps.length < 1 || raw.steps.length > 12) throw new Error("Planner output does not match execution plan schema v1");
@@ -44,6 +44,8 @@ export function validatePlan(taskId: string, value: unknown, provider: string, m
     const capabilities = step.capabilities as string[];
     if (capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan requested a capability outside agent grant: " + agent.id);
     if (!isRisk(step.risk)) throw new Error("Plan step risk classification is invalid");
+    const riskRank: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+    if (riskRank[step.risk] < riskRank[minimumRisk]) throw new Error("Plan step risk cannot be lower than the parent task risk");
     if (!Array.isArray(step.dependsOn) || !step.dependsOn.every((item) => typeof item === "string")) throw new Error("Plan step dependencies must be a string array");
     return { id: step.id, agentId: agent.id, objective: step.objective.trim(), capabilities: [...new Set(capabilities)], risk: step.risk, dependsOn: [...new Set(step.dependsOn as string[])] };
   });
@@ -89,6 +91,6 @@ export class AgentPlanner {
     let parsed: unknown;
     try { parsed = JSON.parse(response.output); }
     catch { throw new Error("Planner returned invalid JSON; task was not dispatched"); }
-    return validatePlan(task.id, parsed, response.provider, response.model);
+    return validatePlan(task.id, parsed, response.provider, response.model, task.risk);
   }
 }
