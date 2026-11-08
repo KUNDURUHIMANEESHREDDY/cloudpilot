@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS provider_health (id bigserial PRIMARY KEY, provider t
 CREATE INDEX IF NOT EXISTS provider_health_latest_idx ON provider_health(provider,model,observed_at DESC);
 CREATE TABLE IF NOT EXISTS memory_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL REFERENCES owners(id), project_id text, content text NOT NULL, content_hash text NOT NULL, source_type text NOT NULL, source_ref text, sensitivity text NOT NULL DEFAULT 'internal' CHECK (sensitivity IN ('public','internal','confidential','secret')), retention_until timestamptz, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(owner_id,content_hash));
 CREATE INDEX IF NOT EXISTS memory_owner_idx ON memory_items(owner_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS memory_items_fts_idx ON memory_items USING GIN (to_tsvector('simple',content));
 CREATE TABLE IF NOT EXISTS audit_events (id bigserial PRIMARY KEY, owner_id uuid REFERENCES owners(id), actor_id text NOT NULL, action text NOT NULL, resource text NOT NULL, outcome text NOT NULL, details jsonb NOT NULL DEFAULT '{}'::jsonb, correlation_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS audit_events_time_idx ON audit_events(created_at DESC);
 INSERT INTO schema_migrations(version) VALUES ('0001_core') ON CONFLICT DO NOTHING;
