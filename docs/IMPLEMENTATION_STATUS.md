@@ -19,7 +19,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
 | Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
 | Isolated coding workspace and secure test runner | Yes: digest-pinned Docker runner, network disabled, read-only root filesystem, dropped capabilities, no-new-privileges, PID/memory/CPU/output/time limits, ephemeral workspace and traversal checks | Docker host/image not configured; runner not executed or wired into GitHub engineering loop | Execution primitive implemented; integration and runtime verification pending |
-| GitHub Actions execution | Workflow committed | Jobs have no assigned runner and no steps have run | Blocked/unverified |
+| GitHub Actions execution | Manual workflow committed with GitHub-hosted ubuntu-latest runner selection | No workflow run or status checks recorded; full CI has not been triggered | Unverified |
 | Tavily web search, evidence registry, citation validation and 90-point opportunity scoring | Yes | Requires free-plan API key and confirmed PAYG-disabled setting | Code implemented, not activated |
 | Daily intelligence and 48-hour durable scheduler | Yes | Scheduler not deployed; intelligence requires Tavily; innovation requires GitHub repo creation token | Implemented, unverified |
 | Project specification quality gate (90+, private, INR 0) | Yes | Unit tests committed; CI not executed | Implemented, unverified |
@@ -27,9 +27,9 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
 | Monitoring, backups, incident automation and provider failover | Operations executor reports task/approval/memory state, persisted provider health and live circuit status; recovery remains recommendation-only | No live infrastructure, alert delivery, backup/restore or incident automation | Partial; monitoring foundation only |
-| Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token or live control-plane run | Implemented, unverified |
+| Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token configured for this repository's worker or live control-plane run; separate AppDeploy credentials are not connected to this runtime | Implemented, unverified |
 | WhatsApp Business Cloud API | Yes: signed webhook verification, sender allowlist, durable inbox, idempotent message intake, retry handling, task/approval commands | No live webhook or Business Cloud API run | Implemented, unverified |
-| Local and authenticated secure public ingress | Partial local API | Not deployed; TLS/public gateway not configured | Partial |
+| Local and authenticated secure public ingress | Loopback-bound control plane and WhatsApp webhook defaults; Nginx TLS reverse-proxy template with API/webhook rate limits and health-path restrictions | Domain, certificate, firewall and Nginx host not configured; no live public ingress test | Ingress implementation template present; runtime pending |
 | Web dashboard | Intentionally deferred | — | Stage 11 |
 
 ## External inputs required
