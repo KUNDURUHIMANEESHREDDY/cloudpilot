@@ -58,5 +58,5 @@ test("coordinator refuses to run when a real executor is missing", async () => {
   const plan = validatePlan("task-3", { version: 1, steps: [
     step("research", "product-researcher", ["research.search"])
   ] }, "unit-test", "test-model");
-  await assert.rejects(() => coordinator.execute(plan, new AbortController().signal), /No real executor/);
+  await assert.rejects(() => coordinator.execute(plan, new AbortController().signal, "00000000-0000-4000-8000-000000000001"), /No real executor/);
 });
