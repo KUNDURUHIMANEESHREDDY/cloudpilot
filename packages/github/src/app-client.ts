@@ -12,7 +12,7 @@ interface GitHubContent {
   type: string; path: string; sha: string; encoding?: string; content?: string;
 }
 interface GitHubIssue { number: number; title: string; body: string | null; state: string; html_url: string; pull_request?: unknown; }
-interface GitHubPullRequest { number: number; html_url: string; state: string; merged: boolean; }
+interface GitHubPullRequest { number: number; html_url: string; state: string; merged: boolean; draft?: boolean; mergeable?: boolean | null; mergeable_state?: string; head?: { sha: string }; }
 interface CachedToken { token: string; expiresAt: number; }
 
 const API_ROOT = "https://api.github.com";
@@ -130,6 +130,20 @@ export class GitHubAppClient {
     return issues.filter((issue) => !issue.pull_request);
   }
 
+  async createIssue(input: { repository: string; title: string; body: string; labels?: string[] }): Promise<GitHubIssue> {
+    const parsed = await this.#assertPrivate(input.repository);
+    if (!input.title.trim() || input.title.length > 256) throw new Error("Issue title must be between 1 and 256 characters");
+    return this.#request<GitHubIssue>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/issues", {
+      method: "POST",
+      body: JSON.stringify({ title: input.title, body: input.body, ...(input.labels ? { labels: input.labels } : {}) })
+    });
+  }
+
+  async getPullRequest(repository: string, pullNumber: number): Promise<GitHubPullRequest> {
+    const parsed = this.#assertAllowed(repository);
+    return this.#request<GitHubPullRequest>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + pullNumber);
+  }
+
   async getFile(repository: string, path: string, ref = "main"): Promise<{ path: string; sha: string; content: string }> {
     const parsed = this.#assertAllowed(repository);
     if (!path.trim() || path.startsWith("/") || path.split("/").includes("..")) throw new Error("Invalid repository file path");
@@ -183,9 +197,21 @@ export class GitHubAppClient {
     const parsed = await this.#assertPrivate(repository);
     if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits PR branch merges");
     if (!Number.isInteger(pullNumber) || pullNumber < 1) throw new Error("Invalid pull request number");
-    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + pullNumber + "/merge", {
+    const pull = await this.getPullRequest(repository, pullNumber);
+    if (pull.state !== "open" || pull.merged || pull.draft || pull.mergeable !== true || pull.mergeable_state !== "clean" || !pull.head?.sha) {
+      throw new Error("Pull request is not clean, ready, open and mergeable");
+    }
+    const checks = await this.#request<{ total_count: number; check_runs: Array<{ name: string; status: string; conclusion: string | null }> }>(
+      parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/commits/" + pull.head.sha + "/check-runs?per_page=100"
+    );
+    if (checks.total_count < 1 || checks.check_runs.some((check) => check.status !== "completed" || check.conclusion !== "success")) {
+      throw new Error("Pull request checks are missing or not all successful; merge blocked");
+    }
+    const result = await this.#request<{ merged: boolean; sha: string; message: string }>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + pullNumber + "/merge", {
       method: "PUT",
       body: JSON.stringify({ merge_method: method })
     });
+    if (!result.merged) throw new Error("GitHub did not confirm the pull request merge");
+    return { merged: result.merged, sha: result.sha };
   }
 }
