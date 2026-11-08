@@ -72,6 +72,8 @@ export class ToolGateway {
     const invocationId = randomUUID();
     const hasCapability = request.actor.capabilities.includes(request.capability);
     const action = tool.action(request.input as never);
+    assertNoLikelySecrets(JSON.stringify(action), "Tool policy action");
+    if (approvalId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)) throw new Error("approvalId must be a UUID");
     const risk = tool.risk(request.input as never);
     const decision = authorizeAction(action, risk);
     const taskId = request.taskId ?? null;
@@ -97,15 +99,18 @@ export class ToolGateway {
       throw new Error("Unexpected approval token for an action that does not require approval");
     }
 
+    let output: unknown;
     try {
       if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
-      const output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, signal: request.signal });
-      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "succeeded", request.correlationId, "Tool completed");
-      return output as TOutput;
+      output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, signal: request.signal });
     } catch (error) {
-      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "failed", request.correlationId, error instanceof Error ? error.message : "Tool failed");
+      const reason = error instanceof Error ? error.name + ": " + error.message : "Tool failed";
+      await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "failed", request.correlationId, reason);
       throw error;
     }
+    // If audit persistence fails after an external side effect, leave the invocation pending for reconciliation.
+    await this.#completeAudit(invocationId, request.actor, request.capability, resource, inputHash, "succeeded", request.correlationId, "Tool completed");
+    return output as TOutput;
   }
 
   async #completeAudit(
@@ -113,6 +118,7 @@ export class ToolGateway {
     inputHash: string, outcome: "succeeded" | "failed" | "denied",
     correlationId: string, reason: string
   ): Promise<void> {
+    try { assertNoLikelySecrets(reason, "Tool audit reason"); } catch { reason = "redacted_error"; }
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
