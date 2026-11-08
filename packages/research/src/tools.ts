@@ -4,6 +4,8 @@ import type { RiskLevel } from "../../contracts/src/index.js";
 import type { TavilySearchProvider, SearchRequest } from "./tavily-search.js";
 import { scoreOpportunity, type OpportunityCandidate } from "../../intelligence/src/opportunity-scoring.js";
 import type { SearchEvidenceRegistry } from "./evidence-registry.js";
+import { evaluateProjectQuality, type ProjectSpecification } from "../../innovation/src/quality-gate.js";
+import type { OpportunityScore } from "../../intelligence/src/opportunity-scoring.js";
 
 type CandidateInput = Omit<OpportunityCandidate,"evidence"> & { evidenceUrls: string[] };
 
@@ -18,6 +20,13 @@ export function registerResearchTools(gateway: ToolGateway, search: TavilySearch
       if (context.taskId) evidence.add(context.taskId,response.results);
       return response;
     }
+  });
+  gateway.register<{ specification: ProjectSpecification; opportunity: OpportunityScore }, unknown>({
+    capability: "project.quality.evaluate",
+    resource: (input) => "project-quality:" + input.specification.name,
+    action: (): Action => ({ kind: "local_computation", estimatedCostInr: 0 }),
+    risk: (): RiskLevel => "low",
+    execute: (input) => evaluateProjectQuality(input.specification,input.opportunity)
   });
   gateway.register<{ candidate: CandidateInput; asOf?: string }, unknown>({
     capability: "opportunity.score",
