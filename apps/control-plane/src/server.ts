@@ -122,12 +122,12 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     const content = textField(body, "content", 20000);
     const sourceType = textField(body, "sourceType", 100);
     const sensitivity = body.sensitivity ?? "internal";
-    if (!["public","internal","confidential","secret"].includes(String(sensitivity))) throw new ApiError(400, "Invalid memory sensitivity");
+    if (!["public","internal","confidential"].includes(String(sensitivity))) throw new ApiError(400, "Invalid memory sensitivity");
     const item = await memory.add({
       ownerId, content, sourceType,
       ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
       ...(typeof body.sourceRef === "string" ? { sourceRef: body.sourceRef } : {}),
-      sensitivity: sensitivity as "public" | "internal" | "confidential" | "secret"
+      sensitivity: sensitivity as "public" | "internal" | "confidential"
     });
     send(response, 201, { item }); return;
   }
