@@ -1,7 +1,7 @@
 # Operations and recovery runbook
 
 ## Current status
-This is the target runbook. Provider health persistence and agent execution-reliability metrics are implemented in code. Encrypted PostgreSQL backup/restore scripts and an Nginx ingress template are committed, but backups are not scheduled, no real restore drill has run, and ingress is not deployed. Persistent production workers and alert delivery remain unverified; do not treat these procedures as evidence of deployed operations.
+This is the target runbook. Provider health persistence and agent execution-reliability metrics are implemented in code. Encrypted PostgreSQL backup/restore scripts and an Nginx ingress template are committed, but backups are not scheduled, no real restore drill has run, and ingress is not deployed. A dedicated Linux worker installer and hardened systemd unit files are committed, but the registered remote machine is offline and no Linux host has been provisioned. Persistent production workers and alert delivery remain unverified; do not treat these procedures as evidence of deployed operations.
 
 ## Service checks
 - Liveness: `GET /health/live` confirms only that the process responds.
