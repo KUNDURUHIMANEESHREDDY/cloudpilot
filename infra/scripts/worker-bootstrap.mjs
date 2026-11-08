@@ -82,6 +82,19 @@ if (values.CONTROL_PLANE_API_TOKEN === values.CONTROL_PLANE_APPROVAL_TOKEN) thro
 const secondary = ["SECONDARY_PROVIDER_ID","SECONDARY_PROVIDER_BASE_URL","SECONDARY_PROVIDER_API_KEY","SECONDARY_PROVIDER_MODEL","SECONDARY_PROVIDER_FREE_TIER_VERIFIED_AT","SECONDARY_PROVIDER_MONTHLY_REQUEST_CAP","SECONDARY_PROVIDER_MONTHLY_TOKEN_CAP"];
 const secondaryCount = secondary.filter((key) => Boolean(values[key]?.trim())).length;
 if (secondaryCount !== 0 && secondaryCount !== secondary.length) throw new Error("Secondary provider configuration is partial; fill every field or leave all fields blank");
+if (secondaryCount === secondary.length) {
+  const secondaryDate = Date.parse(values.SECONDARY_PROVIDER_FREE_TIER_VERIFIED_AT);
+  if (!Number.isFinite(secondaryDate) || secondaryDate > Date.now() + 300000 || Date.now() - secondaryDate > 30 * 86400000) {
+    throw new Error("Secondary provider free-tier verification must be from the last 30 days");
+  }
+  if (!/^https:\/\//i.test(values.SECONDARY_PROVIDER_BASE_URL) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?\/v1\/?$/i.test(values.SECONDARY_PROVIDER_BASE_URL)) {
+    throw new Error("Secondary provider endpoint must use HTTPS or loopback HTTP");
+  }
+  if (!values.SECONDARY_PROVIDER_BASE_URL.replace(/\/+$/,"").endsWith("/v1")) throw new Error("Secondary provider base URL must end in /v1");
+  for (const key of ["SECONDARY_PROVIDER_MONTHLY_REQUEST_CAP","SECONDARY_PROVIDER_MONTHLY_TOKEN_CAP"]) {
+    if (!/^[1-9][0-9]*$/.test(values[key]) || !Number.isSafeInteger(Number(values[key]))) throw new Error(key + " must be a positive integer");
+  }
+}
 const github = ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY"];
 const githubCount = github.filter((key) => Boolean(values[key]?.trim())).length;
 if (githubCount !== 0 && githubCount !== github.length) throw new Error("GitHub App configuration is partial; fill all App fields or leave all blank");
