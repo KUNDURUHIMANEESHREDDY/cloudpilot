@@ -20,6 +20,10 @@ export interface AgentExecutor {
   readonly agentId: string;
   execute(context: AgentExecutionContext): Promise<unknown>;
 }
+
+function safeErrorType(error: Error): string {
+  return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name) ? error.name : "Error";
+}
 class Semaphore {
   #active = 0;
   readonly #limit: number;
@@ -136,7 +140,7 @@ export class AgentCoordinator {
           const failure = outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
           try {
             if (failure instanceof ApprovalRequiredError) await handlers.onWaitingApproval?.(step.id,step.agentId,outcome.executionId);
-            else if (!signal.aborted) await handlers.onFailed?.(step.id,step.agentId,outcome.executionId,failure.name);
+            else if (!signal.aborted) await handlers.onFailed?.(step.id,step.agentId,outcome.executionId,safeErrorType(failure));
           } catch (eventError) {
             failures.push(eventError instanceof Error ? eventError : new Error(String(eventError)));
           }
