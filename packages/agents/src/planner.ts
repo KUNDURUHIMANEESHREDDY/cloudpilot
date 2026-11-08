@@ -1,8 +1,8 @@
-import type { RiskLevel } from "../../contracts/src/index.js";
+import type { RiskLevel, TaskDepartment } from "../../contracts/src/index.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import { AGENT_CATALOGUE, getAgentDefinition } from "./registry.js";
 
-export interface PlanningTask { id: string; title: string; objective: string; risk: RiskLevel; }
+export interface PlanningTask { id: string; title: string; objective: string; department: TaskDepartment; risk: RiskLevel; }
 export interface PlannedStep {
   id: string; agentId: string; objective: string;
   capabilities: string[]; risk: RiskLevel; dependsOn: string[];
@@ -26,7 +26,7 @@ function isRisk(value: unknown): value is RiskLevel {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
 
-export function validatePlan(taskId: string, value: unknown, provider: string, model: string, minimumRisk: RiskLevel = "low"): ExecutionPlan {
+export function validatePlan(taskId: string, value: unknown, provider: string, model: string, minimumRisk: RiskLevel = "low", department?: TaskDepartment): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
   if (raw.version !== 1 || !Array.isArray(raw.steps) || raw.steps.length < 1 || raw.steps.length > 12) throw new Error("Planner output does not match execution plan schema v1");
@@ -39,6 +39,7 @@ export function validatePlan(taskId: string, value: unknown, provider: string, m
     if (typeof step.agentId !== "string") throw new Error("Plan step agentId is required");
     const agent = getAgentDefinition(step.agentId);
     if (!agent) throw new Error("Planner selected an unknown agent: " + step.agentId);
+    if (department && agent.department !== department) throw new Error("Planner selected an agent outside the task department");
     if (typeof step.objective !== "string" || !step.objective.trim() || step.objective.length > 4000) throw new Error("Plan step objective is invalid");
     if (!Array.isArray(step.capabilities) || !step.capabilities.every((item) => typeof item === "string")) throw new Error("Plan step capabilities must be a string array");
     const capabilities = step.capabilities as string[];
@@ -81,10 +82,11 @@ export class AgentPlanner {
     for (const id of this.#availableAgentIds) if (!getAgentDefinition(id)) throw new Error("Unknown configured agent executor: " + id);
   }
   async plan(task: PlanningTask): Promise<ExecutionPlan> {
-    const catalogue = AGENT_CATALOGUE.filter((agent) => this.#availableAgentIds.has(agent.id)).map((agent) => ({
+    const catalogue = AGENT_CATALOGUE.filter((agent) => this.#availableAgentIds.has(agent.id) && agent.department === task.department).map((agent) => ({
       id: agent.id, department: agent.department, capabilities: agent.capabilities,
       maxConcurrentTasks: agent.maxConcurrentTasks
     }));
+    if (catalogue.length === 0) throw new Error("No real executors are configured for department " + task.department);
     const response = await this.#providers.complete({
       model: this.#model,
       systemPrompt: SYSTEM_PROMPT,
@@ -95,7 +97,7 @@ export class AgentPlanner {
     let parsed: unknown;
     try { parsed = JSON.parse(response.output); }
     catch { throw new Error("Planner returned invalid JSON; task was not dispatched"); }
-    const plan = validatePlan(task.id, parsed, response.provider, response.model, task.risk);
+    const plan = validatePlan(task.id, parsed, response.provider, response.model, task.risk, task.department);
     if (plan.steps.some((step) => !this.#availableAgentIds.has(step.agentId))) throw new Error("Planner selected an agent without a configured executor");
     return plan;
   }
