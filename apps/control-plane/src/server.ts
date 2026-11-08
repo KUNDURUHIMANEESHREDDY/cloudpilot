@@ -42,7 +42,9 @@ function authorized(request: IncomingMessage): boolean {
   return constantTimeMatch(supplied, apiToken);
 }
 function approvalAuthorized(request: IncomingMessage): boolean {
-  return constantTimeMatch(request.headers["x-cloudpilot-approval-token"] ?? "", approvalToken);
+  const raw = request.headers["x-cloudpilot-approval-token"];
+  const supplied = Array.isArray(raw) ? raw[0] ?? "" : raw ?? "";
+  return constantTimeMatch(supplied, approvalToken);
 }
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
   const contentType = request.headers["content-type"] ?? "";
