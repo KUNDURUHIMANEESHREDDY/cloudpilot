@@ -118,7 +118,7 @@ export class GitHubAppClient {
     const suffix = input.taskId.replace(/-/g,"").slice(0,12).toLowerCase();
     const name = "cloudpilot-project-" + suffix;
     const marker = "[cloudpilot-task:" + input.taskId + "]";
-    const description = (input.description.trim().slice(0,250) + " " + marker).trim();
+    const description = (input.name.trim().slice(0,80) + ": " + input.description.trim().slice(0,160) + " " + marker).trim();
     const baseUrl = API_ROOT + "/repos/" + this.#repositoryOwner + "/" + name;
     const headers = {
       accept: "application/vnd.github+json",
