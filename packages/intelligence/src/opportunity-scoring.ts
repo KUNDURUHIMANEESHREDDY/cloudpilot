@@ -49,6 +49,13 @@ function validDate(value: string, field: string): number {
   if (!Number.isFinite(time)) throw new Error(field + " must be a valid ISO date");
   return time;
 }
+const MULTI_LABEL_SUFFIXES = new Set(["co.uk","org.uk","ac.uk","gov.uk","com.au","net.au","org.au","edu.au","gov.au","co.nz","org.nz","govt.nz","co.in","firm.in","net.in","org.in","gen.in","com.br","com.cn","com.sg","com.my","com.mx","com.za","co.za","co.jp","co.kr","co.id","com.tr","com.tw","com.hk"]);
+export function registrableDomain(hostname: string): string {
+  const labels = hostname.toLowerCase().replace(/^www\\./,"").split(".").filter(Boolean);
+  if (labels.length <= 2) return labels.join(".");
+  const suffix = labels.slice(-2).join(".");
+  return labels.slice(-(MULTI_LABEL_SUFFIXES.has(suffix) ? 3 : 2)).join(".");
+}
 function sourceWeight(kind: EvidenceKind): number {
   switch (kind) {
     case "official": return 1;
