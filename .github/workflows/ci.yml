@@ -14,8 +14,13 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Use the dedicated repository-scoped runner; do not consume hosted-runner minutes.
+    # This workflow runs only for trusted pushes to main or an explicit manual dispatch.
+    runs-on: [self-hosted, Windows, X64, cloudpilot]
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,7 +40,17 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Validate operational shell scripts
-        run: bash -n infra/scripts/*.sh
+        run: |
+          $bash = 'C:\Program Files\Git\bin\bash.exe'
+          if (-not (Test-Path $bash)) {
+            throw "Git for Windows bash is required at $bash"
+          }
+          Get-ChildItem 'infra/scripts/*.sh' | ForEach-Object {
+            & $bash -n $_.FullName
+            if ($LASTEXITCODE -ne 0) {
+              throw "Shell syntax validation failed: $($_.Name)"
+            }
+          }
 
       - name: Build, type check and tests
         run: pnpm test
