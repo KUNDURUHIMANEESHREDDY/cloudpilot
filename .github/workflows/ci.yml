@@ -31,23 +31,11 @@ jobs:
         with:
           node-version: 22
 
-      # Bootstrap the committed lockfile on the first run. The generated lockfile
-      # is uploaded as a short-lived artifact and must be committed before this
-      # install is changed to --frozen-lockfile.
-      - name: Install dependencies and generate the pnpm lockfile
-        run: pnpm install --no-frozen-lockfile --ignore-scripts
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Validate operational shell scripts
         run: bash -n infra/scripts/*.sh
 
       - name: Build, type check and tests
         run: pnpm test
-
-      - name: Preserve generated lockfile for deterministic-install bootstrap
-        if: always() && hashFiles('pnpm-lock.yaml') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: cloudpilot-pnpm-lock-bootstrap
-          path: pnpm-lock.yaml
-          if-no-files-found: error
-          retention-days: 1
