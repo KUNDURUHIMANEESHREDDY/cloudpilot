@@ -60,6 +60,7 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 11. Start the control plane: `npm run start:api`.
 12. Start the worker separately: `npm run start:worker`.
 13. Start the daily/48-hour scheduler: `npm run start:scheduler`.
+14. Configure an allowlisted Telegram bot and start the control channel: `npm run start:telegram` (see [docs/TELEGRAM.md](docs/TELEGRAM.md)).
 
 The worker only claims departments for which real executors and required provider credentials are configured. The scheduler may enqueue intelligence and innovation tasks that remain queued until their required executors are enabled. The innovation executor creates a private project scaffold and CI workflow after both quality gates pass, but it does not yet execute generated code in an isolated sandbox.
 
@@ -67,4 +68,4 @@ The API binds to loopback by default. Do not expose it directly to the internet.
 
 ## Current implementation boundary
 
-The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. These have not yet been validated against live credentials or infrastructure. Isolated code execution, vector/graph memory, dynamic agent management, self-evolution, Telegram, WhatsApp, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. These have not yet been validated against live credentials or infrastructure. Isolated code execution, vector/graph memory, dynamic agent management, self-evolution, WhatsApp, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
