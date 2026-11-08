@@ -100,8 +100,11 @@ export class InnovationAgentExecutor implements AgentExecutor {
           reply.input.branch = createdRepo.defaultBranch;
           if (reply.input.path === ".github/workflows/ci.yml") {
             const workflow = String(reply.input.content ?? "");
-            if (!/workflow_dispatch\s*:/m.test(workflow) || /^\s*(push|pull_request|schedule):/m.test(workflow) || /secrets\./i.test(workflow) || /write-all|permissions:\s*write/i.test(workflow)) {
-              throw new Error("Generated CI must be manual-only, read-only and contain no secrets or automatic triggers");
+            const hasManualTrigger = /workflow_dispatch\s*:/m.test(workflow);
+            const hasAutomaticTrigger = /^\s*(push|pull_request|pull_request_target|schedule|workflow_run|repository_dispatch|issues|issue_comment|release|create|delete|deployment|deployment_status|check_run|check_suite|watch|fork|public|discussion|merge_group|workflow_call):/m.test(workflow);
+            const hasReadOnlyPermissions = /permissions:\s*\n\s+contents:\s*read/m.test(workflow);
+            if (!hasManualTrigger || hasAutomaticTrigger || !hasReadOnlyPermissions || /secrets\./i.test(workflow) || /write-all|permissions:\s*write/i.test(workflow)) {
+              throw new Error("Generated CI must be workflow_dispatch-only, contents-read-only and contain no secrets or automatic triggers");
             }
           }
         }
