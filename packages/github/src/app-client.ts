@@ -1,0 +1,191 @@
+import { createSign } from "node:crypto";
+
+export interface GitHubAppConfig {
+  appId: string;
+  installationId: string;
+  privateKeyPem: string;
+  repositoryAllowlist: readonly string[];
+}
+interface InstallationTokenResponse { token: string; expires_at: string; }
+interface RepositoryInfo { full_name: string; private: boolean; default_branch: string; }
+interface GitHubContent {
+  type: string; path: string; sha: string; encoding?: string; content?: string;
+}
+interface GitHubIssue { number: number; title: string; body: string | null; state: string; html_url: string; pull_request?: unknown; }
+interface GitHubPullRequest { number: number; html_url: string; state: string; merged: boolean; }
+interface CachedToken { token: string; expiresAt: number; }
+
+const API_ROOT = "https://api.github.com";
+const API_VERSION = "2026-03-10";
+const CLOUDPILOT_REPO = "kunduruhimaneeshreddy/cloudpilot";
+
+function base64url(value: string | Buffer): string {
+  return Buffer.from(value).toString("base64url");
+}
+function splitRepository(fullName: string): { owner: string; name: string; canonical: string } {
+  const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?)\/([A-Za-z0-9_.-]{1,100})$/.exec(fullName);
+  if (!match) throw new Error("Repository must be supplied as owner/name");
+  return { owner: match[1]!, name: match[2]!, canonical: (match[1] + "/" + match[2]).toLowerCase() };
+}
+
+export class GitHubAppClient {
+  readonly #appId: string;
+  readonly #installationId: string;
+  readonly #privateKey: string;
+  readonly #allowedRepos: ReadonlySet<string>;
+  readonly #tokens = new Map<string, CachedToken>();
+
+  constructor(config: GitHubAppConfig) {
+    if (!/^\d+$/.test(config.appId)) throw new Error("GITHUB_APP_ID must be numeric");
+    if (!/^\d+$/.test(config.installationId)) throw new Error("GITHUB_APP_INSTALLATION_ID must be numeric");
+    if (!config.privateKeyPem.includes("BEGIN") || !config.privateKeyPem.includes("PRIVATE KEY")) throw new Error("GITHUB_APP_PRIVATE_KEY must be a PEM private key");
+    if (config.repositoryAllowlist.length === 0) throw new Error("GitHub repository allowlist cannot be empty");
+    this.#appId = config.appId;
+    this.#installationId = config.installationId;
+    this.#privateKey = config.privateKeyPem.replace(/\\n/g, "\n");
+    this.#allowedRepos = new Set(config.repositoryAllowlist.map((item) => splitRepository(item).canonical));
+  }
+
+  #assertAllowed(repository: string): { owner: string; name: string; canonical: string } {
+    const parsed = splitRepository(repository);
+    if (!this.#allowedRepos.has(parsed.canonical)) throw new Error("Repository is outside the configured GitHub allowlist");
+    return parsed;
+  }
+
+  #jwt(): string {
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    const payload = base64url(JSON.stringify({ iat: now - 60, exp: now + 540, iss: this.#appId }));
+    const unsigned = header + "." + payload;
+    const signer = createSign("RSA-SHA256");
+    signer.update(unsigned);
+    signer.end();
+    return unsigned + "." + signer.sign(this.#privateKey).toString("base64url");
+  }
+
+  async #installationToken(repository: { owner: string; name: string; canonical: string }, forceRefresh = false): Promise<string> {
+    const cached = this.#tokens.get(repository.canonical);
+    if (!forceRefresh && cached && cached.expiresAt > Date.now() + 5 * 60 * 1000) return cached.token;
+    const response = await fetch(API_ROOT + "/app/installations/" + this.#installationId + "/access_tokens", {
+      method: "POST",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: "Bearer " + this.#jwt(),
+        "content-type": "application/json",
+        "x-github-api-version": API_VERSION
+      },
+      body: JSON.stringify({ repositories: [repository.name] }),
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) throw new Error("GitHub App installation token request failed with HTTP " + response.status);
+    const payload = await response.json() as InstallationTokenResponse;
+    const expiresAt = Date.parse(payload.expires_at);
+    if (!payload.token || !Number.isFinite(expiresAt)) throw new Error("GitHub returned an invalid installation token response");
+    this.#tokens.set(repository.canonical, { token: payload.token, expiresAt });
+    return payload.token;
+  }
+
+  async #request<T>(repository: { owner: string; name: string; canonical: string }, path: string, init: RequestInit = {}, retry = true): Promise<T> {
+    const url = new URL(path, API_ROOT);
+    if (url.origin !== API_ROOT) throw new Error("GitHub API request escaped the trusted API origin");
+    const token = await this.#installationToken(repository);
+    const headers = new Headers(init.headers);
+    headers.set("accept", "application/vnd.github+json");
+    headers.set("authorization", "Bearer " + token);
+    headers.set("x-github-api-version", API_VERSION);
+    headers.set("user-agent", "CloudPilot-Autonomous-Engineering");
+    if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+    const response = await fetch(url, { ...init, headers, signal: init.signal ?? AbortSignal.timeout(30000) });
+    if (response.status === 401 && retry) {
+      this.#tokens.delete(repository.canonical);
+      return this.#request<T>(repository, path, init, false);
+    }
+    if (!response.ok) throw new Error("GitHub API request failed with HTTP " + response.status);
+    if (response.status === 204) return undefined as T;
+    return await response.json() as T;
+  }
+
+  async getRepository(repository: string): Promise<RepositoryInfo> {
+    const parsed = this.#assertAllowed(repository);
+    return this.#request<RepositoryInfo>(parsed, "/repos/" + parsed.owner + "/" + parsed.name);
+  }
+
+  async #assertPrivate(repository: string): Promise<{ owner: string; name: string; canonical: string }> {
+    const parsed = this.#assertAllowed(repository);
+    const info = await this.getRepository(repository);
+    if (!info.private) throw new Error("CloudPilot only writes to private repositories");
+    return parsed;
+  }
+
+  async listBranches(repository: string): Promise<string[]> {
+    const parsed = this.#assertAllowed(repository);
+    const branches = await this.#request<Array<{ name: string }>>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/branches?per_page=100");
+    return branches.map((branch) => branch.name);
+  }
+
+  async listOpenIssues(repository: string, limit = 50): Promise<GitHubIssue[]> {
+    const parsed = this.#assertAllowed(repository);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Issue limit must be between 1 and 100");
+    const issues = await this.#request<GitHubIssue[]>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/issues?state=open&per_page=" + limit);
+    return issues.filter((issue) => !issue.pull_request);
+  }
+
+  async getFile(repository: string, path: string, ref = "main"): Promise<{ path: string; sha: string; content: string }> {
+    const parsed = this.#assertAllowed(repository);
+    if (!path.trim() || path.startsWith("/") || path.split("/").includes("..")) throw new Error("Invalid repository file path");
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    const content = await this.#request<GitHubContent>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/contents/" + encodedPath + "?ref=" + encodeURIComponent(ref));
+    if (content.type !== "file" || content.encoding !== "base64" || typeof content.content !== "string") throw new Error("Requested GitHub path is not a supported text file");
+    return { path: content.path, sha: content.sha, content: Buffer.from(content.content.replace(/\n/g, ""), "base64").toString("utf8") };
+  }
+
+  async putFile(input: { repository: string; path: string; content: string; message: string; branch?: string; sha?: string }): Promise<{ commitSha: string; contentSha: string }> {
+    const parsed = await this.#assertPrivate(input.repository);
+    const branch = input.branch ?? "main";
+    if (parsed.canonical === CLOUDPILOT_REPO && branch !== "main") throw new Error("CloudPilot repository is main-only; non-main writes are prohibited");
+    if (!input.path.trim() || input.path.startsWith("/") || input.path.split("/").includes("..")) throw new Error("Invalid repository file path");
+    if (!input.message.trim()) throw new Error("Commit message is required");
+    const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
+    const body = {
+      message: input.message,
+      content: Buffer.from(input.content, "utf8").toString("base64"),
+      branch,
+      ...(input.sha ? { sha: input.sha } : {})
+    };
+    const result = await this.#request<{ commit: { sha: string }; content: { sha: string } }>(
+      parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/contents/" + encodedPath,
+      { method: "PUT", body: JSON.stringify(body) }
+    );
+    return { commitSha: result.commit.sha, contentSha: result.content.sha };
+  }
+
+  async createBranch(repository: string, branchName: string, baseBranch = "main"): Promise<void> {
+    const parsed = await this.#assertPrivate(repository);
+    if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot is restricted to its single main branch");
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branchName) || branchName === "main" || branchName.includes("..")) throw new Error("Invalid new branch name");
+    const base = await this.#request<{ object: { sha: string } }>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/git/ref/heads/" + encodeURIComponent(baseBranch));
+    await this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/git/refs", {
+      method: "POST",
+      body: JSON.stringify({ ref: "refs/heads/" + branchName, sha: base.object.sha })
+    });
+  }
+
+  async createPullRequest(input: { repository: string; title: string; body: string; head: string; base?: string; draft?: boolean }): Promise<GitHubPullRequest> {
+    const parsed = await this.#assertPrivate(input.repository);
+    if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot is main-only; pull requests requiring extra branches are disabled for this repository");
+    return this.#request<GitHubPullRequest>(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls", {
+      method: "POST",
+      body: JSON.stringify({ title: input.title, body: input.body, head: input.head, base: input.base ?? "main", draft: input.draft ?? true })
+    });
+  }
+
+  async mergePullRequest(repository: string, pullNumber: number, method: "merge" | "squash" | "rebase" = "squash"): Promise<{ merged: boolean; sha: string }> {
+    const parsed = await this.#assertPrivate(repository);
+    if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits PR branch merges");
+    if (!Number.isInteger(pullNumber) || pullNumber < 1) throw new Error("Invalid pull request number");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + pullNumber + "/merge", {
+      method: "PUT",
+      body: JSON.stringify({ merge_method: method })
+    });
+  }
+}
