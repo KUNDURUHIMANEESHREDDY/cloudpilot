@@ -27,3 +27,21 @@ CREATE TABLE IF NOT EXISTS provider_usage_monthly (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(provider,month_key)
 );
+
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL REFERENCES owners(id),
+  job_key text NOT NULL,
+  department text NOT NULL CHECK (department IN ('orchestration','engineering','intelligence','innovation','operations','security')),
+  title text NOT NULL,
+  objective text NOT NULL,
+  interval_seconds integer NOT NULL CHECK (interval_seconds >= 60),
+  priority integer NOT NULL DEFAULT 100,
+  enabled boolean NOT NULL DEFAULT true,
+  next_run_at timestamptz NOT NULL DEFAULT now(),
+  last_enqueued_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(owner_id,job_key)
+);
+CREATE INDEX IF NOT EXISTS scheduled_jobs_due_idx ON scheduled_jobs(enabled,next_run_at) WHERE enabled=true;
