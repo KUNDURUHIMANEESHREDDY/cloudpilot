@@ -194,6 +194,12 @@ export class GitHubAppClient {
     });
   }
 
+  async getPullRequestFiles(repository: string, pullNumber: number): Promise<Array<{ filename: string; status: string; additions: number; deletions: number; patch?: string }>> {
+    const parsed = this.#assertAllowed(repository);
+    if (!Number.isInteger(pullNumber) || pullNumber < 1) throw new Error("Invalid pull request number");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + pullNumber + "/files?per_page=100");
+  }
+
   async submitPullRequestReview(input: { repository: string; pullNumber: number; body: string; event: "COMMENT" | "REQUEST_CHANGES" }): Promise<{ id: number; state: string; html_url: string }> {
     const parsed = await this.#assertPrivate(input.repository);
     if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits pull-request review workflows");
