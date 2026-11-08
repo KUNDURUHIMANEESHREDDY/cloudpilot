@@ -35,3 +35,10 @@ test("sensitive operations require approval", () => {
 test("high-risk work requires approval", () => {
   assert.equal(authorizeAction({ kind: "repository_read" }, "high").requiresApproval, true);
 });
+
+test("free basic web search is permitted at zero INR", () => {
+  assert.equal(authorizeAction({ kind: "external_search", estimatedCostInr: 0 }, "low").allowed, true);
+});
+test("paid external search is denied by the zero-spend policy", () => {
+  assert.equal(authorizeAction({ kind: "external_search", estimatedCostInr: 0.01 }, "low").allowed, false);
+});
