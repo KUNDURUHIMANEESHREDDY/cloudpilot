@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildDockerRunArguments,
+  isRootlessDockerSecurityOptions,
   validateSandboxFilePath
 } from "../dist/packages/sandbox/src/docker-runner.js";
 
@@ -22,6 +23,17 @@ test("Docker sandbox disables network and drops ambient privileges", () => {
   assert.ok(args.includes("--pull=never"));
   assert.ok(args.includes("type=bind,src=/tmp/workspace,dst=/workspace,rw"));
   assert.equal(args.includes("--privileged"),false);
+});
+
+test("rootless Docker is accepted only when the daemon explicitly reports it", () => {
+  assert.equal(
+    isRootlessDockerSecurityOptions(JSON.stringify(["name=seccomp,profile=builtin", "name=rootless"])),
+    true
+  );
+  assert.equal(isRootlessDockerSecurityOptions(JSON.stringify(["name=seccomp,profile=builtin"])), false);
+  assert.equal(isRootlessDockerSecurityOptions(JSON.stringify(["name=not-rootless"])), false);
+  assert.equal(isRootlessDockerSecurityOptions("not-json"), false);
+  assert.equal(isRootlessDockerSecurityOptions(JSON.stringify({ name: "rootless" })), false);
 });
 
 test("sandbox image must be pinned to an immutable digest", () => {
