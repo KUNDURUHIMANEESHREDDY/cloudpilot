@@ -19,7 +19,8 @@
     "verify": "npm test",
     "test:unit": "node --test tests/*.test.js",
     "start:scheduler": "npm run build && node dist/apps/scheduler/src/main.js",
-    "start:telegram": "npm run build && node dist/apps/telegram/src/main.js"
+    "start:telegram": "npm run build && node dist/apps/telegram/src/main.js",
+    "start:whatsapp": "npm run build && node dist/apps/whatsapp/src/main.js"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
