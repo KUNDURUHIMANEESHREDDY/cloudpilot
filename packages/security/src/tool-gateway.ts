@@ -72,7 +72,7 @@ export class ToolGateway {
     const invocationId = randomUUID();
     const hasCapability = request.actor.capabilities.includes(request.capability);
     const action = tool.action(request.input as never);
-    assertNoLikelySecrets(JSON.stringify(action), "Tool policy action");
+    assertNoLikelySecrets(JSON.stringify(action) ?? "null", "Tool policy action");
     if (approvalId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)) throw new Error("approvalId must be a UUID");
     const risk = tool.risk(request.input as never);
     const decision = authorizeAction(action, risk);
