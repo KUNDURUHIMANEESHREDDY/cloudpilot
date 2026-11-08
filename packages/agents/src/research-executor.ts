@@ -94,7 +94,7 @@ export class ResearchAgentExecutor implements AgentExecutor {
             cited.add(url);
           }
         }
-        const domains = new Set([...cited].map((url) => new URL(url).hostname.toLowerCase().replace(/^www\./,"")));
+        const domains = new Set([...cited].map((url) => registrableDomain(new URL(url).hostname)));
         if (cited.size < 3 || domains.size < 2) throw new Error("Research report requires at least three cited sources across two independent domains");
         const sources = [...cited].map((url) => knownResults.get(url)!);
         return {
