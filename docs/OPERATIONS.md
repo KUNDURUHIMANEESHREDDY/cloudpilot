@@ -3,6 +3,9 @@
 ## Current status
 This is the target runbook. Provider health persistence and agent execution-reliability metrics are implemented in code. Encrypted PostgreSQL backup/restore scripts and an Nginx ingress template are committed, but backups are not scheduled, no real restore drill has run, and ingress is not deployed. A dedicated Linux worker installer and hardened systemd unit files are committed, but the registered remote machine is offline and no Linux host has been provisioned. Persistent production workers and alert delivery remain unverified; do not treat these procedures as evidence of deployed operations.
 
+## Dedicated Linux worker installation
+Follow [the dedicated Linux worker runbook](../infra/worker/README.md). The installer is committed but has not been run because the registered remote machine is offline. It requires a committed dependency lockfile and secure host configuration before it can apply migrations or start services.
+
 ## Service checks
 - Liveness: `GET /health/live` confirms only that the process responds.
 - Control-plane readiness: `/health/ready` verifies PostgreSQL connectivity and the core schema only. It does not establish worker, provider, scheduler, Telegram or WhatsApp readiness; an aggregate full-platform readiness check remains unimplemented.
