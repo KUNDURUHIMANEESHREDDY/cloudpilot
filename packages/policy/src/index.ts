@@ -12,7 +12,10 @@ export type Action =
 const APPROVAL_ACTIONS = new Set<Action["kind"]>(["production_deploy", "destructive_operation", "permission_change"]);
 export function authorizeAction(action: Action, risk: RiskLevel): PolicyDecision {
   const deny = (reason: string): PolicyDecision => ({ allowed: false, requiresApproval: false, reason, policyVersion: POLICY_VERSION });
-  if (action.kind === "model_inference" && action.estimatedCostInr > MONTHLY_SPEND_LIMIT_INR) return deny("Spend ceiling is INR 0; paid inference is prohibited.");
+  if (action.kind === "model_inference") {
+    if (!Number.isFinite(action.estimatedCostInr) || action.estimatedCostInr < 0) return deny("Inference cost estimate is invalid; fail closed.");
+    if (action.estimatedCostInr > MONTHLY_SPEND_LIMIT_INR) return deny("Spend ceiling is INR 0; paid inference is prohibited.");
+  }
   if (action.kind === "repository_write" && action.visibilityChange) return { allowed: true, requiresApproval: true, reason: "Repository visibility changes require owner approval.", policyVersion: POLICY_VERSION };
   if (action.kind === "external_message" && !action.recipientAllowlisted) return deny("Recipient is not allowlisted.");
   if (APPROVAL_ACTIONS.has(action.kind) || risk === "critical" || risk === "high") return { allowed: true, requiresApproval: true, reason: "Sensitive or high-risk action requires explicit owner approval.", policyVersion: POLICY_VERSION };
