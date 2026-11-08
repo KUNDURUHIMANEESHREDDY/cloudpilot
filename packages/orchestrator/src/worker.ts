@@ -80,7 +80,7 @@ export class TaskWorker {
 
   #serializeError(error: unknown): { name: string; message: string } {
     const value = error instanceof Error ? { name: error.name, message: error.message } : { name: "UnknownError", message: String(error) };
-    try { assertNoLikelySecrets(JSON.stringify(value), "Worker error"); return value; }
+    try { assertNoLikelySecrets(JSON.stringify(value) ?? "null", "Worker error"); return value; }
     catch { return { name: value.name, message: "redacted_error" }; }
   }
 
