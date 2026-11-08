@@ -17,7 +17,7 @@ const SYSTEM_PROMPT = [
   "Create a minimal, verifiable execution plan for the supplied task.",
   "Use only the provided agent catalogue and each agent's declared capabilities.",
   "Never invent capabilities, credentials, repository permissions, or external side effects.",
-  "Sensitive actions must be represented as approval-gated steps; do not claim approvals exist.",
+  "Do not attempt to bypass approval policy; the ToolGateway independently enforces approvals.",
   "Return schema: {version:1,steps:[{id,agentId,objective,capabilities,risk,dependsOn}]}",
   "Use 1 to 12 steps. Use dependency IDs only. Do not include code fences."
 ].join("\n");
