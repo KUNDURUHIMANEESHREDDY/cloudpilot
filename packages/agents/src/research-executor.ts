@@ -28,7 +28,7 @@ export class ResearchAgentExecutor implements AgentExecutor {
   async execute(context: AgentExecutionContext): Promise<unknown> {
     if (context.signal.aborted) throw context.signal.reason ?? new Error("Research task cancelled");
     const allowed = ["research.search","opportunity.score"];
-    if (context.step.capabilities.some((capability) => !allowed.includes(capability))) throw new Error("Research agent was asked to use an undeclared capability");
+    if (context.step.capabilities.some((capability) => !allowed.includes(capability)) || !context.step.capabilities.includes("research.search") || !context.step.capabilities.includes("opportunity.score")) throw new Error("Research agent requires both real search and evidence scoring capabilities");
     const actor = {
       ownerId: context.ownerId,
       actorId: this.agentId,
@@ -96,6 +96,7 @@ export class ResearchAgentExecutor implements AgentExecutor {
         }
         const domains = new Set([...cited].map((url) => registrableDomain(new URL(url).hostname)));
         if (cited.size < 3 || domains.size < 2) throw new Error("Research report requires at least three cited sources across two independent domains");
+        if (opportunityScores.length === 0) throw new Error("Daily intelligence report must include at least one tool-generated opportunity score");
         const sources = [...cited].map((url) => knownResults.get(url)!);
         return {
           agentId: this.agentId, provider: response.provider, model: response.model,
