@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { validatePlan } from "../dist/packages/agents/src/planner.js";
+import { AgentCoordinator } from "../dist/packages/agents/src/coordinator.js";
+
+function step(id, agentId, capabilities, dependsOn = [], risk = "low") {
+  return { id, agentId, objective: "Complete the bounded step and return evidence.", capabilities, risk, dependsOn };
+}
+const ownerId = "00000000-0000-4000-8000-000000000001";
+
+test("planner accepts a valid dependency graph within specialist grants", () => {
+  const plan = validatePlan("task-1", { version: 1, steps: [
+    step("research", "product-researcher", ["research.search"]),
+    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+  ] }, "unit-test", "test-model");
+  assert.equal(plan.steps.length, 2);
+  assert.deepEqual(plan.steps[1].dependsOn, ["research"]);
+});
+test("planner rejects capabilities not granted to the selected agent", () => {
+  assert.throws(() => validatePlan("task-1", { version: 1, steps: [
+    step("bad", "product-researcher", ["github.write"])
+  ] }, "unit-test", "test-model"), /outside agent grant/);
+});
+test("planner rejects cycles and unknown dependencies", () => {
+  assert.throws(() => validatePlan("task-1", { version: 1, steps: [
+    step("a", "product-researcher", ["research.search"], ["b"]),
+    step("b", "innovation-architect", ["idea.synthesize"], ["a"])
+  ] }, "unit-test", "test-model"), /cycle/);
+  assert.throws(() => validatePlan("task-1", { version: 1, steps: [
+    step("a", "product-researcher", ["research.search"], ["missing"])
+  ] }, "unit-test", "test-model"), /invalid dependency/);
+});
+test("planner cannot downgrade parent task risk", () => {
+  assert.throws(() => validatePlan("task-1", { version: 1, steps: [
+    step("a", "product-researcher", ["research.search"], [], "low")
+  ] }, "unit-test", "test-model", "high"), /cannot be lower/);
+});
+test("coordinator executes dependencies before dependent agents", async () => {
+  const order = [];
+  const coordinator = new AgentCoordinator([
+    { agentId: "product-researcher", async execute() { order.push("research"); return { evidence: 3 }; } },
+    { agentId: "innovation-architect", async execute(context) { order.push("synthesis"); return context.dependencyResults.research; } }
+  ]);
+  const plan = validatePlan("task-2", { version: 1, steps: [
+    step("research", "product-researcher", ["research.search"]),
+    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+  ] }, "unit-test", "test-model");
+  const result = await coordinator.execute(plan, new AbortController().signal, ownerId);
+  assert.deepEqual(order, ["research", "synthesis"]);
+  assert.deepEqual(result.synthesis, { evidence: 3 });
+});
+test("coordinator refuses to run when a real executor is missing", async () => {
+  const coordinator = new AgentCoordinator([]);
+  const plan = validatePlan("task-3", { version: 1, steps: [
+    step("research", "product-researcher", ["research.search"])
+  ] }, "unit-test", "test-model");
+  await assert.rejects(() => coordinator.execute(plan, new AbortController().signal, ownerId), /No real executor/);
+});
+test("coordinator resumes already completed DAG nodes", async () => {
+  let called = false;
+  const coordinator = new AgentCoordinator([
+    { agentId: "product-researcher", async execute() { called = true; return "should-not-run"; } },
+    { agentId: "innovation-architect", async execute(context) { return context.dependencyResults.research; } }
+  ]);
+  const plan = validatePlan("task-4", { version: 1, steps: [
+    step("research", "product-researcher", ["research.search"]),
+    step("synthesis", "innovation-architect", ["idea.synthesize"], ["research"])
+  ] }, "unit-test", "test-model");
+  const result = await coordinator.execute(plan, new AbortController().signal, ownerId, { research: { evidence: 4 } });
+  assert.equal(called, false);
+  assert.deepEqual(result.synthesis, { evidence: 4 });
+});
