@@ -59,12 +59,13 @@ export class NvidiaNimProvider {
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
     if (request.estimatedCostInr !== 0) throw new Error("NVIDIA NIM dispatch blocked: estimated cost must be exactly INR 0");
+    if (!request.input.trim() || Buffer.byteLength(request.input, "utf8") > 1_000_000) throw new Error("NIM input must be non-empty and at most 1 MB");
     if (!Number.isSafeInteger(request.maxOutputTokens) || request.maxOutputTokens < 1 || request.maxOutputTokens > 32768) {
       throw new Error("maxOutputTokens must be between 1 and 32768");
     }
     await this.verifyModel();
     // Reserve a conservative upper bound before dispatch. Failed requests consume quota too.
-    const tokenReservation = Buffer.byteLength(request.input, "utf8") + request.maxOutputTokens;
+    const tokenReservation = Buffer.byteLength(request.input, "utf8") + request.maxOutputTokens + 1024;
     await this.#quota.reserve(tokenReservation);
     const response = await fetch(new URL("/v1/chat/completions", this.#baseUrl), {
       method: "POST",
