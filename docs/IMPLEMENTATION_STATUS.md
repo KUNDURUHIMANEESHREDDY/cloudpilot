@@ -10,6 +10,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | CI workflow is manual-only and has no recorded run; local full-repository build not executed | Unverified |
 | Reproducible dependency lockfile | No | No npm/pnpm lockfile; offline package metadata is unavailable in this environment | Not implemented |
+| Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, database migration/owner bootstrap and health-check installer | No dedicated Linux host connected; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
 | Department-scoped task routing and persistent agent plans/step results | Yes | No live worker run | Implemented, unverified |
 | Multi-agent DAG planner/coordinator and specialist role catalogue | Yes | Lifecycle event instrumentation and focused coordinator tests added; CI and live worker not executed | Implemented, unverified |
