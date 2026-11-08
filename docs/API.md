@@ -20,8 +20,9 @@ All /v1/* endpoints require Authorization: Bearer <CONTROL_PLANE_API_TOKEN>.
 |---|---|---|
 | GET | /health/live | Process liveness only |
 | GET | /health/ready | PostgreSQL schema readiness |
-| POST | /v1/tasks | Enqueue an owner-scoped task with an idempotency key |
+| POST | /v1/tasks | Enqueue an owner-scoped task with an idempotency key and required department |
 | GET | /v1/tasks | List owner tasks; optional limit 1–100 |
+| GET | /v1/approvals | List pending owner approval requests |
 | GET | /v1/tasks/:id | Read an owner-scoped task |
 | GET | /v1/tasks/:id/events | Read task event history |
 | POST | /v1/memory | Store provenance-tagged memory (credential-like content rejected) |
@@ -41,6 +42,7 @@ Content-Type: application/json
 {
   "title": "Inspect service health",
   "objective": "Review current service health and report verified issues.",
+  "department": "operations",
   "risk": "low",
   "idempotencyKey": "health-review-2026-11-08-001"
 }
