@@ -193,6 +193,17 @@ export class GitHubAppClient {
     });
   }
 
+  async submitPullRequestReview(input: { repository: string; pullNumber: number; body: string; event: "COMMENT" | "REQUEST_CHANGES" }): Promise<{ id: number; state: string; html_url: string }> {
+    const parsed = await this.#assertPrivate(input.repository);
+    if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits pull-request review workflows");
+    if (!Number.isInteger(input.pullNumber) || input.pullNumber < 1) throw new Error("Invalid pull request number");
+    if (!input.body.trim() || input.body.length > 20000) throw new Error("Review body must be between 1 and 20000 characters");
+    return this.#request(parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/pulls/" + input.pullNumber + "/reviews", {
+      method: "POST",
+      body: JSON.stringify({ body: input.body, event: input.event })
+    });
+  }
+
   async mergePullRequest(repository: string, pullNumber: number, method: "merge" | "squash" | "rebase" = "squash"): Promise<{ merged: boolean; sha: string }> {
     const parsed = await this.#assertPrivate(repository);
     if (parsed.canonical === CLOUDPILOT_REPO) throw new Error("CloudPilot main-only policy prohibits PR branch merges");
