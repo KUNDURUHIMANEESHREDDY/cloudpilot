@@ -19,6 +19,8 @@ export interface ToolActor {
 export interface ToolContext {
   actor: ToolActor;
   correlationId: string;
+  taskId?: string;
+  stepId?: string;
   signal: AbortSignal;
 }
 export interface ToolDefinition<TInput, TOutput> {
@@ -136,7 +138,7 @@ export class ToolGateway {
     let output: unknown;
     try {
       if (request.signal.aborted) throw request.signal.reason ?? new Error("Tool invocation cancelled");
-      output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, signal: request.signal });
+      output = await tool.execute(request.input as never, { actor: request.actor, correlationId: request.correlationId, ...(taskId ? { taskId } : {}), ...(request.stepId ? { stepId: request.stepId } : {}), signal: request.signal });
       assertNoLikelySecrets(JSON.stringify(output) ?? "null", "Tool output");
     } catch (error) {
       const reason = error instanceof Error ? error.name + ": " + error.message : "Tool failed";
