@@ -33,4 +33,4 @@ The application does not currently have the user's NIM credentials or verified a
 
 ## Failover
 
-The provider router tries only adapters explicitly marked as authorized no-cost providers. No paid fallback is permitted. At this stage the NVIDIA NIM adapter is implemented; a second independently verified no-cost provider adapter has not yet been added, so multi-provider failover is not yet complete.
+The provider router tries only adapters explicitly marked as authorized no-cost providers. No paid fallback is permitted. It now includes per-provider circuit breakers: repeated failures open a circuit, a cooldown prevents repeated calls to an unavailable provider, and one half-open probe tests recovery. If another verified no-cost adapter is configured, the router can fail over to it while a provider is open. At this stage the NVIDIA NIM adapter is the only wired provider; a second independently verified no-cost provider has not yet been added, so actual cross-provider failover remains incomplete.
