@@ -140,6 +140,7 @@ export class PostgresTaskStore {
   }
 
   async finish(taskId: string, workerId: string, result: unknown): Promise<void> {
+    assertNoLikelySecrets(JSON.stringify(result ?? null) ?? "null", "Task result");
     const client = await this.#pool.connect();
     try {
       await client.query("BEGIN");
