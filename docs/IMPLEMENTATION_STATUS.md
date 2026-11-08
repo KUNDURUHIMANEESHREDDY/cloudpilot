@@ -27,7 +27,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Dynamic agent creation/evaluation/lifecycle management | No | — | Not implemented |
 | Self-evolution, sandboxed changes and rollback | No | — | Not implemented |
 | Monitoring, backups, incident automation and provider failover | Partial design/read-only operations executor | No live infrastructure | Not implemented |
-| Telegram control channel in this repository | No | Existing deployment credentials are not evidence of this repo's integration | Not implemented |
+| Telegram control channel | Yes: private-chat allowlist, long polling, persisted offsets, status/tasks/approvals commands and approval notifications | No bot token or live control-plane run | Implemented, unverified |
 | WhatsApp Business Cloud API | No | — | Not implemented |
 | Local and authenticated secure public ingress | Partial local API | Not deployed; TLS/public gateway not configured | Partial |
 | Web dashboard | Intentionally deferred | — | Stage 11 |
