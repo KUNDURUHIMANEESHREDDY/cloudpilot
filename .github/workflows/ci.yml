@@ -28,7 +28,7 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Type check
-        run: npx tsc --noEmit --pretty false
+      - name: Build and type check
+        run: npm run build
       - name: Policy tests
-        run: node --experimental-strip-types --test tests/*.test.ts
+        run: npm test
