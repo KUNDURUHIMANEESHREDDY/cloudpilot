@@ -1,4 +1,5 @@
 import type { ClaimedTask, PostgresTaskStore } from "../../storage/src/postgres.js";
+import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
 
 export interface TaskExecutor {
   execute(task: ClaimedTask, signal: AbortSignal): Promise<unknown>;
@@ -59,7 +60,11 @@ export class TaskWorker {
         }
       } catch (error) {
         try {
-          await this.#store.fail(task.id, this.#options.workerId, this.#serializeError(error), this.#options.retryDelaySeconds);
+          if (error instanceof ApprovalRequiredError) {
+            await this.#store.awaitApproval(task.id, this.#options.workerId, error.approvalId);
+          } else {
+            await this.#store.fail(task.id, this.#options.workerId, this.#serializeError(error), this.#options.retryDelaySeconds);
+          }
         } catch (leaseError) {
           process.stderr.write(JSON.stringify({ event: "worker_task_recovery_error", taskId: task.id, error: this.#serializeError(leaseError) }) + "\n");
         }
