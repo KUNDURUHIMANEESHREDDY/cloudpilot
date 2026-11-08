@@ -36,6 +36,14 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | Local and authenticated secure public ingress | Loopback-bound control plane and WhatsApp webhook defaults; Nginx TLS reverse-proxy template with API/webhook rate limits and health-path restrictions | Nginx template syntax tested locally with temporary certificate; real domain, certificate, firewall and public host not configured | Ingress template validated; live runtime pending |
 | Web dashboard | Intentionally deferred | — | Stage 11 |
 
+## Verification performed in the current build session
+
+- 23 focused local harness tests passed across provider routing, the optional secondary adapter, sandbox process/workspace handling, channel approval-header handling, agent step lifecycle and agent reliability scoring. These were focused checks, not the full repository test suite.
+- Strict isolated TypeScript checks passed for the touched provider, sandbox, agent and operations modules using local stubs for external dependencies. This is not a full monorepo type-check.
+- Backup/restore shell syntax and the guarded flow passed with fake PostgreSQL/age CLI tools; no real database backup or restore was run.
+- The Nginx ingress configuration passed `nginx -t` using a temporary self-signed certificate; no real domain, certificate or public host was configured.
+- Not verified: full `npm test`, real PostgreSQL migrations, a Docker daemon/image execution, live NVIDIA NIM or secondary-provider calls, GitHub App operations, Telegram/WhatsApp delivery, scheduled backups, or production deployment.
+
 ## External inputs required
 
 - Persistent PostgreSQL connection string and database owner bootstrap.
