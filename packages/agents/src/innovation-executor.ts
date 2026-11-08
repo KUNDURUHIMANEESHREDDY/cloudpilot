@@ -87,6 +87,9 @@ export class InnovationAgentExecutor implements AgentExecutor {
           };
         }
         if (createdRepo) throw new Error("Innovation agent cannot report a rejected candidate after creating a repository");
+        if (result.status === "no_candidate_passed_90" && (!opportunityScore || opportunityScore.eligible)) throw new Error("A no-candidate result requires an actual ineligible opportunity score");
+        if (result.status === "quality_gate_rejected" && (!opportunityScore?.eligible || !qualityResult || qualityResult.approved)) throw new Error("A quality-rejected result requires a passing opportunity score and a rejected project quality result");
+        if (!["no_candidate_passed_90","quality_gate_rejected"].includes(result.status)) throw new Error("Unknown innovation completion status");
         return { agentId: this.agentId, provider: response.provider, model: response.model, status: result.status, summary: result.summary, opportunityScore: opportunityScore ?? null, qualityResult: qualityResult ?? null };
       }
       if (reply.type !== "tool_call" || typeof reply.capability !== "string" || !reply.input || typeof reply.input !== "object" || Array.isArray(reply.input)) throw new Error("Innovation tool call schema is invalid");
