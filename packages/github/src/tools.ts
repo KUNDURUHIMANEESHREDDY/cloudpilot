@@ -64,6 +64,14 @@ export function registerGitHubTools(gateway: ToolGateway, github: GitHubAppClien
     execute: (input) => github.getPullRequest(input.repository, input.pullNumber)
   });
 
+  gateway.register<{ repository: string; pullNumber: number }, unknown>({
+    capability: "github.pr.files.read",
+    resource: (input) => "repo:" + input.repository + ":pull:" + input.pullNumber + ":files",
+    action: readAction,
+    risk: (): RiskLevel => "low",
+    execute: (input) => github.getPullRequestFiles(input.repository, input.pullNumber)
+  });
+
   gateway.register<{ repository: string; pullNumber: number; body: string; event: "COMMENT" | "REQUEST_CHANGES" }, unknown>({
     capability: "github.pr.review",
     resource: (input) => "repo:" + input.repository + ":pull:" + input.pullNumber,
