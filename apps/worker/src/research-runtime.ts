@@ -3,6 +3,7 @@ import { PostgresSearchQuota } from "../../../packages/storage/src/search-quota.
 import { ToolGateway } from "../../../packages/security/src/tool-gateway.js";
 import { TavilySearchProvider } from "../../../packages/research/src/tavily-search.js";
 import { registerResearchTools } from "../../../packages/research/src/tools.js";
+import { SearchEvidenceRegistry } from "../../../packages/research/src/evidence-registry.js";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -28,7 +29,8 @@ export function createResearchRuntime(): { provider: TavilySearchProvider; gatew
       paygDisabledConfirmed: process.env.TAVILY_PAYG_DISABLED_CONFIRMED === "true"
     });
     const gateway = new ToolGateway(databaseUrl,approvals);
-    registerResearchTools(gateway,provider);
+    const evidence = new SearchEvidenceRegistry();
+    registerResearchTools(gateway,provider,evidence);
     return {
       provider,gateway,
       close: async () => { await gateway.close(); await approvals.close(); await quota.close(); }
