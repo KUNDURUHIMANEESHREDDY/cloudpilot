@@ -1,0 +1,36 @@
+# NVIDIA NIM provider configuration
+
+## API integration
+
+CloudPilot uses NVIDIA's OpenAI-compatible chat completion endpoint:
+
+- Hosted API base URL: `https://integrate.api.nvidia.com`
+- Model discovery: `GET /v1/models`
+- Chat inference: `POST /v1/chat/completions`
+- Authentication: bearer API key
+
+Official references:
+- [NVIDIA NIM LLM API reference](https://docs.api.nvidia.com/nim/reference/llm-apis)
+- [NVIDIA NIM self-hosted API reference](https://docs.nvidia.com/nim/large-language-models/latest/reference/api-reference.html)
+- [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
+
+## Zero-spend gate
+
+NVIDIA describes Developer Program access to hosted NIM endpoints for prototyping within documented free limits. Usage beyond applicable free limits follows standard pricing. A working API key does **not** prove that every model, request, or usage level is free.
+
+Before enabling the provider, the owner must verify in the NVIDIA account/API catalog that the selected endpoint and model are marked free for the account and record the applicable request/token quotas. Configure:
+
+- `NVIDIA_NIM_API_KEY`: secret; never commit.
+- `NVIDIA_NIM_MODEL`: exact model ID returned by `GET /v1/models` for the selected endpoint.
+- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`: UTC ISO timestamp when the free terms and quotas were checked; configuration expires after 30 days.
+- `NVIDIA_NIM_MONTHLY_REQUEST_CAP`: account's verified no-cost monthly request cap.
+- `NVIDIA_NIM_MONTHLY_TOKEN_CAP`: account's verified no-cost monthly token cap.
+- `NVIDIA_NIM_BASE_URL`: optional override; hosted API default is `https://integrate.api.nvidia.com`.
+
+The persistent PostgreSQL quota guard reserves a conservative request/token budget before inference. Failed requests still consume the local reservation to avoid accidental overrun. Once configured caps are reached, CloudPilot refuses inference and pauses work. It does not switch to a paid endpoint.
+
+The application does not currently have the user's NIM credentials or verified account quota. Therefore live inference has **not** been activated or tested. The model ID is discovered and checked against the configured endpoint rather than hardcoded from a previous design note.
+
+## Failover
+
+The provider router tries only adapters explicitly marked as authorized no-cost providers. No paid fallback is permitted. At this stage the NVIDIA NIM adapter is implemented; a second independently verified no-cost provider adapter has not yet been added, so multi-provider failover is not yet complete.
