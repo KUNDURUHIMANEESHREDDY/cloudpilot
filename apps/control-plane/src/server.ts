@@ -99,12 +99,14 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     const title = textField(body, "title", 200);
     const objective = textField(body, "objective", 12000);
     const idempotencyKey = textField(body, "idempotencyKey", 200);
+    const department = body.department;
+    if (!["orchestration","engineering","intelligence","innovation","operations","security"].includes(String(department))) throw new ApiError(400, "department must be one of orchestration, engineering, intelligence, innovation, operations, security");
     const risk = body.risk ?? "low";
     if (!["low","medium","high","critical"].includes(String(risk))) throw new ApiError(400, "Invalid risk classification");
     const priority = body.priority === undefined ? 100 : Number(body.priority);
     if (!Number.isInteger(priority) || priority < 0 || priority > 1000) throw new ApiError(400, "priority must be an integer from 0 to 1000");
     const result = await tasks.enqueue({
-      ownerId, title, objective, risk: risk as "low" | "medium" | "high" | "critical",
+      ownerId, title, objective, department: department as "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security", risk: risk as "low" | "medium" | "high" | "critical",
       priority, idempotencyKey, requestedBy: { id: ownerId, kind: "owner" }
     });
     send(response, result.created ? 201 : 200, result); return;
