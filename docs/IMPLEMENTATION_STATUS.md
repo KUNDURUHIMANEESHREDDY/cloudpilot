@@ -8,7 +8,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 |---|---:|---:|---|
 | Private CloudPilot repository and single main branch | Yes | Repository metadata checked; only main exists | Confirmed |
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
-| TypeScript monorepo, compiled ESM services and migration runner | Yes | CI workflow is manual-only and has no recorded run; local full-repository build not executed | Unverified |
+| TypeScript monorepo, compiled ESM services and migration runner | Yes | Push-triggered CI is configured; latest observed main run #42501427547 failed before any step (empty runner name, zero steps, job logs unavailable); no build/test result is evidenced | Implemented; CI infrastructure blocked |
 | Reproducible dependency lockfile | No | No npm/pnpm lockfile; offline package metadata is unavailable in this environment | Not implemented |
 | Dedicated Linux worker provisioning | Yes: hardened systemd units, root-only environment file bootstrap, NIM model discovery, database migration/owner bootstrap and health-check installer | Registered remote device is offline; no lockfile committed and no host credentials supplied | Prepared; installation blocked |
 | PostgreSQL versioned migrations, bootstrap, durable tasks/events, leases and retries | Yes | No DATABASE_URL supplied; migrations not run | Implemented, unverified |
@@ -23,7 +23,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 | GitHub issues, file read/write, branches, PRs, reviews and guarded merges | Yes | No live GitHub App operation | Code implemented, not activated |
 | Private project repository creation | Yes; deterministic per task | Requires GitHub App user access token with Repository creation: write and App installation access to new repos | Code implemented, not activated |
 | Isolated coding workspace and secure test runner | Yes: digest-pinned Docker runner, network disabled, read-only root filesystem, dropped capabilities, no-new-privileges, PID/memory/CPU/output/time limits, private ephemeral workspace and traversal checks | Four focused tests, strict isolated type-check and fake-Docker process/workspace test passed locally; no Docker daemon/image, and runner is not wired into GitHub engineering loop | Execution primitive implemented; integration and real Docker verification pending |
-| GitHub Actions execution | Manual workflow committed with GitHub-hosted ubuntu-latest runner selection | No workflow run or status checks recorded; full CI has not been triggered | Unverified |
+| GitHub Actions execution | Push + workflow_dispatch on main; pnpm 10.0.0 and Node 22; shell syntax and pnpm test steps are configured | Latest observed main run #42501427547 failed before the first step; runner provisioning is blocked externally. Workflow currently uses --no-frozen-lockfile because pnpm-lock.yaml is not committed | Configured; runtime unverified |
 | Tavily web search, evidence registry, citation validation and 90-point opportunity scoring | Yes | Requires free-plan API key and confirmed PAYG-disabled setting | Code implemented, not activated |
 | Daily intelligence and 48-hour durable scheduler | Yes | Scheduler not deployed; intelligence requires Tavily; innovation requires GitHub repo creation token | Implemented, unverified |
 | Project specification quality gate (90+, private, INR 0) | Yes | Unit tests committed; CI not executed | Implemented, unverified |
