@@ -80,14 +80,17 @@ export function scoreOpportunity(candidate: OpportunityCandidate, asOf = new Dat
   const evidence = [...unique.values()];
   const domains = new Set(evidence.map((item) => new URL(item.url).hostname.toLowerCase().replace(/^www\./, "")));
   const now = asOf.getTime();
+  if (!Number.isFinite(now)) throw new Error("asOf must be a valid date");
   const recentSources = evidence.filter((item) => {
     const published = validDate(item.publishedAt, "publishedAt");
-    validDate(item.retrievedAt, "retrievedAt");
-    return published <= now && now - published <= 90 * 86400000;
+    const retrieved = validDate(item.retrievedAt, "retrievedAt");
+    if (published > now || retrieved > now) throw new Error("Evidence timestamps cannot be in the future");
+    return now - published <= 90 * 86400000;
   }).length;
   const primarySources = evidence.filter((item) => ["official","research","market_data"].includes(item.kind)).length;
   const quality = evidence.length === 0 ? 0 : evidence.reduce((sum,item) => {
     const published = validDate(item.publishedAt, "publishedAt");
+    if (published > now) throw new Error("Evidence publication date cannot be in the future");
     const ageDays = Math.max(0, (now - published) / 86400000);
     const freshness = ageDays <= 90 ? 1 : ageDays <= 180 ? 0.6 : 0.25;
     return sum + (item.credibility / 5) * (item.relevance / 5) * sourceWeight(item.kind) * freshness;
