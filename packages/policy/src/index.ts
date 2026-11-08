@@ -4,6 +4,7 @@ export const MONTHLY_SPEND_LIMIT_INR = 0;
 export type Action =
   | { kind: "model_inference"; estimatedCostInr: number }
   | { kind: "external_search"; estimatedCostInr: number }
+  | { kind: "local_computation"; estimatedCostInr: number }
   | { kind: "repository_read" }
   | { kind: "repository_write"; visibilityChange?: boolean }
   | { kind: "production_deploy" }
@@ -13,7 +14,7 @@ export type Action =
 const APPROVAL_ACTIONS = new Set<Action["kind"]>(["production_deploy", "destructive_operation", "permission_change"]);
 export function authorizeAction(action: Action, risk: RiskLevel): PolicyDecision {
   const deny = (reason: string): PolicyDecision => ({ allowed: false, requiresApproval: false, reason, policyVersion: POLICY_VERSION });
-  if (action.kind === "model_inference" || action.kind === "external_search") {
+  if (action.kind === "model_inference" || action.kind === "external_search" || action.kind === "local_computation") {
     if (!Number.isFinite(action.estimatedCostInr) || action.estimatedCostInr < 0) return deny("Provider cost estimate is invalid; fail closed.");
     if (action.estimatedCostInr > MONTHLY_SPEND_LIMIT_INR) return deny("Spend ceiling is INR 0; paid provider usage is prohibited.");
   }
