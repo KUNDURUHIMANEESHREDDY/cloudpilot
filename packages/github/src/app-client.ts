@@ -16,6 +16,7 @@ interface GitHubContent {
 interface GitHubIssue { number: number; title: string; body: string | null; state: string; html_url: string; pull_request?: unknown; }
 interface GitHubPullRequest { number: number; html_url: string; state: string; merged: boolean; draft?: boolean; mergeable?: boolean | null; mergeable_state?: string; head?: { sha: string }; }
 interface CachedToken { token: string; expiresAt: number; }
+class GitHubApiError extends Error { constructor(readonly status: number) { super("GitHub API request failed with HTTP " + status); } }
 
 const API_ROOT = "https://api.github.com";
 const API_VERSION = "2026-03-10";
@@ -107,7 +108,7 @@ export class GitHubAppClient {
       this.#tokens.delete(repository.canonical);
       return this.#request<T>(repository, path, init, false);
     }
-    if (!response.ok) throw new Error("GitHub API request failed with HTTP " + response.status);
+    if (!response.ok) throw new GitHubApiError(response.status);
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
   }
@@ -212,11 +213,21 @@ export class GitHubAppClient {
     if (!input.message.trim()) throw new Error("Commit message is required");
     if (Buffer.byteLength(input.content, "utf8") > 1_000_000) throw new Error("GitHub file write is limited to 1 MB per operation");
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
+    let currentSha = input.sha;
+    try {
+      const existing = await this.getFile(input.repository,input.path,branch);
+      if (existing.content === input.content) return { commitSha: "already_present", contentSha: existing.sha };
+      if (currentSha && currentSha !== existing.sha) throw new Error("GitHub file SHA changed; refusing to overwrite concurrent edits");
+      currentSha = existing.sha;
+    } catch (error) {
+      if (!(error instanceof GitHubApiError) || error.status !== 404) throw error;
+      if (currentSha) throw new Error("Specified file SHA no longer exists");
+    }
     const body = {
       message: input.message,
       content: Buffer.from(input.content, "utf8").toString("base64"),
       branch,
-      ...(input.sha ? { sha: input.sha } : {})
+      ...(currentSha ? { sha: currentSha } : {})
     };
     const result = await this.#request<{ commit: { sha: string }; content: { sha: string } }>(
       parsed, "/repos/" + parsed.owner + "/" + parsed.name + "/contents/" + encodedPath,
