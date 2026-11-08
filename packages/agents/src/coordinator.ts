@@ -8,6 +8,7 @@ export interface AgentExecutionContext {
   dependencyResults: Readonly<Record<string, unknown>>;
   signal: AbortSignal;
 }
+export type StepCompletionHandler = (stepId: string, result: unknown, agentId: string) => Promise<void>;
 export interface AgentExecutor {
   readonly agentId: string;
   execute(context: AgentExecutionContext): Promise<unknown>;
@@ -79,15 +80,17 @@ export class AgentCoordinator {
     this.#global = new Semaphore(globalConcurrency);
   }
 
-  async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string): Promise<Readonly<Record<string, unknown>>> {
+  async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>> = {}, onStepCompleted?: StepCompletionHandler): Promise<Readonly<Record<string, unknown>>> {
     for (const step of plan.steps) {
       const agent = getAgentDefinition(step.agentId);
       if (!agent || !this.#executors.has(step.agentId)) throw new Error("No real executor is registered for agent " + step.agentId);
       if (step.capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan exceeds agent capability grant");
       if (!this.#semaphores.has(agent.id)) this.#semaphores.set(agent.id, new Semaphore(agent.maxConcurrentTasks));
     }
-    const pending = new Map(plan.steps.map((step) => [step.id, step]));
-    const results = new Map<string, unknown>();
+    const planIds = new Set(plan.steps.map((step) => step.id));
+    for (const id of Object.keys(completedResults)) if (!planIds.has(id)) throw new Error("Persisted step result does not belong to this execution plan");
+    const pending = new Map(plan.steps.filter((step) => !(step.id in completedResults)).map((step) => [step.id, step]));
+    const results = new Map<string, unknown>(Object.entries(completedResults));
     while (pending.size > 0) {
       if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
       const ready = [...pending.values()].filter((step) => step.dependsOn.every((id) => results.has(id)));
@@ -103,16 +106,22 @@ export class AgentCoordinator {
         );
       }));
       const failures: Error[] = [];
-      outcomes.forEach((outcome, index) => {
+      for (let index = 0; index < outcomes.length; index += 1) {
+        const outcome = outcomes[index];
         const step = ready[index];
-        if (!step) return;
+        if (!step || !outcome) continue;
         if (outcome.status === "fulfilled") {
-          results.set(step.id, outcome.value);
-          pending.delete(step.id);
+          try {
+            await onStepCompleted?.(step.id, outcome.value, step.agentId);
+            results.set(step.id, outcome.value);
+            pending.delete(step.id);
+          } catch (error) {
+            failures.push(error instanceof Error ? error : new Error(String(error)));
+          }
         } else {
           failures.push(outcome.reason instanceof Error ? outcome.reason : new Error(String(outcome.reason)));
         }
-      });
+      }
       if (failures.length > 0) throw new AggregateError(failures, "One or more agent steps failed; dependent steps were not started");
     }
     return Object.freeze(Object.fromEntries(results));
