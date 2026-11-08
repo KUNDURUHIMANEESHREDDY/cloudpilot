@@ -78,6 +78,15 @@ export class PostgresTaskStore {
     finally { client.release(); }
   }
 
+  async renewLease(taskId: string, workerId: string, leaseSeconds = 60): Promise<boolean> {
+    if (!Number.isInteger(leaseSeconds) || leaseSeconds < 5 || leaseSeconds > 3600) throw new Error("leaseSeconds must be between 5 and 3600");
+    const result = await this.#pool.query(
+      "UPDATE tasks SET lease_until=now()+($3 * interval '1 second'), updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until > now() RETURNING id",
+      [taskId,workerId,leaseSeconds]
+    );
+    return result.rowCount === 1;
+  }
+
   async finish(taskId: string, workerId: string, result: unknown): Promise<void> {
     const client = await this.#pool.connect();
     try {
