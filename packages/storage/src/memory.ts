@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
+import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface MemoryInput {
   ownerId: string; projectId?: string; content: string;
@@ -13,15 +14,6 @@ export interface MemoryRecord {
   created_at: Date;
 }
 
-const SECRET_PATTERNS = [
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
-  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|nvapi-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{24,})\b/,
-  /\b\d{8,12}:[A-Za-z0-9_-]{30,}\b/
-];
-function rejectLikelySecret(value: string): void {
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(value))) throw new Error("Memory write blocked: content resembles a credential or private key");
-}
-
 export class MemoryStore {
   readonly #pool: Pool;
   constructor(connectionString: string) {
@@ -33,7 +25,7 @@ export class MemoryStore {
   async add(input: MemoryInput): Promise<MemoryRecord> {
     if (!input.content.trim()) throw new Error("Memory content cannot be empty");
     if (!input.sourceType.trim()) throw new Error("Memory sourceType is required");
-    rejectLikelySecret(input.content);
+    assertNoLikelySecrets(input.content, "Memory content");
     const hash = createHash("sha256").update(input.content).digest("hex");
     const result = await this.#pool.query<MemoryRecord>(
       "INSERT INTO memory_items(owner_id,project_id,content,content_hash,source_type,source_ref,sensitivity,retention_until) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(owner_id,content_hash) DO UPDATE SET content=EXCLUDED.content RETURNING id,project_id,content,source_type,source_ref,sensitivity,created_at",
