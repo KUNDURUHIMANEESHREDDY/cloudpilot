@@ -65,3 +65,11 @@ CREATE TABLE IF NOT EXISTS whatsapp_inbox (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS whatsapp_inbox_due_idx ON whatsapp_inbox(status,available_at,created_at);
+
+CREATE TABLE IF NOT EXISTS whatsapp_usage_monthly (
+  phone_number_id text NOT NULL,
+  month_start date NOT NULL,
+  messages_reserved integer NOT NULL DEFAULT 0 CHECK (messages_reserved >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(phone_number_id,month_start)
+);
