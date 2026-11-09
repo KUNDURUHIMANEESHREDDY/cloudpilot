@@ -30,7 +30,7 @@ export const SOURCE_TABLES = Object.freeze([
   "cp_state",
 ]);
 
-const SECRET_FIELD = /(?:^|[_-])(?:access|refresh|bot|webhook)?[_-]?(?:token|secret)(?:$|[_-])|client[_-]?secret|api[_-]?key|private[_-]?key|password|authorization/i;
+const SECRET_FIELD = /(?:token|secret|privatekey|apikey|password|authorization)$/i;
 
 export function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -53,7 +53,7 @@ function inspectForSecrets(value, path = "$") {
   }
   if (!value || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) {
-    if (SECRET_FIELD.test(key)) {
+    if (SECRET_FIELD.test(key.replace(/[^a-z0-9]/gi, ""))) {
       throw new Error("Possible secret-bearing field found at " + path + "." + key + "; remove secrets before migration");
     }
     inspectForSecrets(child, path + "." + key);
