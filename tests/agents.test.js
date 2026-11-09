@@ -133,3 +133,9 @@ test("coordinator records sanitized error types without persisting error message
   assert.equal(events[0].errorType,"Error");
   assert.equal(JSON.stringify(events).includes("private token"),false);
 });
+
+test("planner rejects steps with no declared capability", () => {
+  assert.throws(() => validatePlan("task-empty-capability", { version: 1, steps: [
+    step("empty", "product-researcher", [])
+  ] }, "unit-test", "test-model"), /at least one granted capability/);
+});
