@@ -1,4 +1,7 @@
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+const AI_PROVIDER = "cloudflare-workers-ai";
+const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+const AI_EXECUTION_ENABLED = false;
 const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events"];
 
 function hasTelegramBindings(env) {
@@ -18,7 +21,8 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/task <description> — save a task\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/help — show commands\n\nTask intake and durable task storage are connected. Execution, organization, approvals and AI-agent orchestration remain paused until a verified zero-cost AI provider is configured. Ordinary messages are recorded.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/provider — inference provider configuration\n/task <description> — save a task\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/help — show commands\n\nWorkers AI is selected as the primary inference provider. Execution remains locked until the account Free-plan billing state is verified. No paid provider or fallback is configured.";
+ if(command==="/provider")return "CloudPilot inference provider\nProvider: "+AI_PROVIDER+"\nModel: "+AI_MODEL+"\nBinding: "+(typeof env.AI?.run==="function"?"available":"not available")+"\nExecution gate: "+(AI_EXECUTION_ENABLED?"enabled":"locked") +"\nReason: account billing-plan eligibility is not verifiable with the current Cloudflare connection. No inference request has been sent and no paid usage has been triggered.";
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
   if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
