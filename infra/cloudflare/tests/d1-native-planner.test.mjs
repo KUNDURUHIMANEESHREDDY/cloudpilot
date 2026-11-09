@@ -49,6 +49,8 @@ test("D1-native task creation persists a draft, owner approval and blocked job w
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO task_approvals")));
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO execution_plans")&&x.sql.includes("disabled")&&x.sql.includes("none")));
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO orchestrator_jobs")&&x.sql.includes("'blocked'")));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT INTO task_run_events")&&x.sql.includes("NOT EXISTS")),"duplicate webhook delivery must not duplicate run events");
+ assert.ok(statements.some(x=>x.sql.includes("INSERT INTO orchestrator_events")&&x.sql.includes("NOT EXISTS")),"duplicate webhook delivery must not duplicate orchestrator events");
  assert.equal(statements.some(x=>x.sql.includes("CLOUDPILOT_PIPELINE")),false);
 });
 
@@ -59,5 +61,7 @@ test("D1-native approval uses an atomic local D1 batch and never dispatches exec
  assert.equal(item.acknowledged(),true);assert.match(sent[0].text,/Execution remains blocked/);assert.ok(statements.some(x=>x.sql.includes("UPDATE task_approvals SET status=?")));
  assert.ok(statements.some(x=>x.sql.includes("UPDATE tasks SET status=?")&&x.values[0]==="awaiting_provider"));
  assert.ok(statements.some(x=>x.sql.includes("UPDATE task_runs SET state=?")&&x.values[0]==="awaiting_provider"));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT INTO task_run_events")&&x.sql.includes("NOT EXISTS")));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT INTO orchestrator_events")&&x.sql.includes("NOT EXISTS")));
  assert.equal(statements.some(x=>x.sql.includes("INSERT INTO EVENTS")||x.sql.includes("queue.send")),false);
 });
