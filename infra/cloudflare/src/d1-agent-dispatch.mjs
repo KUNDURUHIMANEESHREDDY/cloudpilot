@@ -1,4 +1,4 @@
-import { evaluateOrchestratorStep } from "./orchestrator.mjs";
+import { evaluateOrchestratorStep, replanOrchestratorFailure } from "./orchestrator.mjs";
 import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
 
 export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
@@ -69,16 +69,25 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       if(worker.status!=="completed") {
         const stepStatus="needs_review";
         const message=String(worker.error||"Agent step blocked; owner review required and automatic replay withheld").slice(0,500);
+        let recoveryProposal=null;
+        // Replan only for capability/schema failures, never replay an ambiguous provider request.
+        if (/Tool adapter unavailable|Unknown agent worker|failed validation/i.test(message)) {
+          recoveryProposal=await replanOrchestratorFailure(env,env.DB,job.description,step,message,[]);
+        }
         await env.DB.batch([
           env.DB.prepare("UPDATE orchestrator_step_runs SET status=?,lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(stepStatus,message,now,job.task_id,pending.step_id,stepLease),
           env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(message,now,job.id,lease),
-          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.agent_blocked",message,now)
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,recoveryProposal?"orchestrator.replan_proposed":"orchestrator.agent_blocked",recoveryProposal?JSON.stringify({failure:message,plan:recoveryProposal}).slice(0,5000):message,now)
         ]);
         continue;
       }
       const evaluation=await evaluateOrchestratorStep(env,env.DB,{objective:job.description,step,result:worker.result});
       if(evaluation.decision!=="accepted") {
-        const detail=JSON.stringify({decision:evaluation.decision,rationale:evaluation.rationale,evidence_required:evaluation.evidence_required}).slice(0,1800);
+        let recoveryProposal=null;
+        if (evaluation.decision==="retry" || evaluation.decision==="replan") {
+          recoveryProposal=await replanOrchestratorFailure(env,env.DB,job.description,step,evaluation.rationale,priorResults);
+        }
+        const detail=JSON.stringify({decision:evaluation.decision,rationale:evaluation.rationale,evidence_required:evaluation.evidence_required,recovery_plan:recoveryProposal}).slice(0,5000);
         await env.DB.batch([
           env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,result_text=?,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(worker.result,detail,now,job.task_id,pending.step_id,stepLease),
           env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Result evaluation requires owner review',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease),
