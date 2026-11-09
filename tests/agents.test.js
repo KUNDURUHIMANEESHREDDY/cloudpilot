@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validatePlan } from "../dist/packages/agents/src/planner.js";
+import { AgentPlanner, validatePlan } from "../dist/packages/agents/src/planner.js";
 import { AgentCoordinator } from "../dist/packages/agents/src/coordinator.js";
 import { ApprovalRequiredError } from "../dist/packages/security/src/tool-gateway.js";
 
@@ -138,4 +138,65 @@ test("planner rejects steps with no declared capability", () => {
   assert.throws(() => validatePlan("task-empty-capability", { version: 1, steps: [
     step("empty", "product-researcher", [])
   ] }, "unit-test", "test-model"), /at least one granted capability/);
+});
+
+
+test("planner retries one invalid plan with bounded corrective context", async () => {
+  let attempts = 0;
+  let secondInput;
+  const planner = new AgentPlanner({
+    async complete(request) {
+      attempts += 1;
+      if (attempts === 1) {
+        assert.match(request.systemPrompt, /Every step must request at least one capability/);
+        return {
+          output: JSON.stringify({ version: 1, steps: [step("research", "product-researcher", [])] }),
+          provider: "unit-test",
+          model: "test-model"
+        };
+      }
+      secondInput = JSON.parse(request.input);
+      return {
+        output: JSON.stringify({ version: 1, steps: [step("research", "product-researcher", ["research.search"])] }),
+        provider: "unit-test",
+        model: "test-model"
+      };
+    }
+  });
+  const plan = await planner.plan({
+    id: "task-retry",
+    title: "Retry validation",
+    objective: "Produce a valid, capability-scoped plan.",
+    department: "research",
+    risk: "low"
+  });
+  assert.equal(attempts, 2);
+  assert.equal(plan.steps[0].capabilities[0], "research.search");
+  assert.match(secondInput.correction.validationError, /capability grant/);
+  assert.ok(secondInput.correction.previousOutput.length > 0);
+});
+
+test("planner stops after its single bounded validation retry", async () => {
+  let attempts = 0;
+  const planner = new AgentPlanner({
+    async complete() {
+      attempts += 1;
+      return {
+        output: JSON.stringify({ version: 1, steps: [step("empty", "product-researcher", [])] }),
+        provider: "unit-test",
+        model: "test-model"
+      };
+    }
+  });
+  await assert.rejects(
+    () => planner.plan({
+      id: "task-no-infinite-retry",
+      title: "Invalid plan",
+      objective: "Must not dispatch.",
+      department: "research",
+      risk: "low"
+    }),
+    /failed validation after 2 attempts/
+  );
+  assert.equal(attempts, 2);
 });
