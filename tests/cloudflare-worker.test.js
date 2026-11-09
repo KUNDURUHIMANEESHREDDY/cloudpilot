@@ -388,8 +388,10 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   } finally {
     globalThis.fetch = originalFetch;
   }
-  assert.match(sent[0].text, /cloudflare-workers-ai/);
-  assert.match(sent[0].text, /@cf\/zai-org\/glm-4\.7-flash/);
+  assert.match(sent[0].text, /Provider: NVIDIA NIM/);
+  assert.match(sent[0].text, /API key secret: missing/);
+  assert.match(sent[0].text, /Model configured: no/);
+  assert.match(sent[0].text, /Zero-cost verification: not verified/);
   assert.match(sent[0].text, /Execution gate: locked/);
   assert.match(sent[0].text, /No paid fallback is configured/);
 });
