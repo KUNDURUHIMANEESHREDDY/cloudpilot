@@ -23,7 +23,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
-- Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. All seven required tables were confirmed in live D1.
+- Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. Migration `0008_orchestrator_memory_recovery.sql` adds owner-scoped memory, immutable task-memory snapshots, an orchestration job ledger with leases/retries/dead letters, and orchestration events. The expanded readiness contract requires all eleven tables.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
 ## Local verification and deployment
@@ -48,7 +48,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 ## Important limitations
 
 - The deployed production Worker is still `cloudpilot-edge`; this workstream did not deploy a new version or change its webhook, queues, cron or D1. Read-only D1 inspection found one existing task and one run, both `awaiting_provider`, and confirmed that the production `tasks` table has no pipeline-link columns. The dedicated staging D1 contains no application tables, and its queues have no Worker producer/consumer. `/ready` has not been externally smoke-tested.
-- The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
+- The cron handler records a scheduler heartbeat, prunes expired memory, and recovers due orchestrator handoffs using bounded retries and expiring D1 leases. It is not the 48-hour project cycle or a task-execution worker. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
@@ -77,3 +77,12 @@ The repository now contains a source-level bridge from owner Telegram `/task` me
 **This is committed source code, not a verified live integration.** The existing Node control plane has no verified reachable HTTPS URL or live PostgreSQL-backed worker endpoint in the connected environment. The Cloudflare account's Free plan/no-card status is also not verified. Do not set the new Worker secrets, apply a remote migration, deploy staging, register a webhook, or deploy production until those prerequisites and the staging runbook gates pass. The currently deployed production Worker version is unchanged by these source commits.
 
 See [STAGING.md](STAGING.md) for the isolated staging procedure and acceptance gates.
+
+## Durable orchestrator and memory foundation (source committed; not deployed)
+
+- Telegram owner commands: `/remember <key> <value>`, `/memory`, `/forget <key>`, and `/orchestrator`.
+- Memory is owner-scoped in D1. New tasks snapshot up to 20 current memory entries into `task_memory`; that bounded context is passed to the existing control plane as part of the task objective. Historical snapshots remain attached to their original tasks even if a live memory key is later deleted.
+- Each accepted task creates one idempotent `orchestrator_jobs` row and append-only orchestration events. A scheduler lease prevents two recoverers from claiming the same due job at once.
+- Failed planner handoffs retry with bounded exponential backoff; exhausted jobs enter `dead_letter`. Expired leases can be reclaimed after Worker interruption.
+- The recovery scheduler only creates/links tasks in the existing planner. It does not execute tasks, approve work, call an AI provider, or bypass the separate approval credential.
+- D1 migration `0008_orchestrator_memory_recovery.sql` is additive. Apply and verify it in isolated staging before any production migration or deployment. Existing production Worker and D1 were not changed by this source commit.
