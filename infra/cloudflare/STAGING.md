@@ -60,3 +60,18 @@ Before Telegram smoke tests, verify the staging Worker `/ready` endpoint returns
 ## Production cutover gate
 
 Production remains untouched until all staging checks pass, D1/task/approval parity is verified, rollback is documented, Cloudflare Free quota headroom is confirmed, and the owner explicitly authorizes cutover. No deployment or webhook ownership change is included in this work.
+
+## Orchestrator and memory acceptance
+
+The current source adds migration `0008_orchestrator_memory_recovery.sql`. The staging deployment workflow applies the full migration set to the isolated `cloudpilot-staging` D1 database before publishing `cloudpilot-edge-staging`.
+
+After deployment, verify:
+
+1. `GET /health` returns HTTP 200.
+2. `GET /ready` returns ready only after all eleven D1 tables, bridge columns, owner/Telegram bindings, and the existing control-plane readiness contract are present.
+3. From the owner Telegram account, `/remember staging.note isolated` stores memory; `/memory` lists only its key; `/forget staging.note` deletes the live memory key.
+4. `/task <description>` creates one task, one run, one orchestration job, append-only event records, and a bounded memory snapshot. The planner task must remain `waiting_approval`.
+5. `/orchestrator` reports job states. A temporary planner failure must create a retry/dead-letter event after bounded backoff; an expired lease must be reclaimable.
+6. No inference is called, no approval is synthesized, and no production D1/queue/Worker binding is referenced.
+
+Do not apply migration `0008` to production or deploy the production Worker until the staging acceptance evidence and rollback plan are reviewed.
