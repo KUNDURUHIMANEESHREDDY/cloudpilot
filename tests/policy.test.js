@@ -42,3 +42,11 @@ test("free basic web search is permitted at zero INR", () => {
 test("paid external search is denied by the zero-spend policy", () => {
   assert.equal(authorizeAction({ kind: "external_search", estimatedCostInr: 0.01 }, "low").allowed, false);
 });
+
+test("agent creation and permission changes are always approval-gated", () => {
+  for (const kind of ["agent_creation", "permission_change", "system_change"]) {
+    const result = authorizeAction({ kind }, "low");
+    assert.equal(result.allowed, true);
+    assert.equal(result.requiresApproval, true);
+  }
+});
