@@ -68,7 +68,7 @@ export function buildDockerRunArguments(
   ];
 }
 
-function capture(chunks: Buffer[], current: number, value: Buffer, limit: number): { size: number; truncated: boolean } {
+export function captureOutput(chunks: Buffer[], current: number, value: Buffer, limit: number): { size: number; truncated: boolean } {
   const remaining = Math.max(0,limit-current);
   if (remaining > 0) chunks.push(value.subarray(0,remaining));
   return { size: current + Math.min(value.length,remaining), truncated: value.length > remaining };
@@ -91,12 +91,12 @@ function execute(binary: string, args: string[], timeoutMs: number, outputLimit:
       forceTimer.unref();
     },timeoutMs);
     child.stdout.on("data",(chunk: Buffer) => {
-      const result = capture(stdout,totalOutputSize,chunk,outputLimit);
+      const result = captureOutput(stdout,totalOutputSize,chunk,outputLimit);
       totalOutputSize = result.size;
       outputTruncated ||= result.truncated;
     });
     child.stderr.on("data",(chunk: Buffer) => {
-      const result = capture(stderr,totalOutputSize,chunk,outputLimit);
+      const result = captureOutput(stderr,totalOutputSize,chunk,outputLimit);
       totalOutputSize = result.size;
       outputTruncated ||= result.truncated;
     });
