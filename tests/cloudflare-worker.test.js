@@ -253,7 +253,8 @@ test("queue consumer persists an owner update and sends a threaded reply through
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, OWNER_ID);
   assert.equal(sent[0].message_thread_id, 7);
-  assert.match(sent[0].text, /AI orchestration is not yet connected/);
+  assert.match(sent[0].text, /Send \/task <description> to submit work to the existing planner/);
+  assert.match(sent[0].text, /Task execution remains locked until you explicitly approve the generated task/);
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT OR IGNORE INTO inbound_events") && item.values[1] === "42"));
   assert.ok(statements.some((item) =>
@@ -400,7 +401,8 @@ test("queue consumer reports live event and scheduler state for /status", async 
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Telegram updates stored: 5/);
   assert.match(sent[0].text, /Scheduler heartbeat: 2026-11-09T05:45:29.175Z/);
-  assert.match(sent[0].text, /AI orchestration: not yet connected/);
+  assert.match(sent[0].text, /Task pipeline: configured; live readiness not yet verified/);
+  assert.match(sent[0].text, /Execution: approval-gated; no task can run before owner approval/);
 });
 
 test("queue consumer stores but does not reply to a non-owner message", async () => {
