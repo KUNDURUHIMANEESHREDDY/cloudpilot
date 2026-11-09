@@ -345,8 +345,8 @@ test("queue consumer persists an owner update and sends a threaded reply through
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, OWNER_ID);
   assert.equal(sent[0].message_thread_id, 7);
-  assert.match(sent[0].text, /Send \/task <description> to submit work to the existing planner/);
-  assert.match(sent[0].text, /Task execution remains locked until you explicitly approve the generated task/);
+  assert.match(sent[0].text, /paused by the zero-cost safety gate/);
+  assert.match(sent[0].text, /No model request was sent and no paid fallback is configured/);
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT OR IGNORE INTO inbound_events") && item.values[1] === "42"));
   assert.ok(statements.some((item) =>
