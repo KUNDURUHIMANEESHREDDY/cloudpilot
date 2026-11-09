@@ -166,6 +166,8 @@ export default {
     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
     if(Number(tables?.total)!==REQUIRED_D1_TABLES.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+    const pipelineHealth=await pipelineRequest(env,"/health/ready");
+    if(pipelineHealth.service!=="cloudpilot-control-plane"||pipelineHealth.scope!=="database-schema"||pipelineHealth.status!=="ready"||pipelineHealth.database!=="connected")return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false},503);}
    return json({ok:true,service:"cloudpilot-edge",ready:true});
   }

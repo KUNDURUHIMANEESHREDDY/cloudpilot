@@ -1,6 +1,6 @@
 # CloudPilot Cloudflare edge runtime
 
-**Status: Cloudflare Worker task-inbox slice deployed on 2026-11-09.** D1 task tables are applied and the new Worker version has 100% traffic. Telegram `/task` and `/tasks` commands were externally smoke-tested successfully on 2026-11-09. This is not a completed migration or an AI-agent runtime.
+**Status: the existing production task-inbox Worker is deployed; the Telegram-to-existing-planner bridge remains source-only.** Read-only account verification on 2026-11-09 found that production D1 still lacks the pipeline-link columns, the dedicated staging D1 has no application migrations, and no staging Worker is deployed. This is not a completed migration or an AI-agent runtime.
 
 ## What this slice provides
 
@@ -46,7 +46,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The new Worker version is deployed at 100% traffic. Its current version ID is `c2d84019-be5a-4d7c-8353-eb7783438e4b`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. Telegram `/task` and `/tasks` have been externally smoke-tested. `/ready` has not been externally smoke-tested. Tasks and their run-ledger records remain `awaiting_provider`; this is durable orchestration bookkeeping, not AI execution.
+- The deployed production Worker is still `cloudpilot-edge`; this workstream did not deploy a new version or change its webhook, queues, cron or D1. Read-only D1 inspection found one existing task and one run, both `awaiting_provider`, and confirmed that the production `tasks` table has no pipeline-link columns. The dedicated staging D1 contains no application tables, and its queues have no Worker producer/consumer. `/ready` has not been externally smoke-tested.
 - The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
@@ -70,7 +70,7 @@ The repository now contains a source-level bridge from owner Telegram `/task` me
 - The Worker stores the Telegram task, D1 event and D1 execution-ledger rows first, then hands the request to `POST /v1/telegram/tasks` using the Telegram update ID as an idempotency key.
 - The Node API persists the corresponding existing PostgreSQL task in `waiting_approval` and creates the owner approval in the same database transaction. The normal task worker cannot claim it while it is waiting.
 - Telegram `/approve <approval-id> <reason>` and `/reject <approval-id> <reason>` call the existing approval decision API with the separate approval credential. Approval resumes the existing task; rejection stops it.
-- The D1 migration `0005_pipeline_bridge.sql` is additive and adds only pipeline linkage metadata. It does not drop, rewrite, export, or delete existing D1 events/tasks/runs.
+- The D1 migration `0006_pipeline_bridge.sql` is additive and adds only pipeline linkage metadata. It does not drop, rewrite, export, or delete existing D1 events/tasks/runs. Migration `0007_task_lifecycle_states.sql` rebuilds task/run/event tables to widen lifecycle checks while copying existing IDs and events; its migration test must pass before it is applied anywhere.
 - `wrangler.staging.toml` names a separate staging Worker, D1 database and queues. It deliberately has no AI binding and contains no production D1 ID or production queue names.
 
 **This is committed source code, not a verified live integration.** The existing Node control plane has no verified reachable HTTPS URL or live PostgreSQL-backed worker endpoint in the connected environment. The Cloudflare account's Free plan/no-card status is also not verified. Do not set the new Worker secrets, apply a remote migration, deploy staging, register a webhook, or deploy production until those prerequisites and the staging runbook gates pass. The currently deployed production Worker version is unchanged by these source commits.

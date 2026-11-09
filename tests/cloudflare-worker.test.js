@@ -130,48 +130,110 @@ test("readiness endpoint fails closed when required bindings are missing", async
   });
 });
 
-test("readiness endpoint requires all runtime tables and configured bindings", async () => {
-  const healthy = createDb();
-  const ready = await worker.fetch(
-    new Request("https://cloudpilot.test/ready"),
-    configuredEnv(healthy.db),
-  );
-  assert.equal(ready.status, 200);
-  assert.deepEqual(await ready.json(), {
-    ok: true,
-    service: "cloudpilot-edge",
-    ready: true,
-  });
+test("readiness endpoint requires D1 schema, configured bindings and live control-plane schema readiness", async () => {
+  const originalFetch = globalThis.fetch;
+  let healthCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    healthCalls += 1;
+    assert.equal(String(url), "https://pipeline.test/health/ready");
+    assert.equal(init.method, "GET");
+    assert.equal(init.headers.authorization, "Bearer test-api-token");
+    return new Response(JSON.stringify({
+      service: "cloudpilot-control-plane",
+      scope: "database-schema",
+      status: "ready",
+      database: "connected",
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const healthy = createDb();
+    const ready = await worker.fetch(
+      new Request("https://cloudpilot.test/ready"),
+      configuredEnv(healthy.db),
+    );
+    assert.equal(ready.status, 200);
+    assert.deepEqual(await ready.json(), {
+      ok: true,
+      service: "cloudpilot-edge",
+      ready: true,
+    });
+    assert.equal(healthCalls, 1);
 
-  const missingTable = createDb({ tableCount: 6 });
-  const notReady = await worker.fetch(
-    new Request("https://cloudpilot.test/ready"),
-    configuredEnv(missingTable.db),
-  );
-  assert.equal(notReady.status, 503);
-  assert.deepEqual(await notReady.json(), {
-    ok: false,
-    service: "cloudpilot-edge",
-    ready: false,
-  });
+    const missingTable = createDb({ tableCount: 6 });
+    const notReady = await worker.fetch(
+      new Request("https://cloudpilot.test/ready"),
+      configuredEnv(missingTable.db),
+    );
+    assert.equal(notReady.status, 503);
+    assert.deepEqual(await notReady.json(), {
+      ok: false,
+      service: "cloudpilot-edge",
+      ready: false,
+    });
 
-  const missingBridge = createDb({ taskColumnCount: 0 });
-  const bridgeNotReady = await worker.fetch(
-    new Request("https://cloudpilot.test/ready"),
-    configuredEnv(missingBridge.db),
-  );
-  assert.equal(bridgeNotReady.status, 503);
-  assert.deepEqual(await bridgeNotReady.json(), {
-    ok: false,
-    service: "cloudpilot-edge",
-    ready: false,
-  });
+    const missingBridge = createDb({ taskColumnCount: 0 });
+    const bridgeNotReady = await worker.fetch(
+      new Request("https://cloudpilot.test/ready"),
+      configuredEnv(missingBridge.db),
+    );
+    assert.equal(bridgeNotReady.status, 503);
+    assert.deepEqual(await bridgeNotReady.json(), {
+      ok: false,
+      service: "cloudpilot-edge",
+      ready: false,
+    });
 
-  const missingApprovalSecret = await worker.fetch(
-    new Request("https://cloudpilot.test/ready"),
-    configuredEnv(healthy.db, { CLOUDPILOT_PIPELINE_APPROVAL_TOKEN: "" }),
-  );
-  assert.equal(missingApprovalSecret.status, 503);
+    const missingApprovalSecret = await worker.fetch(
+      new Request("https://cloudpilot.test/ready"),
+      configuredEnv(healthy.db, { CLOUDPILOT_PIPELINE_APPROVAL_TOKEN: "" }),
+    );
+    assert.equal(missingApprovalSecret.status, 503);
+    assert.equal(healthCalls, 1, "incomplete local configuration must not contact the control plane");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("readiness fails closed when the control plane is unavailable or reports a different service", async () => {
+  const originalFetch = globalThis.fetch;
+  const responses = [
+    new Response(JSON.stringify({
+      service: "cloudpilot-control-plane",
+      scope: "database-schema",
+      status: "not_ready",
+      database: "unavailable",
+    }), { status: 503, headers: { "content-type": "application/json" } }),
+    new Response(JSON.stringify({
+      service: "unexpected-service",
+      scope: "database-schema",
+      status: "ready",
+      database: "connected",
+    }), { status: 200, headers: { "content-type": "application/json" } }),
+  ];
+  let index = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://pipeline.test/health/ready");
+    assert.equal(init.method, "GET");
+    index += 1;
+    return responses[index - 1];
+  };
+  try {
+    for (let attempt = 0; attempt < responses.length; attempt += 1) {
+      const response = await worker.fetch(
+        new Request("https://cloudpilot.test/ready"),
+        configuredEnv(createDb().db),
+      );
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), {
+        ok: false,
+        service: "cloudpilot-edge",
+        ready: false,
+      });
+    }
+    assert.equal(index, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("Telegram webhook rejects missing owner-response bindings as not configured", async () => {
