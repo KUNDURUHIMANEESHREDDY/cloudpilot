@@ -12,17 +12,16 @@ concurrency:
 
 jobs:
   deploy-staging:
-    # Dedicated self-hosted runner avoids hosted-runner usage and keeps deployment
-    # within the existing CloudPilot machine.
     runs-on: [self-hosted, Windows, X64, cloudpilot]
     environment: cloudpilot-staging
-    timeout-minutes: 30
+    timeout-minutes: 35
     defaults:
       run:
         shell: powershell -ExecutionPolicy Bypass -File {0}
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_STAGING_BASE_URL: ${{ vars.CLOUDFLARE_STAGING_BASE_URL }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,10 +38,17 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Require staging-only config and credentials
+      - name: Require isolated staging configuration
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
             throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
+            throw "Set CLOUDFLARE_STAGING_BASE_URL in the cloudpilot-staging GitHub environment variables."
+          }
+          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
+          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
+            throw "Staging base URL must be an HTTPS workers.dev URL."
           }
           $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
           if ($config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
@@ -59,12 +65,16 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Verify application and Cloudflare migrations
+      - name: Run build, workforce, security and regression gates
         run: |
           pnpm test
           if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
           pnpm test:cloudflare-nim
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare migration and inference safety tests failed." }
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
+          pnpm audit --audit-level high
+          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
+          node scripts/security-gate.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
 
       - name: Apply migrations to staging D1 only
         run: |
@@ -76,16 +86,13 @@ jobs:
           pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
           if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
 
-      - name: Verify staging Worker endpoint
+      - name: Verify staging health and readiness
         run: |
-          $url = "https://cloudpilot-edge-staging.$env:CLOUDFLARE_ACCOUNT_ID.workers.dev/health"
-          try {
-            $response = Invoke-WebRequest -Uri $url -Method Get -TimeoutSec 20
-            if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
-              throw "Unexpected health status: $($response.StatusCode)"
+          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
+          foreach ($path in @('/health', '/ready')) {
+            $response = Invoke-RestMethod -Uri "$base$path" -Method Get -TimeoutSec 25
+            if ($response.ok -ne $true) { throw "Staging $path did not report ok=true." }
+            if ($path -eq '/ready' -and $response.ready -ne $true) {
+              throw "Staging readiness gate failed."
             }
-            Write-Output $response.Content
-          } catch {
-            Write-Error "Staging health verification failed: $_"
-            throw
           }
