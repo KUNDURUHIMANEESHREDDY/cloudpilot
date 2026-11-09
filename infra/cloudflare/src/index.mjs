@@ -139,7 +139,8 @@ async function makeReply(update,env){
    await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.blocked",reason+"; scheduler will retry when the pipeline is configured.",now).run();
    return "Task saved to D1 but not sent to the existing planner\nD1 ID: "+taskId+"\nReason: "+reason+"\nExecution remains held in awaiting_provider. No task execution was started.";
   }
-  const plannerObjective=buildPlannerObjective(description,memoryRows?.results||[]);\n  const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(update.update_id),title:description.slice(0,200),objective:plannerObjective});
+  const plannerObjective=buildPlannerObjective(description,memoryRows?.results||[]);
+  const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(update.update_id),title:description.slice(0,200),objective:plannerObjective});
   const pipelineTaskId=handoff?.task?.id, approvalId=handoff?.approval?.id, approvalStatus=handoff?.approval?.status;
   if(!UUID.test(String(pipelineTaskId||""))||!UUID.test(String(approvalId||""))||!["pending","approved","rejected"].includes(approvalStatus))throw new Error("CloudPilot planner did not return a valid task and approval state");
   const taskStatus=approvalStatus==="rejected"?"cancelled":"awaiting_provider";
@@ -270,7 +271,9 @@ export default {
     const claimed=await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE id=? AND ((status IN ('pending','retry','blocked') AND next_attempt_at<=?) OR (status='leased' AND lease_until<=?))").bind(lease,leaseUntil,now,job.id,now,now).run();
     if(Number(claimed?.meta?.changes||0)!==1)continue;
     try{
-     const savedMemory=await env.DB.prepare("SELECT memory_key,memory_value FROM task_memory WHERE task_id=? ORDER BY captured_at LIMIT 20").bind(job.task_id).all();\n     const plannerObjective=buildPlannerObjective(job.description,savedMemory?.results||[]);\n     const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(job.source_event_id),title:String(job.description).slice(0,200),objective:plannerObjective});
+     const savedMemory=await env.DB.prepare("SELECT memory_key,memory_value FROM task_memory WHERE task_id=? ORDER BY captured_at LIMIT 20").bind(job.task_id).all();
+     const plannerObjective=buildPlannerObjective(job.description,savedMemory?.results||[]);
+     const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(job.source_event_id),title:String(job.description).slice(0,200),objective:plannerObjective});
      const pipelineTaskId=handoff?.task?.id,approvalId=handoff?.approval?.id,approvalStatus=handoff?.approval?.status;
      if(!UUID.test(String(pipelineTaskId||""))||!UUID.test(String(approvalId||""))||!["pending","approved","rejected"].includes(approvalStatus))throw new Error("Planner returned an invalid task or approval state");
      const taskStatus=approvalStatus==="rejected"?"cancelled":"awaiting_provider";
