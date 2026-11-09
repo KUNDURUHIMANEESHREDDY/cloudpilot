@@ -9,12 +9,12 @@ const workflow = readFileSync(resolve(ROOT, '.github', 'workflows', 'deploy-stag
 
 test('staging Telegram bot credentials are validated before remote D1 or Worker changes', () => {
   const preflightStart = workflow.indexOf('      - name: Validate staging Telegram bot credential before deployment');
-  const preflightEnd = workflow.indexOf('      - name:', preflightStart + 1);
+  const preflightEnd = workflow.indexOf('      - name: Install locked dependencies', preflightStart + 1);
   const migration = workflow.indexOf('      - name: Apply migrations to staging D1 only');
   const deployment = workflow.indexOf('      - name: Deploy staging Worker only');
 
   assert.ok(preflightStart >= 0, 'credential preflight step must exist');
-  assert.ok(preflightEnd > preflightStart, 'credential preflight step must be bounded by the next workflow step');
+  assert.ok(preflightEnd > preflightStart, 'credential preflight must precede dependency installation');
   assert.ok(preflightStart < migration, 'Telegram credential validation must precede staging migrations');
   assert.ok(preflightStart < deployment, 'Telegram credential validation must precede Worker deployment');
 
@@ -23,5 +23,5 @@ test('staging Telegram bot credentials are validated before remote D1 or Worker 
   assert.match(preflight, /result\.is_bot/, 'preflight must reject a non-bot identity');
   assert.match(preflight, /HTTP \$status/, 'preflight must report a safe HTTP diagnostic');
   assert.match(preflight, /No staging migrations or Worker deployment were attempted/);
-  assert.doesNotMatch(preflight, /Write-Host[^\r\n]*\$botToken/i, 'the bot token must never be logged');
+  assert.doesNotMatch(preflight, /Write-Host[^\r\n]*botToken/i, 'the bot token must never be logged');
 });
