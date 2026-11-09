@@ -71,14 +71,22 @@ The first credentialed staging deployment completed its build, workforce, securi
 
 PR #13 merged the D1-native task planner and approval workflow. Its PR CI and post-merge `main` CI passed, including build/regression, Cloudflare tests, dependency audit, secret scan and operational shell checks. Evidence: [PR #13](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/pull/13), [PR CI run #42641853299](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42641853299), [main CI run #42642050505](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42642050505).
 
-The D1-native code and migration `0009_d1_native_approvals.sql` are merged but have **not yet been deployed to staging**. The next staging deployment must apply migration 0009 and publish the new Worker version.
+The D1-native code and migration `0009_d1_native_approvals.sql` are deployed to staging. The staging deployment and live Telegram acceptance passed on 9 November 2026; the exact evidence is recorded below.
 
-### Remaining staging blockers
+### Staging acceptance completed
 
-1. Run the manual **CloudPilot Staging Deploy** workflow from `main` to apply migration 0009 and deploy the D1-native Worker.
-2. Add a dedicated staging Telegram bot's `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` to the `cloudpilot-staging` GitHub environment. Do not reuse production credentials.
-3. Register the staging webhook only after the staging secrets and readiness checks are configured.
-4. Exercise task creation, approval, rejection, duplicate delivery, approval expiry, queue retry and recovery against staging D1. Approval must never dispatch inference while the provider is locked.
+The manual **CloudPilot Staging Deploy** workflow [#42662283098](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42662283098), attempt 2, completed all 14 deployment and acceptance steps successfully on source head `db322b1fa97abdf7f1a61892eacbc5cb20937671`. That source is 60 commits ahead of (and descends from) the D1-native planner merge commit `e97b80103b2c7d97d04a090763de281a8044ab69` for PR #13.
+
+Observed evidence:
+- Staging D1 migration history contains `0001_initial.sql` through `0010_orchestrator_step_runs.sql`; migrations 0009 and 0010 are present.
+- The staging Worker deployment reached 100% on version `c1a4925a-cbdf-4cad-b717-41e958892af3` (deployment `41989f27-6c13-4bb7-accb-918f0c958a7e`, 2026-11-09 17:28:27 UTC).
+- Deployed bindings identify `CLOUDPILOT_ENV=staging`, `CLOUDPILOT_PLANNER_MODE=d1-native`, staging D1 `2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`, and queue `cloudpilot-events-staging`. Dedicated Telegram secret bindings are present; their values were not read.
+- The workflow reported `/health` HTTP 200 and `/ready` HTTP 200 with `ready=true`, `planner=d1-native`, and `inference=disabled`.
+- The dedicated staging Telegram webhook was registered and verified.
+- The live acceptance step reported `STAGING_ACCEPTANCE_OK`: task creation, owner approval, rejection, duplicate-delivery recovery, D1 persistence and the execution lock were verified. Synthetic acceptance messages were delivered to the staging Telegram chat; no inference or production resource was used.
+- The workflow's D1 migration step reported `No migrations to apply`; a separate read-only D1 migration-history query confirmed 0009 and 0010 are applied. That query returned `changed_db=false` and `rows_written=0`.
+
+The initial preflight failure was corrected by configuring the dedicated staging bot ID. It is superseded by the successful second attempt above. Staging acceptance is complete for the tested source/version; repeat it after any relevant Worker or migration change.
 
 The old external Node/PostgreSQL planner endpoint and staging pipeline API/approval credentials are no longer prerequisites for the D1-native staging mode.
 
@@ -86,17 +94,12 @@ Do not use the previously exposed production Telegram bot token. Rotate it throu
 
 ## Remaining production blockers
 
-- D1-native staging deployment and live integration acceptance are incomplete.
-- Production remains on the legacy planner bridge; D1-native cutover requires explicit parity and rollback evidence.
-- Production Telegram credential must be rotated and stored securely.
-- Production environment must have its own scoped Cloudflare token and required reviewers.
+- Production remains on the legacy planner bridge; staging D1-native acceptance does not authorize a production cutover. Require a separate parity review, explicit owner approval, and a tested rollback path.
+- The previously exposed production Telegram credential must be revoked/rotated through BotFather and the replacement stored only in the protected production secret store.
+- The `cloudpilot-production` environment still needs required reviewers/deployment protection, main-only deployment restriction, and its own least-privilege Cloudflare token.
 - Cloudflare Free/no-card eligibility and current quota headroom must be verified in the dashboard; the API connection cannot independently attest billing state.
-- Backup/restore and rollback rehearsal remain mandatory.
+- Durable off-database backup and isolated restore remain incomplete. The current encrypted Actions artifact is retained for 30 days and is not permanent archival storage; R2 is not enabled on the account.
+- The production D1 backup workflow's current push-triggered run had zero jobs; no production export or restore is claimed. A manual protected-environment dispatch with the required secrets is still required.
 
 Production remains blocked until every staging and production requirement above is satisfied. NVIDIA inference remains disabled until its zero-cost entitlement is independently verified.
 
-### Staging deployment head audit — 9 November 2026, 23:39 IST
-
-The successful staging run [#42662283098](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42662283098) used source head `db322b1fa97abdf7f1a61892eacbc5cb20937671`. That commit is an ancestor of current `main`, but it predates the D1-native planner merge commit `e97b80103b2c7d97d04a090763de281a8044ab69` for PR #13. Therefore the successful run does **not** verify migration `0009_d1_native_approvals.sql`, the D1-native approval workflow, or the current Worker source.
-
-Current `main` is `8a1e725f1ba848c1ae18116a0cd4ba8eed56434b`; exact-head CI [#42669451433](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42669451433) passed. This is source/CI evidence only. A new staging dispatch from current `main`, migration-history verification for 0009, deployed `/health` and `/ready`, and live Telegram lifecycle acceptance remain outstanding. No production resource was touched.
