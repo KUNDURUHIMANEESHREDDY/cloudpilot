@@ -18,7 +18,7 @@ test("sandbox stdout and stderr share one aggregate output budget", () => {
   assert.equal(second.size, 8);
   assert.equal(second.truncated, true);
   assert.equal(Buffer.concat(stdout).toString("utf8"), "123456");
-  assert.equal(Buffer.concat(stderr).toString("utf8"), "78");
+  assert.equal(Buffer.concat(stderr).toString("utf8"), "ab");
 });
 
 test("Docker sandbox disables network and drops ambient privileges", () => {
