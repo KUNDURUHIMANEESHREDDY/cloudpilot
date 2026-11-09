@@ -41,7 +41,7 @@ export function validatePlan(
   minimumRisk: RiskLevel = "low",
   department?: TaskDepartment,
   catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE,
-  completedStepIds: ReadonlySet<string> = new Set()
+  completedStepIds: ReadonlySet<string> = new Set<string>()
 ): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
