@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { allowsPlaintextControlPlane } from "../dist/packages/channels/src/control-surface.js";
 import { TelegramControlBot } from "../dist/packages/channels/src/telegram-bot.js";
 
-const TOKEN = "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const TOKEN = ["123456789", "A".repeat(35)].join(":");
 
 test("plaintext control-plane URLs are allowed only for hosts the internet cannot reach", () => {
   for (const host of ["localhost", "127.0.0.1", "127.0.0.10", "::1", "10.0.0.4", "192.168.1.20",

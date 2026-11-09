@@ -3,24 +3,27 @@ name: CloudPilot CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloudpilot-ci-${{ github.ref }}
+  group: cloudpilot-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    # Use the dedicated repository-scoped runner; do not consume hosted-runner minutes.
-    # This workflow runs only for trusted pushes to main or an explicit manual dispatch.
+    # The self-hosted runner is used only for branches in this private repository.
+    # Fork PRs are deliberately excluded to avoid running untrusted code on it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Windows, X64, cloudpilot]
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
-        # Scope script-policy bypass to this CI process; do not change machine policy.
         shell: powershell -ExecutionPolicy Bypass -File {0}
     steps:
       - name: Checkout
@@ -40,9 +43,29 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Build, type check and regression tests
+        run: |
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { throw "Build or unit/regression tests failed." }
+
+      - name: Cloudflare migration and inference fail-closed tests
+        run: |
+          pnpm test:cloudflare-nim
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
+
+      - name: Dependency vulnerability audit
+        run: |
+          pnpm audit --audit-level high
+          if ($LASTEXITCODE -ne 0) { throw "Dependency audit found high/critical vulnerabilities or could not complete." }
+
+      - name: Tracked-file secret scan
+        run: |
+          node scripts/security-gate.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
+
       - name: Validate operational shell scripts
         run: |
-          $bash = 'C:\\Program Files\\Git\\bin\\bash.exe'
+          $bash = 'C:\Program Files\Git\bin\bash.exe'
           if (-not (Test-Path $bash)) {
             throw "Git for Windows bash is required at $bash"
           }
@@ -52,9 +75,3 @@ jobs:
               throw "Shell syntax validation failed: $($_.Name)"
             }
           }
-
-      - name: Build, type check and tests
-        run: pnpm test
-
-      - name: Cloudflare NVIDIA NIM fail-closed tests
-        run: pnpm test:cloudflare-nim
