@@ -167,7 +167,7 @@ test("planner retries one invalid plan with bounded corrective context", async (
     id: "task-retry",
     title: "Retry validation",
     objective: "Produce a valid, capability-scoped plan.",
-    department: "research",
+    department: "intelligence",
     risk: "low"
   });
   assert.equal(attempts, 2);
@@ -193,7 +193,7 @@ test("planner stops after its single bounded validation retry", async () => {
       id: "task-no-infinite-retry",
       title: "Invalid plan",
       objective: "Must not dispatch.",
-      department: "research",
+      department: "intelligence",
       risk: "low"
     }),
     /failed validation after 2 attempts/
