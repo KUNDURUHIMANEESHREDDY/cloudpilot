@@ -1,4 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
+import { createOrchestratorPlan } from "./orchestrator.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -81,15 +82,15 @@ async function createD1NativeTask(update,env,description,taskId,now){
  const expiresAt=new Date(Date.now()+86400000).toISOString(),newApprovalId=crypto.randomUUID();
  await env.DB.prepare("INSERT OR IGNORE INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at) VALUES (?,?,?,'pending',?,?)").bind(newApprovalId,taskId,ownerId,now,expiresAt).run();
  const approval=await env.DB.prepare("SELECT id,status,expires_at FROM task_approvals WHERE task_id=? AND owner_id=?").bind(taskId,ownerId).first();
- const proposedSteps=description.split(/(?:\r?\n+|(?<=[.!?])\s+|;\s+)/).map(value=>value.trim()).filter(Boolean).slice(0,8);
- const steps=(proposedSteps.length?proposedSteps:[description]).map((value,index)=>({id:"step-"+(index+1),type:"manual",status:"blocked_pending_approval",description:value.slice(0,500)}));
- const plan={version:1,planner:"d1-native-deterministic",objective:description,steps,review:{status:"pending",required:true},execution:{enabled:false,reason:"Inference is disabled; approval never starts execution by itself."}};
- await env.DB.prepare("INSERT OR IGNORE INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,1,'disabled','none','draft',?,?,?)").bind("plan-"+taskId,taskId,JSON.stringify(plan),now,now).run();
+ const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(ownerId,now).all();
+ const plan=await createOrchestratorPlan(env,env.DB,description,memoryRows?.results||[]);
+ const provider=plan.mode==="model_proposed"?"nvidia-nim":"disabled";
+ const model=provider==="nvidia-nim"?String(env.NVIDIA_NIM_MODEL||"configured-model").slice(0,120):"none";
+ await env.DB.prepare("INSERT OR IGNORE INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,2,?,?, 'draft',?,?,?)").bind("plan-"+taskId,taskId,provider,model,JSON.stringify(plan),now,now).run();
  await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Task persisted by the D1-native planner; awaiting explicit owner approval.",now).run();
  await env.DB.prepare("INSERT INTO task_run_events (run_id,event_type,detail,created_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM task_run_events WHERE run_id=? AND event_type=?)").bind(runId,"run.waiting_approval","No queue dispatch or execution is permitted before owner approval and provider verification.",now,runId,"run.waiting_approval").run();
  await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,last_error,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?,?)").bind(jobId,taskId,expiresAt,"Awaiting owner approval; inference is disabled.",now,now).run();
  await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM orchestrator_events WHERE job_id=? AND event_type=?)").bind(jobId,taskId,"orchestrator.awaiting_approval","D1-native task and draft plan persisted; no external planner call was made.",now,jobId,"orchestrator.awaiting_approval").run();
- const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(ownerId,now).all();
  for(const item of (memoryRows?.results||[]))await env.DB.prepare("INSERT OR IGNORE INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)").bind(taskId,item.id,item.memory_key,item.memory_value,now).run();
  return {approval};
 }
