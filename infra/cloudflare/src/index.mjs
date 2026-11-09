@@ -37,7 +37,7 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — save a task\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured.";
  if(command==="/nvidia_status"){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
@@ -85,24 +85,24 @@ async function makeReply(update,env){
   const result=await env.DB.prepare("SELECT t.id,t.description,t.status,t.created_at,t.pipeline_task_id,t.approval_id,r.state AS run_state,r.attempt_count FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id ORDER BY t.created_at DESC LIMIT 10").all();
   const rows=result?.results||[];
   if(!rows.length)return "No tasks saved yet. Send /task <description> to create one.";
-  return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+(t.run_state||t.status)+"] "+t.description.slice(0,180)+"\nID: "+t.id+"\nAttempts: "+(t.attempt_count??0)).join("\n\n");
+  return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+(t.run_state||t.status)+"] "+t.description.slice(0,180)+"\nID: "+t.id+"\nPlanner: "+(t.pipeline_task_id||"not linked")+"\nApproval: "+(t.approval_id||"none")+"\nAttempts: "+(t.attempt_count??0)).join("\n\n");
  }
  if(command==="/task-status"){
   const taskId=text.split(/\s+/)[1]||"";
   if(!/^tg-[A-Za-z0-9_-]{1,80}$/.test(taskId))return "Usage: /task-status <task-id>";
   const run=await env.DB.prepare("SELECT t.id,t.description,t.status,t.pipeline_task_id,t.approval_id,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?").bind(taskId).first();
   if(!run)return "Task not found."; 
-  return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+(run.state||run.status)+"\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
+  return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+(run.state||run.status)+"\nPlanner task: "+(run.pipeline_task_id||"not linked")+"\nApproval: "+(run.approval_id||"none")+"\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
  }
  if(command==="/status"){
   const [events,heartbeat]=await Promise.all([
    env.DB.prepare("SELECT COUNT(*) AS total, MAX(received_at) AS latest FROM inbound_events WHERE source='telegram'").first(),
    env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
   ]);
-  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nAI orchestration: not yet connected to this Telegram runtime.";
+  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask pipeline: "+(env.CLOUDPILOT_PIPELINE_URL&&env.CLOUDPILOT_PIPELINE_API_TOKEN?"configured; live readiness not yet verified":"not configured")+"\nExecution: approval-gated; no task can run before owner approval.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
- return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI orchestration is not yet connected, so I cannot execute tasks or generate an AI answer yet.";
+ return "Message received and recorded by CloudPilot. Send /task <description> to submit work to the existing planner. Task execution remains locked until you explicitly approve the generated task.";
 }
 export default {
  async fetch(request,env){
