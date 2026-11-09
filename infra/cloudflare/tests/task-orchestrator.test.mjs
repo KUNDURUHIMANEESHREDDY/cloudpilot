@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createTaskPlan, isNvidiaNimExecutionReady } from "../src/task-orchestrator.mjs";
+
+test("staged Wrangler config uses the reviewed NVIDIA model alias and keeps inference disabled", async () => {
+  const config = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /^NVIDIA_NIM_MODEL = "stg\/nvidia\/nemotron-3\.5-bolt-e4b"$/m);
+  assert.match(config, /^NVIDIA_NIM_EXECUTION_ENABLED = "false"$/m);
+});
 
 test("NVIDIA task planning remains locked without current zero-cost entitlement", async () => {
   let fetchCalls = 0;
