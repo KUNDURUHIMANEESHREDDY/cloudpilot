@@ -126,3 +126,14 @@ A phase is complete only with evidence:
 - **Rollback:** source remains available and destination can be disabled without deleting source data.
 
 Until all gates pass, AppDeploy remains the live source and no cutover is authorized.
+
+## Platform limits and source references
+
+As checked against Cloudflare's current documentation on 2026-11-09, the Workers Free plan lists 100,000 requests per day, 10 ms CPU per HTTP request, 10 ms CPU per Cron Trigger, and five Cron Triggers per account. These are hard architectural constraints for any free-tier design; CPU-heavy agent planning, large imports, and code compilation cannot be treated as ordinary Worker requests. Limits can change, so re-check them before deployment.
+
+- [Workers platform limits](https://developers.cloudflare.com/workers/platform/limits/)
+- [Queues platform limits](https://developers.cloudflare.com/queues/platform/limits/)
+- [Workers Git integration](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)
+- [Pages Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/)
+
+The Cloudflare GitHub App installation is only repository authorization. It does not prove that a Cloudflare account, project, Worker, Pages site, database, or deployment exists. A project must still be created and connected in Cloudflare's dashboard or through an authorized deployment workflow.
