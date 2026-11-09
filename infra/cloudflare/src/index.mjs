@@ -73,6 +73,46 @@ async function pipelineRequest(env,path,method="GET",body,approval=false){
  if(!response.ok||!data||typeof data!=="object")throw new Error("CloudPilot task pipeline returned HTTP "+response.status);
  return data;
 }
+function isD1NativePlanner(env){return env.CLOUDPILOT_PLANNER_MODE==="d1-native";}
+async function createD1NativeTask(update,env,description,taskId,now){
+ const ownerId=String(env.TELEGRAM_OWNER_ID),runId="run-"+taskId,jobId="orch-"+taskId;
+ await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?, 'telegram', ?, ?, ?, 'waiting_approval', ?, ?)").bind(taskId,String(update.update_id),ownerId,description,now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?, 'waiting_approval',0,3,?,?)").bind(runId,taskId,now,now).run();
+ const expiresAt=new Date(Date.now()+86400000).toISOString(),newApprovalId=crypto.randomUUID();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at) VALUES (?,?,?,'pending',?,?)").bind(newApprovalId,taskId,ownerId,now,expiresAt).run();
+ const approval=await env.DB.prepare("SELECT id,status,expires_at FROM task_approvals WHERE task_id=? AND owner_id=?").bind(taskId,ownerId).first();
+ const plan={version:1,planner:"d1-native-deterministic",objective:description,steps:[{id:"owner-review",type:"approval",status:"pending",description:"Review and authorize this task before any execution."}],execution:{enabled:false,reason:"Inference is disabled; approval never starts execution by itself."}};
+ await env.DB.prepare("INSERT OR IGNORE INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,1,'disabled','none','draft',?,?,?)").bind("plan-"+taskId,taskId,JSON.stringify(plan),now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Task persisted by the D1-native planner; awaiting explicit owner approval.",now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(runId,"run.waiting_approval","No queue dispatch or execution is permitted before owner approval and provider verification.",now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,last_error,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?,?)").bind(jobId,taskId,expiresAt,"Awaiting owner approval; inference is disabled.",now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.awaiting_approval","D1-native task and draft plan persisted; no external planner call was made.",now).run();
+ const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(ownerId,now).all();
+ for(const item of (memoryRows?.results||[]))await env.DB.prepare("INSERT OR IGNORE INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)").bind(taskId,item.id,item.memory_key,item.memory_value,now).run();
+ return {approval};
+}
+async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now){
+ const approval=await env.DB.prepare("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
+ if(!approval)return {ok:false,message:"Approval not found for this owner."};
+ if(approval.status!=="pending")return {ok:false,message:"Approval already "+approval.status+"; no state was changed."};
+ if(approval.expires_at<=now)return {ok:false,message:"Approval expired; submit the task again for a fresh review."};
+ const approved=decision==="approved",taskStatus=approved?"awaiting_provider":"cancelled",runState=taskStatus,planStatus=approved?"approved":"rejected",jobStatus=approved?"blocked":"cancelled";
+ const jobReason=approved?"Owner approved; execution remains blocked until a verified zero-cost inference provider is enabled.":"Owner rejected the task.";
+ const guard="EXISTS (SELECT 1 FROM task_approvals WHERE id=? AND status=? AND decision_reason=?)";
+ const statements=[
+  env.DB.prepare("UPDATE task_approvals SET status=?,decision_reason=?,decided_at=? WHERE id=? AND owner_id=? AND status='pending' AND expires_at>?").bind(decision,reason,now,approvalId,ownerId,now),
+  env.DB.prepare("UPDATE tasks SET status=?,updated_at=? WHERE id=? AND "+guard).bind(taskStatus,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id=? AND "+guard).bind(runState,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE execution_plans SET status=?,updated_at=? WHERE task_id=? AND "+guard).bind(planStatus,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE orchestrator_jobs SET status=?,last_error=?,updated_at=? WHERE task_id=? AND "+guard).bind(jobStatus,jobReason,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT ?,?,?,? WHERE "+guard).bind(approval.task_id,"task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId,decision,reason),
+  env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=? AND "+guard).bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,?,?,? FROM orchestrator_jobs WHERE task_id=? AND "+guard).bind("orchestrator.approval_"+decision,jobReason,now,approval.task_id,approvalId,decision,reason)
+ ];
+ const result=await env.DB.batch(statements);
+ if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Approval was concurrently changed or expired; no further state changes were applied."};
+ return {ok:true,taskId:approval.task_id};
+}
 async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
