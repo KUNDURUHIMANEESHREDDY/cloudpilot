@@ -46,7 +46,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The new Worker version is deployed at 100% traffic. Its version ID is `a1197f1f-31c0-4b3d-bd9a-50a720897dd1`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. `/ready` and Telegram `/task` command have not yet been externally smoke-tested. Tasks remain `awaiting_provider`; this is durable intake, not AI execution.
+- The new Worker version is deployed at 100% traffic. Its current version ID is `f3ebacba-3389-4972-9d8c-a70a33c63209`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. Telegram `/task` and `/tasks` have been externally smoke-tested. `/ready` has not been externally smoke-tested. Tasks and their run-ledger records remain `awaiting_provider`; this is durable orchestration bookkeeping, not AI execution.
 - The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
