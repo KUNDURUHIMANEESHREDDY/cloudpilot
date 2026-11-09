@@ -6,7 +6,7 @@ This ledger distinguishes committed code from verified runtime behavior. A file 
 
 | Capability | Code present | Runtime verified | Status |
 |---|---:|---:|---|
-| Private CloudPilot repository and single-main policy | Yes | Current main is `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`; GitHub branch metadata lists `main`, `feat/nvidia-nim-orchestration`, and `fix/sandbox-require-rootless-docker-20261109`, all with `protected=false` | Governance blocker: two non-main branches remain and main has no branch protection; no branch was deleted or force-pushed |
+| Private CloudPilot repository and single-main policy | Yes | Last fully code-verified main was `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`; this status-ledger edit is documentation-only. GitHub branch metadata lists `main`, `feat/nvidia-nim-orchestration`, and `fix/sandbox-require-rootless-docker-20261109`, all with `protected=false` | Governance blocker: two non-main branches remain and main has no branch protection; no branch was deleted or force-pushed |
 | Architecture, threat model, data model and 11-stage roadmap | Yes | Design review pending | Drafted |
 | TypeScript monorepo, compiled ESM services and migration runner | Yes | Latest exact-main GitHub Actions run [#42532271355](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42532271355) on `9c37aaf0c8b0fab9e1759925c805386e9184d910` executed the frozen install, shell validation, build, typecheck and test step successfully; earlier local suite recorded 58/58 tests | Hosted CI verified on main; runtime integrations remain unverified |
 | Reproducible dependency lockfile | Yes: `pnpm-lock.yaml` committed | Generated with pnpm 10.0.0; `pnpm install --frozen-lockfile --ignore-scripts` passed locally | Verified and committed |
@@ -114,7 +114,7 @@ Never put secret values in this ledger or Git history.
 - The installer restore path uses `psql -v ON_ERROR_STOP=0`, which can allow SQL errors to continue and can misreport a partial restore. This is tracked in [issue #6](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/issues/6); it has not been changed or executed.
 - Main remains unprotected. Branch-policy changes and sensitive runtime writes require owner/admin action.
 
-## Current engineering checkpoint — 9 November 2026, 17:12 IST
+- Last fully code-verified main: `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`; this checkpoint is a documentation-only update on `main`.
 
 This checkpoint supersedes earlier status entries that referenced main commit `3f84843a` and described the rootless preflight as branch-only.
 
