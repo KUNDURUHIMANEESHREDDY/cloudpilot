@@ -449,7 +449,7 @@ test("missing pipeline credentials save a held D1 task without calling the plann
   assert.equal(queued.acknowledged(), true);
   assert.match(sent.text, /Task saved to D1 but not sent/);
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.sql.includes("'awaiting_provider'")));
-  assert.ok(statements.some((item) => item.sql.includes("task.pipeline_blocked")));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_events") && item.values[1] === "task.pipeline_blocked"));
   assert.ok(!statements.some((item) => item.sql.includes("UPDATE tasks SET status=?")));
 });
 
@@ -473,7 +473,7 @@ test("missing D1 bridge migration preserves the task and never calls the planner
   assert.equal(queued.acknowledged(), true);
   assert.match(sent[0].text, /D1 pipeline bridge migration 0006 is not applied/);
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.sql.includes("'awaiting_provider'")));
-  assert.ok(statements.some((item) => item.sql.includes("run.pipeline_blocked")));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.pipeline_blocked"));
   assert.ok(!statements.some((item) => item.sql.includes("UPDATE tasks SET status=?")));
 });
 
