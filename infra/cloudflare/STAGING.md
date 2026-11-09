@@ -11,9 +11,9 @@
 
 ## Preflight blockers
 
-1. Confirm Cloudflare Dashboard shows the Free plan and no paid subscription or billing method is required. The connected account's plan is not currently verified; do not create resources or deploy before this check.
-2. Create only Free-eligible staging resources: D1 `cloudpilot-staging`, Queue `cloudpilot-events-staging`, and DLQ `cloudpilot-events-dlq-staging`. Do not enable paid products or accept upgrades.
-3. Replace the sentinel `database_id` in `wrangler.staging.toml` with the new staging D1 ID. Never paste the production D1 ID.
+1. **Owner attestation received (2026-11-09):** the account is on Cloudflare Free with no subscription. The connected API identity still cannot independently read billing state, so this is recorded as owner-confirmed rather than API-verified. Do not enable paid products, accept upgrades or configure billing. Recheck the Dashboard before any action that could incur charges.
+2. Read-only account audit confirms the staging D1 and both staging queues already exist with the expected names and IDs. The staging D1 currently has no application tables, and both queues have no Worker producer/consumer. Do not recreate these resources; initialize only the reviewed staging schema after local/CI migration validation.
+3. `wrangler.staging.toml` already references the live `cloudpilot-staging` D1 ID. The sentinel comment in that file is stale and must be removed. Never copy the production D1 ID into staging.
 4. Configure staging-only secrets:
    - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated test bot (not the production bot)
    - `CLOUDPILOT_PIPELINE_URL` for the verified existing Node control-plane HTTPS origin
@@ -21,7 +21,7 @@
    - `CLOUDPILOT_PIPELINE_APPROVAL_TOKEN`
 5. The Node control plane must be reachable over HTTPS and have its PostgreSQL schema/migrations applied. Its existing owner bootstrap, task worker, provider zero-cost guard and approval store must be operational. The API route persists tasks as `waiting_approval`; it does not execute a task itself.
 
-The current repository does not contain a verified public control-plane URL or a live PostgreSQL-backed worker endpoint. Therefore end-to-end cloud staging is blocked until that existing runtime is available. Do not substitute a new paid database or a second planner.
+The current repository does not contain a verified public control-plane URL or a live PostgreSQL-backed worker endpoint. Therefore the legacy planner bridge's end-to-end staging test remains blocked until that runtime and staging-only credentials are available. Do not substitute production credentials, a paid database or an unapproved second planner. The Cloudflare-native D1 planner is a separate implementation track under ADR-0006.
 
 ## Local and CI verification
 
@@ -33,7 +33,7 @@ node --test tests/cloudflare-worker.test.js
 pnpm test
 ```
 
-The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. They must verify:
+The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks to include the bridge's `awaiting_pipeline` and `waiting_approval` states while rebuilding dependent tables and preserving existing IDs/events; validate this migration before applying it to any remote database. They must verify:
 - owner allowlist and Telegram webhook secret validation;
 - D1 event, task and execution-ledger persistence;
 - idempotent handoff keyed by Telegram `update_id`;
