@@ -2,58 +2,337 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../infra/cloudflare/src/index.mjs";
 
-test("health endpoint is available without secrets", async () => {
+const OWNER_ID = "123456";
+const BOT_TOKEN = "test-bot-token";
+const WEBHOOK_SECRET = "test-webhook-secret";
+
+function createDb({ tableCount = 3, outboxStatus = "pending" } = {}) {
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const entry = { sql, values: [] };
+      const statement = {
+        bind(...values) {
+          entry.values = values;
+          return statement;
+        },
+        async run() {
+          statements.push(entry);
+          return { success: true };
+        },
+        async first() {
+          statements.push(entry);
+          if (sql.includes("sqlite_master")) return { total: tableCount };
+          if (sql.includes("SELECT COUNT(*) AS total, MAX(received_at)")) {
+            return { total: 5, latest: "2026-11-09T05:54:38.807Z" };
+          }
+          if (sql.includes("SELECT scheduled_at")) {
+            return { scheduled_at: "2026-11-09T05:45:29.175Z" };
+          }
+          if (sql.includes("SELECT chat_id,thread_id,reply_text,status")) {
+            const inserted = statements.findLast((item) =>
+              item.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox"));
+            if (!inserted) return null;
+            return {
+              chat_id: inserted.values[1],
+              thread_id: inserted.values[2],
+              reply_text: inserted.values[3],
+              status: outboxStatus,
+            };
+          }
+          return null;
+        },
+      };
+      return statement;
+    },
+  };
+  return { db, statements };
+}
+
+function configuredEnv(db, overrides = {}) {
+  return {
+    DB: db,
+    EVENTS: { send: async () => {} },
+    TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+    TELEGRAM_OWNER_ID: OWNER_ID,
+    TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    ...overrides,
+  };
+}
+
+function telegramUpdate({
+  updateId = 42,
+  text = "hello CloudPilot",
+  senderId = OWNER_ID,
+  chatId = OWNER_ID,
+  threadId = 7,
+} = {}) {
+  return {
+    update_id: updateId,
+    message: {
+      text,
+      from: { id: senderId },
+      chat: { id: chatId },
+      message_thread_id: threadId,
+    },
+  };
+}
+
+function queueMessage(update) {
+  let acknowledged = false;
+  return {
+    message: {
+      body: {
+        type: "telegram.update",
+        updateId: update.update_id,
+        receivedAt: "2026-11-09T05:54:38.807Z",
+        payload: update,
+      },
+      ack() {
+        acknowledged = true;
+      },
+    },
+    acknowledged: () => acknowledged,
+  };
+}
+
+test("health endpoint remains a liveness check without secrets", async () => {
   const response = await worker.fetch(new Request("https://cloudpilot.test/health"), {});
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
+    ok: true,
     service: "cloudpilot-edge",
-    status: "ok",
-    mode: "edge-ingress",
+    telegram: "webhook",
   });
 });
 
-test("Telegram webhook rejects an invalid secret", async () => {
+test("readiness endpoint fails closed when required bindings are missing", async () => {
+  const response = await worker.fetch(new Request("https://cloudpilot.test/ready"), {});
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), {
+    ok: false,
+    service: "cloudpilot-edge",
+    ready: false,
+  });
+});
+
+test("readiness endpoint requires all runtime tables and configured bindings", async () => {
+  const healthy = createDb();
+  const ready = await worker.fetch(
+    new Request("https://cloudpilot.test/ready"),
+    configuredEnv(healthy.db),
+  );
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), {
+    ok: true,
+    service: "cloudpilot-edge",
+    ready: true,
+  });
+
+  const missingTable = createDb({ tableCount: 2 });
+  const notReady = await worker.fetch(
+    new Request("https://cloudpilot.test/ready"),
+    configuredEnv(missingTable.db),
+  );
+  assert.equal(notReady.status, 503);
+  assert.deepEqual(await notReady.json(), {
+    ok: false,
+    service: "cloudpilot-edge",
+    ready: false,
+  });
+});
+
+test("Telegram webhook rejects missing owner-response bindings as not configured", async () => {
+  const { db } = createDb();
+  const env = configuredEnv(db);
+  delete env.TELEGRAM_OWNER_ID;
   const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "wrong" },
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
+    },
     body: JSON.stringify({ update_id: 1 }),
-  }), { TELEGRAM_WEBHOOK_SECRET: "correct", EVENTS: { send: async () => assert.fail("must not enqueue") } });
+  }), env);
+  assert.equal(response.status, 503);
+});
+
+test("Telegram webhook rejects an invalid secret when all bindings are configured", async () => {
+  const { db } = createDb();
+  let enqueued = false;
+  const env = configuredEnv(db, {
+    EVENTS: { send: async () => { enqueued = true; } },
+  });
+  const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": "wrong",
+    },
+    body: JSON.stringify({ update_id: 1 }),
+  }), env);
   assert.equal(response.status, 401);
+  assert.equal(enqueued, false);
 });
 
 test("Telegram webhook queues a validated update without returning its payload", async () => {
+  const { db } = createDb();
   let queued;
-  const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "correct" },
-    body: JSON.stringify({ update_id: 42, message: { text: "private message" } }),
-  }), {
-    TELEGRAM_WEBHOOK_SECRET: "correct",
+  const env = configuredEnv(db, {
     EVENTS: { send: async (value) => { queued = value; } },
   });
+  const update = telegramUpdate();
+  const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
+    },
+    body: JSON.stringify(update),
+  }), env);
   assert.equal(response.status, 202);
   assert.deepEqual(await response.json(), { ok: true });
   assert.equal(queued.type, "telegram.update");
-  assert.equal(queued.updateId, 42);
-  assert.equal(queued.payload.message.text, "private message");
+  assert.equal(queued.updateId, update.update_id);
+  assert.deepEqual(queued.payload, update);
 });
 
-test("queue consumer persists Telegram events with an idempotent insert", async () => {
-  let statement;
-  let acknowledged = false;
-  const env = {
-    DB: {
-      prepare(sql) {
-        statement = { sql, values: [], bind(...values) { this.values = values; return this; }, async run() {} };
-        return statement;
-      },
+test("Telegram webhook rejects malformed and invalid updates without enqueueing", async () => {
+  const { db } = createDb();
+  let enqueueCount = 0;
+  const env = configuredEnv(db, {
+    EVENTS: { send: async () => { enqueueCount += 1; } },
+  });
+  const malformed = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
     },
+    body: "{",
+  }), env);
+  assert.equal(malformed.status, 400);
+
+  const invalid = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({ update_id: "not-an-integer" }),
+  }), env);
+  assert.equal(invalid.status, 400);
+  assert.equal(enqueueCount, 0);
+});
+
+test("queue consumer persists an owner update and sends a threaded reply through the outbox", async () => {
+  const { db, statements } = createDb();
+  const update = telegramUpdate();
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`);
+    assert.equal(init.method, "POST");
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
   };
-  await worker.queue({ messages: [{
-    body: { type: "telegram.update", updateId: 42, receivedAt: "2026-11-09T00:00:00.000Z", payload: { update_id: 42 } },
-    ack() { acknowledged = true; },
-  }] }, env);
-  assert.match(statement.sql, /INSERT OR IGNORE/);
-  assert.equal(statement.values[1], "42");
-  assert.equal(acknowledged, true);
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(queued.acknowledged(), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].chat_id, OWNER_ID);
+  assert.equal(sent[0].message_thread_id, 7);
+  assert.match(sent[0].text, /AI orchestration is not yet connected/);
+  assert.ok(statements.some((item) =>
+    item.sql.includes("INSERT OR IGNORE INTO inbound_events") && item.values[1] === "42"));
+  assert.ok(statements.some((item) =>
+    item.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox")));
+  assert.ok(statements.some((item) =>
+    item.sql.includes("UPDATE telegram_reply_outbox SET status='sent'")));
+});
+
+test("queue consumer reports live event and scheduler state for /status", async () => {
+  const { db } = createDb();
+  const update = telegramUpdate({ text: "/status", threadId: null });
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 100 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Telegram updates stored: 5/);
+  assert.match(sent[0].text, /Scheduler heartbeat: 2026-11-09T05:45:29.175Z/);
+  assert.match(sent[0].text, /AI orchestration: not yet connected/);
+});
+
+test("queue consumer stores but does not reply to a non-owner message", async () => {
+  const { db, statements } = createDb();
+  const update = telegramUpdate({ senderId: "999", chatId: "999" });
+  const queued = queueMessage(update);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("non-owner messages must not trigger Telegram sends");
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO inbound_events")));
+  assert.equal(statements.some((item) =>
+    item.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox")), false);
+});
+
+test("queue consumer does not resend an outbox entry already marked sent", async () => {
+  const { db } = createDb({ outboxStatus: "sent" });
+  const queued = queueMessage(telegramUpdate());
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("sent outbox entries must not be sent again");
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+});
+
+test("queue consumer leaves failed Telegram sends unacknowledged for retry", async () => {
+  const { db } = createDb();
+  const queued = queueMessage(telegramUpdate());
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ ok: false, description: "temporarily unavailable" }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+  try {
+    await assert.rejects(
+      worker.queue({ messages: [queued.message] }, configuredEnv(db)),
+      /Telegram sendMessage failed: temporarily unavailable/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), false);
 });

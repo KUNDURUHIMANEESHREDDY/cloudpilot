@@ -4,8 +4,9 @@
 
 ## What this slice provides
 
-- `GET /health`: non-sensitive runtime health response.
-- `POST /telegram/webhook`: validates Telegram's webhook secret header and queues a validated update.
+- `GET /health`: non-sensitive liveness response.
+- `GET /ready`: source-level readiness check for required bindings and all three D1 runtime tables; returns only ready/not-ready without exposing configuration details. This route is committed to GitHub source but is not in the currently deployed Worker until a separately authorized deployment.
+- `POST /telegram/webhook`: validates Telegram's webhook secret header and refuses ingestion when any owner-reply binding is missing, then queues a validated update.
 - Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified `/start`, `/help`, `/status`, and generic receipt replies through a D1 outbox. It does not execute AI tasks.
 - Cron trigger: writes a scheduler heartbeat only; it does not claim to run autonomous agents.
 
@@ -45,7 +46,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The queue consumer persists inbound Telegram updates and sends a limited owner-only reply set (`/start`, `/help`, `/status`, and generic receipt acknowledgments). It does not execute AI tasks, create projects, manage approvals, or run the 48-hour project cycle.
+- The currently deployed queue consumer persists inbound Telegram updates and sends a limited owner-only reply set (`/start`, `/help`, `/status`, and generic receipt acknowledgments). It does not execute AI tasks, create projects, manage approvals, or run the 48-hour project cycle. The new `/ready` source route has not been deployed.
 - The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.

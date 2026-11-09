@@ -1,4 +1,17 @@
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox"];
+
+function hasTelegramBindings(env) {
+ return typeof env.TELEGRAM_WEBHOOK_SECRET === "string"
+  && env.TELEGRAM_WEBHOOK_SECRET.length > 0
+  && typeof env.TELEGRAM_BOT_TOKEN === "string"
+  && env.TELEGRAM_BOT_TOKEN.length > 0
+  && typeof env.TELEGRAM_OWNER_ID === "string"
+  && env.TELEGRAM_OWNER_ID.length > 0
+  && typeof env.EVENTS?.send === "function"
+  && typeof env.DB?.prepare === "function";
+}
+
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
 async function makeReply(update,env){
@@ -20,8 +33,17 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
+  if(request.method==="GET"&&url.pathname==="/ready"){
+   if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   try{
+    const placeholders=REQUIRED_D1_TABLES.map(()=>"?").join(",");
+    const schema=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
+    if(Number(schema?.total)!==REQUIRED_D1_TABLES.length)return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   }catch{return json({ok:false,service:"cloudpilot-edge",ready:false},503);}
+   return json({ok:true,service:"cloudpilot-edge",ready:true});
+  }
   if(request.method==="POST"&&url.pathname==="/telegram/webhook"){
-   if(!env.TELEGRAM_WEBHOOK_SECRET||!env.EVENTS||!env.TELEGRAM_BOT_TOKEN||!env.DB)return json({error:"webhook_not_configured"},503);
+   if(!hasTelegramBindings(env))return json({error:"webhook_not_configured"},503);
    const supplied=request.headers.get("x-telegram-bot-api-secret-token")||"";
    if(!constantTimeEqual(supplied,env.TELEGRAM_WEBHOOK_SECRET))return json({error:"unauthorized"},401);
    let update;try{update=await request.json()}catch{return json({error:"invalid_json"},400)}
