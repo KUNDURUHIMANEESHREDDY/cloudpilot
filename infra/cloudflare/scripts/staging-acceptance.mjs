@@ -73,6 +73,15 @@ async function postTelegramUpdate(text, updateId) {
   assert.equal(payload.ok, true);
 }
 
+async function postCommand(text) {
+  const updateId = ++nextUpdateId;
+  await postTelegramUpdate(text, updateId);
+  await waitFor("Telegram command reply delivered " + updateId, async () =>
+    d1("SELECT status FROM telegram_reply_outbox WHERE update_id=?", [String(updateId)]),
+    (rows) => rows.length === 1 && rows[0].status === "sent");
+  return updateId;
+}
+
 async function createTask(label, duplicate = false) {
   const updateId = ++nextUpdateId;
   const taskId = "tg-" + updateId;
@@ -131,10 +140,7 @@ async function main() {
   assert.equal(readiness.inference, "disabled");
 
   const duplicateTask = await createTask("staging duplicate-delivery recovery acceptance", true);
-  await postTelegramUpdate(
-    "/approve " + duplicateTask.approvalId + " staging-acceptance-approved",
-    ++nextUpdateId,
-  );
+  await postCommand("/approve " + duplicateTask.approvalId + " staging-acceptance-approved");
   const approved = await waitFor("approved task remains blocked " + duplicateTask.taskId, async () =>
     d1(
       "SELECT t.status,a.status AS approval_status,r.state AS run_state,p.status AS plan_status,j.status AS job_status FROM tasks t JOIN task_approvals a ON a.task_id=t.id JOIN task_runs r ON r.task_id=t.id JOIN execution_plans p ON p.task_id=t.id JOIN orchestrator_jobs j ON j.task_id=t.id WHERE t.id=?",
@@ -153,10 +159,7 @@ async function main() {
   );
 
   const rejectedTask = await createTask("staging rejection acceptance");
-  await postTelegramUpdate(
-    "/reject " + rejectedTask.approvalId + " staging-acceptance-rejected",
-    ++nextUpdateId,
-  );
+  await postCommand("/reject " + rejectedTask.approvalId + " staging-acceptance-rejected");
   const rejected = await waitFor("rejected task is cancelled " + rejectedTask.taskId, async () =>
     d1(
       "SELECT t.status,a.status AS approval_status,r.state AS run_state,p.status AS plan_status,j.status AS job_status FROM tasks t JOIN task_approvals a ON a.task_id=t.id JOIN task_runs r ON r.task_id=t.id JOIN execution_plans p ON p.task_id=t.id JOIN orchestrator_jobs j ON j.task_id=t.id WHERE t.id=?",
