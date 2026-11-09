@@ -24,4 +24,7 @@ test('staging Telegram bot credentials are validated before remote D1 or Worker 
   assert.match(preflight, /HTTP \$status/, 'preflight must report a safe HTTP diagnostic');
   assert.match(preflight, /No staging migrations or Worker deployment were attempted/);
   assert.doesNotMatch(preflight, /Write-Host[^\r\n]*botToken/i, 'the bot token must never be logged');
+  assert.match(preflight, /TELEGRAM_STAGING_BOT_ID/, 'preflight must compare against the explicitly configured staging bot');
+  assert.match(preflight, /result\.id/, 'preflight must verify the expected bot ID');
+  assert.match(preflight, /configured dedicated staging bot/);
 });
