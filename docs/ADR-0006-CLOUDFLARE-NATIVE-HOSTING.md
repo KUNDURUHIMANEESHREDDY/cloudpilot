@@ -36,6 +36,17 @@ Do not delete, rename, repurpose or migrate either existing D1 database in place
 
 The staging bridge must continue to persist Telegram's D1 event and execution ledger and hand off to the existing task-planning pipeline through its authenticated interface. A message is not considered dispatched until the canonical task creation is acknowledged. Approval-gated execution remains mandatory.
 
+## Transitional planner boundary
+
+The Cloudflare-native target and the existing Telegram-to-planner bridge are separate migration steps; do not collapse them into an unsafe cutover.
+
+- **Current bridge behavior:** Telegram ingress first persists the D1 inbound event, task, task event, task-run and run-event records. It then calls the authenticated existing planner API. The planner's PostgreSQL transaction creates the executable task and approval record. Until a D1-native planner has passed parity and acceptance tests, PostgreSQL remains authoritative for the legacy planner's task execution state and approval decision; D1 remains authoritative for the Cloudflare ingress/event and execution-ledger records.
+- **Target behavior:** D1 becomes the canonical operational store for the Cloudflare-native orchestrator, including task state, approval state, task runs and audit history. The legacy PostgreSQL planner is retired only after a tested D1-native planner supports equivalent task planning, approvals, retries, idempotency, recovery and audit semantics.
+- **No split-brain:** While the bridge is active, every D1 task must carry the external planner task ID and approval ID; the D1 record must not claim that the planner task was created or approved until the API response is validated and persisted. Reconciliation must detect missing, delayed and conflicting links. Duplicate Telegram updates must resolve to the same planner task through the update ID idempotency key.
+- **No silent fallback:** If the planner endpoint, API credential, approval credential or PostgreSQL-backed planner is unavailable, leave the D1 task durably held in a non-executable state, record the failure and alert the owner. Never mark it queued/executable or bypass approval.
+- **Staging gate:** A staging bridge deployment requires a dedicated staging planner endpoint and staging-only API/approval credentials. The production planner URL, credentials and Telegram bot must not be reused in staging. If a staging planner cannot be provisioned without violating the INR 0 rule, staging integration remains blocked; do not point staging at production.
+- **Cutover gate:** Before retiring PostgreSQL, run a D1-native planner against staging fixtures and prove data parity, task/approval state transitions, duplicate delivery, retry/DLQ behavior, crash recovery and rollback. Preserve existing D1 and PostgreSQL records for reconciliation; no destructive migration is part of this ADR.
+
 ## Autonomous execution model
 
 1. An authenticated channel/API request is validated and persisted in D1 with an idempotency key.
