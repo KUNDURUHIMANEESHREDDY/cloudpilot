@@ -98,22 +98,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to install the staging Telegram bot token." }
           $env:TELEGRAM_WEBHOOK_SECRET | pnpm dlx wrangler@4 secret put TELEGRAM_WEBHOOK_SECRET --config infra/cloudflare/wrangler.staging.toml
           if ($LASTEXITCODE -ne 0) { throw "Failed to install the staging Telegram webhook secret." }
-      - name: Register and verify the dedicated staging Telegram webhook
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
-          $expected = "$base/telegram/webhook"
-          $setUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $env:TELEGRAM_WEBHOOK_SECRET; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-            if ($set.ok -ne $true) { throw "Telegram rejected webhook registration." }
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-            if ($info.ok -ne $true -or $info.result.url -ne $expected) { throw "Telegram webhook URL verification failed." }
-          } catch {
-            throw "Could not register and verify the dedicated staging Telegram webhook. Check the staging bot token and webhook secret in the cloudpilot-staging environment."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
       - name: Verify staging health and readiness
         run: |
           $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
@@ -147,3 +131,19 @@ jobs:
               throw "Staging readiness gate failed. See the safe response above; no production action was taken."
             }
           }
+      - name: Register and verify the dedicated staging Telegram webhook
+        run: |
+          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
+          $expected = "$base/telegram/webhook"
+          $setUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/setWebhook"
+          $infoUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/getWebhookInfo"
+          $body = @{ url = $expected; secret_token = $env:TELEGRAM_WEBHOOK_SECRET; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
+          try {
+            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
+            if ($set.ok -ne $true) { throw "Telegram rejected webhook registration." }
+            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
+            if ($info.ok -ne $true -or $info.result.url -ne $expected) { throw "Telegram webhook URL verification failed." }
+          } catch {
+            throw "Could not register and verify the dedicated staging Telegram webhook. Check the staging bot token and webhook secret in the cloudpilot-staging environment."
+          }
+          Write-Host "Dedicated staging Telegram webhook registered and verified."
