@@ -85,6 +85,8 @@ ALTER TABLE task_runs_new RENAME TO task_runs;
 ALTER TABLE task_events_new RENAME TO task_events;
 ALTER TABLE task_run_events_new RENAME TO task_run_events;
 
+CREATE INDEX IF NOT EXISTS idx_tasks_status_created
+  ON tasks(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_pipeline_task_id
   ON tasks(pipeline_task_id) WHERE pipeline_task_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_approval_id
