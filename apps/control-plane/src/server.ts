@@ -130,6 +130,25 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (!url.pathname.startsWith("/v1/")) { send(response, 404, { error: "not_found" }); return; }
   if (!authorized(request)) { send(response, 401, { error: "unauthorized" }); return; }
 
+  if (request.method === "POST" && url.pathname === "/v1/telegram/tasks") {
+    const body = await readJson(request);
+    const sourceEventId = textField(body, "sourceEventId", 128);
+    if (!/^[0-9]{1,32}$/.test(sourceEventId)) throw new ApiError(400, "sourceEventId must be a Telegram update ID");
+    const title = textField(body, "title", 200);
+    const objective = textField(body, "objective", 4000);
+    const idempotencyKey = "telegram:" + sourceEventId;
+    const result = await tasks.enqueueAwaitingApproval({
+      ownerId, title, objective, department: "orchestration", risk: "high",
+      priority: 50, idempotencyKey,
+      requestedBy: { id: ownerId, kind: "owner" }
+    });
+    send(response, result.created ? 201 : 200, {
+      task: result.task,
+      approval: { id: result.approval.id, status: result.approval.status, expires_at: result.approval.expires_at },
+      created: result.created
+    });
+    return;
+  }
   if (request.method === "GET" && url.pathname === "/v1/tasks") {
     const limit = Number(url.searchParams.get("limit") ?? "50");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new ApiError(400, "limit must be an integer from 1 to 100");
