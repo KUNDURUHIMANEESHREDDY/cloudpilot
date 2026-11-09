@@ -94,3 +94,9 @@ Do not use the previously exposed production Telegram bot token. Rotate it throu
 - Backup/restore and rollback rehearsal remain mandatory.
 
 Production remains blocked until every staging and production requirement above is satisfied. NVIDIA inference remains disabled until its zero-cost entitlement is independently verified.
+
+### Staging deployment head audit — 9 November 2026, 23:39 IST
+
+The successful staging run [#42662283098](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42662283098) used source head `db322b1fa97abdf7f1a61892eacbc5cb20937671`. That commit is an ancestor of current `main`, but it predates the D1-native planner merge commit `e97b80103b2c7d97d04a090763de281a8044ab69` for PR #13. Therefore the successful run does **not** verify migration `0009_d1_native_approvals.sql`, the D1-native approval workflow, or the current Worker source.
+
+Current `main` is `8a1e725f1ba848c1ae18116a0cd4ba8eed56434b`; exact-head CI [#42669451433](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42669451433) passed. This is source/CI evidence only. A new staging dispatch from current `main`, migration-history verification for 0009, deployed `/health` and `/ready`, and live Telegram lifecycle acceptance remain outstanding. No production resource was touched.
