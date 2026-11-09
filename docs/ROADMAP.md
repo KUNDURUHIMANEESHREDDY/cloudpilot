@@ -4,7 +4,7 @@ These stages are the implementation order for the **complete product**. They are
 
 | Stage | Scope | Exit evidence |
 |---|---|---|
-| 1 | Complete architecture and infrastructure design | ADRs, threat model, service boundaries, data model, deployment and recovery design |
+| 1 | Complete architecture and infrastructure design | ADR-0006, Cloudflare-native service boundaries, D1 target model, threat model, operations/recovery model and read-only live inventory recorded in STAGE-1-ARCHITECTURE-BASELINE.md |
 | 2 | GitHub repository and project scaffolding | Reproducible install/build/test, CI, security baseline, private repo and main-only workflow |
 | 3 | Core orchestrator and persistent memory | Durable task state, scheduler, event log, memory retrieval, crash recovery and idempotency tests |
 | 4 | NVIDIA NIM integration and provider failover | Real authenticated adapter, health/capability checks, zero-cost policy enforcement, timeout/retry/circuit-breaker tests |
@@ -25,7 +25,7 @@ The implementation is in progress. The following states are evidence-based; see 
 
 | Stage | Current state | Main remaining acceptance gate |
 |---|---|---|
-| 1. Architecture | Design documents and threat model exist | Formal architecture review and approval |
+| 1. Architecture | Design baseline verified and reconciled to accepted Cloudflare ADR; live Worker/D1/Queue and GitHub inventory recorded | Runtime activation gates are tracked separately: Free-plan/quota verification, staging bridge prerequisites, security/restore drills and repository governance |
 | 2. Repository scaffolding | TypeScript monorepo, migrations and manual CI workflow exist | Reproducible lockfile, full build/test run and CI result |
 | 3. Orchestrator and memory | Durable tasks, worker leases, event log, full-text memory, local embeddings and a relational knowledge graph exist | Live PostgreSQL recovery tests, idempotency verification, measured retrieval quality |
 | 4. Provider integration | NIM adapter, optional verified-compatible adapter, quotas, circuit breakers and health telemetry exist | Live zero-cost NIM configuration and a separately verified secondary provider |
@@ -40,6 +40,7 @@ The implementation is in progress. The following states are evidence-based; see 
 - [x] Target repository confirmed: `KUNDURUHIMANEESHREDDY/cloudpilot` (private).
 - [x] Single-branch policy recorded: `main` only.
 - [x] Organisation layer implemented: dynamic workforce lifecycle, self-evolution, deployment gates, notification dispatch, incident handling and control-plane read/write surface.
-- [ ] No stage is yet certified complete end to end: every remaining gate depends on credentials or a live database that are not present on this machine.
+- [x] Stage 1 design and read-only infrastructure baseline completed; runtime activation is deliberately not certified by a design review. See STAGE-1-ARCHITECTURE-BASELINE.md.
+- [ ] No runtime stage is certified complete end to end: remaining gates depend on account entitlements, staging deployment, credentials or live acceptance tests.
 
 A checked item means evidence exists in the repository; it must not be inferred from a plan alone.
