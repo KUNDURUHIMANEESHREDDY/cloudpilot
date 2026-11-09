@@ -47,10 +47,24 @@ test("rejects records without their source IDs", () => {
   assert.throws(() => verifyBundle(bundle), /physical source id/);
 });
 
-test("rejects secret-bearing fields", () => {
+test("rejects secret-bearing fields at any nesting depth", () => {
   const bundle = fixture();
-  bundle.tables.cp_state = [{ id: "state-1", access_token: "must-not-export" }];
+  bundle.tables.cp_state = [{ id: "state-1", settings: { telegramBotToken: "must-not-export" } }];
   assert.throws(() => verifyBundle(bundle), /Possible secret-bearing field/);
+});
+
+test("rejects private keys and client secrets", () => {
+  for (const field of ["private_key", "clientSecret", "api_key", "webhook_secret"]) {
+    const bundle = fixture();
+    bundle.tables.cp_state = [{ id: "state-1", [field]: "must-not-export" }];
+    assert.throws(() => verifyBundle(bundle), /Possible secret-bearing field/);
+  }
+});
+
+test("does not reject non-secret token usage counters", () => {
+  const bundle = fixture();
+  bundle.tables.cp_events = [{ id: "event-1", tokenUsage: 1200, status: "complete" }];
+  assert.equal(verifyBundle(bundle).totalRecords, 1);
 });
 
 test("rejects an unknown source schema", () => {
