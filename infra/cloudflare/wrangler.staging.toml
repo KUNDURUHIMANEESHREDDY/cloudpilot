@@ -4,7 +4,7 @@ compatibility_date = "2026-11-09"
 workers_dev = true
 
 # STAGING ONLY. Never copy the production D1 ID or queue names here.
-# Owner confirmed Cloudflare Free with no subscription on 2026-11-09.
+# Cloudflare Free status is owner-attested (2026-11-09); billing is not independently API-verified.
 # This ID is the separately provisioned staging database; never replace it with production.
 [[d1_databases]]
 binding = "DB"
