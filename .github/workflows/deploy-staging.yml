@@ -90,9 +90,32 @@ jobs:
         run: |
           $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
           foreach ($path in @('/health', '/ready')) {
-            $response = Invoke-RestMethod -Uri "$base$path" -Method Get -TimeoutSec 25
-            if ($response.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $response.ready -ne $true) {
-              throw "Staging readiness gate failed."
+            $uri = "$base$path"
+            try {
+              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
+              $status = [int]$response.StatusCode
+              $body = [string]$response.Content
+            } catch {
+              $status = 0
+              $body = $_.Exception.Message
+              if ($_.Exception.Response) {
+                $status = [int]$_.Exception.Response.StatusCode
+                try {
+                  $stream = $_.Exception.Response.GetResponseStream()
+                  if ($stream) {
+                    $reader = New-Object System.IO.StreamReader($stream)
+                    $body = $reader.ReadToEnd()
+                    $reader.Dispose()
+                  }
+                } catch {}
+              }
+            }
+            Write-Host "$path returned HTTP $status"
+            Write-Host "$path response: $body"
+            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
+            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
+            if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
+            if ($path -eq '/ready' -and $data.ready -ne $true) {
+              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
             }
           }
