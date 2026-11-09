@@ -172,7 +172,7 @@ test("planner retries one invalid plan with bounded corrective context", async (
   });
   assert.equal(attempts, 2);
   assert.equal(plan.steps[0].capabilities[0], "research.search");
-  assert.match(secondInput.correction.validationError, /capability grant/);
+  assert.match(secondInput.correction.validationError, /granted capability/);
   assert.ok(secondInput.correction.previousOutput.length > 0);
 });
 
