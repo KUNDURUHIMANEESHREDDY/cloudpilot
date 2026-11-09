@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import type { RiskLevel, TaskStatus, TaskDepartment } from "../../contracts/src/index.js";
 import { assertNoLikelySecrets } from "../../security/src/secrets.js";
+import { hashApprovalAction } from "./approvals.js";
 
 export interface EnqueueTaskInput {
   ownerId: string; title: string; objective: string; department: TaskDepartment; risk: RiskLevel;
@@ -49,6 +50,77 @@ export class PostgresTaskStore {
       return { task, created };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
+  }
+
+  /**
+   * Atomically persists a Telegram task and its owner approval before it can be claimed.
+   * Re-delivery is idempotent on (owner_id, idempotency_key).
+   */
+  async enqueueAwaitingApproval(input: EnqueueTaskInput): Promise<{
+    task: StoredTask;
+    approval: { id: string; status: string; expires_at: Date };
+    created: boolean;
+  }> {
+    assertNoLikelySecrets(input.title + "\\n" + input.objective, "Telegram task request");
+    assertNoLikelySecrets(input.idempotencyKey, "Telegram task idempotency key");
+    const action = {
+      version: 1,
+      type: "telegram_task_execution",
+      idempotencyKey: input.idempotencyKey,
+      title: input.title,
+      objective: input.objective,
+      department: input.department,
+      risk: input.risk
+    };
+    assertNoLikelySecrets(JSON.stringify(action), "Telegram task approval");
+    const actionHash = hashApprovalAction(action);
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const inserted = await client.query<StoredTask>(
+        "INSERT INTO tasks (owner_id,title,objective,department,risk,priority,idempotency_key,requested_by,max_attempts,deadline_at,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'waiting_approval') ON CONFLICT (owner_id,idempotency_key) DO NOTHING RETURNING *",
+        [input.ownerId,input.title,input.objective,input.department,input.risk,input.priority ?? 100,input.idempotencyKey,JSON.stringify(input.requestedBy),input.maxAttempts ?? 3,input.deadlineAt ?? null]
+      );
+      let task = inserted.rows[0];
+      const created = Boolean(task);
+      if (!task) {
+        const existing = await client.query<StoredTask>(
+          "SELECT * FROM tasks WHERE owner_id=$1 AND idempotency_key=$2 FOR UPDATE",
+          [input.ownerId,input.idempotencyKey]
+        );
+        task = existing.rows[0];
+      }
+      if (!task) throw new Error("Idempotent Telegram task lookup failed");
+      if (!created && (task.title !== input.title || task.objective !== input.objective || task.department !== input.department || task.risk !== input.risk)) {
+        throw new Error("Telegram idempotency key was already used for a different task payload");
+      }
+      let approvalResult = await client.query<{ id: string; status: string; expires_at: Date }>(
+        "SELECT id,status,expires_at FROM approvals WHERE owner_id=$1 AND task_id=$2 AND action_hash=$3 ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+        [input.ownerId,task.id,actionHash]
+      );
+      let approval = approvalResult.rows[0];
+      if (!approval) {
+        approvalResult = await client.query<{ id: string; status: string; expires_at: Date }>(
+          "INSERT INTO approvals(owner_id,task_id,action_hash,action,requested_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+interval '15 minutes') RETURNING id,status,expires_at",
+          [input.ownerId,task.id,actionHash,JSON.stringify(action),input.requestedBy.id]
+        );
+        approval = approvalResult.rows[0];
+      }
+      if (!approval) throw new Error("Telegram task approval was not persisted");
+      if (created) {
+        await client.query(
+          "INSERT INTO task_events(task_id,event_type,payload,actor_id) VALUES($1,'task.waiting_approval',$2,$3)",
+          [task.id,JSON.stringify({ approvalId: approval.id, source: "telegram" }),input.requestedBy.id]
+        );
+      }
+      await client.query("COMMIT");
+      return { task, approval, created };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async claimNext(workerId: string, leaseSeconds = 60, departments: readonly TaskDepartment[] = []): Promise<ClaimedTask | null> {
