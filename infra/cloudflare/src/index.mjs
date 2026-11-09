@@ -270,7 +270,7 @@ async function makeReply(update,env){
    env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
   ]);
   const pipelineReady=hasPipelineBindings(env)&&await hasPipelineSchema(env.DB);
-  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask pipeline: "+(pipelineReady?"configured; live readiness not yet verified":"blocked; pipeline credentials or D1 bridge migration missing")+"\nExecution: approval-gated; no task can run before owner approval.";
+  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+(isD1NativePlanner(env)?"D1-native; local approvals; inference disabled":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked"))+"\nExecution: approval-gated; no task can run before owner approval.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  return "Message received and recorded by CloudPilot. Send /task <description> to submit work to the existing planner. Task execution remains locked until you explicitly approve the generated task.";
