@@ -45,16 +45,12 @@ test("task lifecycle migration preserves ledger data, bridge metadata, indexes a
 
     db.exec(readFileSync(resolve(migrationsDir, migrationFiles[6]), "utf8"));
 
-    assert.deepEqual(
-      db.prepare("SELECT id,pipeline_task_id,approval_id,pipeline_status,pipeline_synced_at FROM tasks WHERE id='task-1'").get(),
-      {
-        id: "task-1",
-        pipeline_task_id: "planner-task-1",
-        approval_id: "approval-1",
-        pipeline_status: "pending",
-        pipeline_synced_at: "2026-01-01",
-      }
-    );
+    const preservedTask = db.prepare("SELECT id,pipeline_task_id,approval_id,pipeline_status,pipeline_synced_at FROM tasks WHERE id='task-1'").get();
+    assert.equal(preservedTask.id, "task-1");
+    assert.equal(preservedTask.pipeline_task_id, "planner-task-1");
+    assert.equal(preservedTask.approval_id, "approval-1");
+    assert.equal(preservedTask.pipeline_status, "pending");
+    assert.equal(preservedTask.pipeline_synced_at, "2026-01-01");
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_runs WHERE id='run-1' AND task_id='task-1' AND state='queued'").get().count, 1);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_events WHERE task_id='task-1' AND event_type='received'").get().count, 1);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_run_events WHERE run_id='run-1' AND event_type='queued'").get().count, 1);
