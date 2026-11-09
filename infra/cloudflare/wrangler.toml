@@ -27,6 +27,13 @@ crons = ["*/15 * * * *"]
 [vars]
 CLOUDPILOT_ENV = "production"
 TELEGRAM_OWNER_ID = "8593447241"
+# Non-secret NVIDIA NIM configuration. These are declared here so `wrangler deploy`
+# reconciles them instead of dropping variables that were previously created only
+# through the dashboard. NVIDIA_NIM_API_KEY remains a Worker secret and is never
+# committed. NVIDIA_NIM_FREE_TIER_VERIFIED_AT is deliberately absent: the provider
+# stays fail-closed until the current free-tier terms and quotas are verified by hand.
+NVIDIA_NIM_MODEL = "mistralai/mistral-large-4-1t-a52b"
+NVIDIA_NIM_TIMEOUT_MS = "15000"
 
 [ai]
 binding = "AI"

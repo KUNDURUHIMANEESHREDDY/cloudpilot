@@ -23,6 +23,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
+- `wrangler.toml` declares the non-secret `NVIDIA_NIM_MODEL` and `NVIDIA_NIM_TIMEOUT_MS` variables so `wrangler deploy` reconciles them. They previously existed only as dashboard variables, which a config-driven deploy would have silently dropped. `NVIDIA_NIM_API_KEY` stays a Worker secret and is never committed. `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` is intentionally left unset, which keeps the NIM provider fail-closed until the free-tier terms are verified by hand.
 - Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. Migration `0008_orchestrator_memory_recovery.sql` adds owner-scoped memory, immutable task-memory snapshots, an orchestration job ledger with leases/retries/dead letters, and orchestration events. The expanded readiness contract requires all eleven tables.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
