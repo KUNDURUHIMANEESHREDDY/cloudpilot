@@ -57,7 +57,8 @@ jobs:
             throw "Staging base URL must be an HTTPS workers.dev URL."
           }
           $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
+          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
+              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
               $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
               $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
               $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
