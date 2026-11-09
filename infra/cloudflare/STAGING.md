@@ -118,7 +118,7 @@ finally {
 }
 ```
 
-Copy only the numeric ID into repository Settings → Environments → `cloudpilot-staging` → Variables as `TELEGRAM_STAGING_BOT_ID`. Keep `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `CLOUDFLARE_API_TOKEN` in that environment's Secrets. Do not use the production bot or production token.
+Copy only the numeric ID into repository Settings → Environments → `cloudpilot-staging` → Variables as `TELEGRAM_STAGING_BOT_ID`. In repository Settings → Environments → `cloudpilot-staging` → Secrets, keep `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `CLOUDFLARE_API_TOKEN`. Do not use the production bot or production token.
 
 Then:
 - Set the GitHub Actions environment variable `TELEGRAM_STAGING_BOT_ID` to the numeric ID returned by `getMe` for the dedicated staging bot. The workflow compares the token's live bot identity with this value before migrations or deployment; do not set it to the production bot ID.
