@@ -1,0 +1,102 @@
+import { evaluateOrchestratorStep } from "./orchestrator.mjs";
+import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
+
+export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
+  if (!isAgentExecutionEnabled(env)) return { dispatched: 0, reason: "agent_execution_disabled" };
+  const due = await env.DB.prepare(`
+    SELECT j.id,j.task_id,t.description,p.plan_json
+    FROM orchestrator_jobs j
+    JOIN tasks t ON t.id=j.task_id
+    JOIN task_approvals a ON a.task_id=j.task_id
+    JOIN execution_plans p ON p.task_id=j.task_id
+    WHERE a.status='approved' AND p.status='approved' AND j.status='blocked'
+    ORDER BY j.created_at LIMIT 3
+  `).all();
+  let dispatched = 0;
+  for (const job of due?.results || []) {
+    const lease = crypto.randomUUID();
+    const leaseUntil = new Date(scheduledTime + 4 * 60 * 1000).toISOString();
+    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND status='blocked' AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(lease,leaseUntil,now,job.id,job.task_id,job.task_id).run();
+    if (Number(claimed?.meta?.changes || 0) !== 1) continue;
+    try {
+      let plan;
+      try { plan = JSON.parse(job.plan_json); } catch { throw new Error("Stored execution plan is invalid JSON"); }
+      if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 8) throw new Error("Stored execution plan failed step-count validation");
+      for (let i=0;i<plan.steps.length;i++) {
+        const step=plan.steps[i];
+        if (!step || typeof step.id!=="string" || !step.id.startsWith("step-")
+          || !["researcher","analyst","builder","operator","verifier"].includes(step.agent)
+          || typeof step.description!=="string" || typeof step.acceptance_criteria!=="string"
+          || !Array.isArray(step.depends_on || [])) throw new Error("Stored plan step "+(i+1)+" failed validation");
+        await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,String(step.tool||"none"),JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk||"medium",depends_on:step.depends_on||[]}),now,now).run();
+      }
+      const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
+      const rows=ledger?.results||[];
+      if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
+      if(rows.every(row=>row.status==="succeeded")) {
+        await env.DB.batch([
+          env.DB.prepare("UPDATE execution_plans SET status='completed',updated_at=? WHERE task_id=? AND status='approved'").bind(now,job.task_id),
+          env.DB.prepare("UPDATE tasks SET status='succeeded',updated_at=? WHERE id=?").bind(now,job.task_id),
+          env.DB.prepare("UPDATE task_runs SET state='succeeded',completed_at=?,updated_at=? WHERE task_id=?").bind(now,now,job.task_id),
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='linked',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=?,updated_at=? WHERE id=? AND lease_token=?").bind(now,now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.completed","All approved agent steps passed result evaluation.",now)
+        ]);
+        continue;
+      }
+      const pending=rows.find(row=>row.status==="queued"||row.status==="retry");
+      if(!pending) {
+        await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Agent steps require owner review or an adapter',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
+        continue;
+      }
+      const step=plan.steps[pending.sequence_no-1], dependencies=step.depends_on||[];
+      const prior=rows.filter(row=>row.sequence_no<pending.sequence_no);
+      if(dependencies.some(dep=>prior.find(row=>row.sequence_no===dep)?.status!=="succeeded")) {
+        await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Step dependencies are not complete',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
+        continue;
+      }
+      const stepLease=crypto.randomUUID();
+      const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id).run();
+      if(Number(stepClaim?.meta?.changes||0)!==1)throw new Error("Agent step was concurrently claimed");
+      await env.DB.batch([
+        env.DB.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").bind(now,job.task_id),
+        env.DB.prepare("UPDATE task_runs SET state='running',started_at=COALESCE(started_at,?),attempt_count=attempt_count+1,updated_at=? WHERE task_id=?").bind(now,now,job.task_id),
+        env.DB.prepare("INSERT INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=?").bind("run.agent_step_started","Agent "+step.agent+" started "+pending.step_id+".",now,job.task_id)
+      ]);
+      const priorResults=prior.filter(row=>row.status==="succeeded").map(row=>({step_id:row.step_id,result_text:row.result_text}));
+      const worker=await runAgentWorker(env,step,{objective:job.description,priorResults});
+      if(worker.status!=="completed") {
+        const attempts=Number(pending.attempt_count||0)+1;
+        const stepStatus=worker.status==="retry"&&attempts<2?"retry":"needs_review";
+        const message=String(worker.error||"Agent step blocked").slice(0,500);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orchestrator_step_runs SET status=?,lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(stepStatus,message,now,job.task_id,pending.step_id,stepLease),
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(message,now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.agent_blocked",message,now)
+        ]);
+        continue;
+      }
+      const evaluation=await evaluateOrchestratorStep(env,env.DB,{objective:job.description,step,result:worker.result});
+      if(evaluation.decision!=="accepted") {
+        const detail=JSON.stringify({decision:evaluation.decision,rationale:evaluation.rationale,evidence_required:evaluation.evidence_required}).slice(0,1800);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,result_text=?,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(worker.result,detail,now,job.task_id,pending.step_id,stepLease),
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Result evaluation requires owner review',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.evaluation_review",detail,now)
+        ]);
+        continue;
+      }
+      await env.DB.batch([
+        env.DB.prepare("UPDATE orchestrator_step_runs SET status='succeeded',lease_token=NULL,lease_until=NULL,result_text=?,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(worker.result,now,now,job.task_id,pending.step_id,stepLease),
+        env.DB.prepare("INSERT INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=?").bind("run.agent_step_succeeded","Agent "+step.agent+" completed "+pending.step_id+"; evaluator accepted evidence.",now,job.task_id),
+        env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.agent_succeeded","Agent "+step.agent+" completed "+pending.step_id+"; evaluator accepted evidence.",now),
+        env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease)
+      ]);
+      dispatched++;
+    } catch(error) {
+      const message=String(error?.message||"Orchestrator dispatch failed").slice(0,500);
+      await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(message,now,job.id,lease).run();
+      await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.dispatch_error",message,now).run();
+    }
+  }
+  return {dispatched};
+}
