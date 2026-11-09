@@ -107,9 +107,11 @@ Security requirements:
 ## Current blockers and truthful status
 
 - AppDeploy's deployment preflight reported the daily free-tier deployment credit balance is below its 16-credit minimum. It will not accept a new deployment until **2026-11-10 00:00 UTC**. The existing deployed app continues running. Do not retry deployment before reset.
-- Therefore the export route is specified but not yet deployed; no AppDeploy records have been exported by this migration work.
-- No Cloudflare account credentials, account ID, Worker deployment, D1 database, Queue, Workflow, or Cron Trigger have been provisioned or verified here.
-- No destination database has been created and no data has been copied.
+- The AppDeploy export route is still specified but not implemented/deployed; no AppDeploy records have been exported or imported by this migration work.
+- Cloudflare resources are now provisioned: Worker `cloudpilot-edge` with 100% traffic on its current deployment, D1 database `cloudpilot`, queue `cloudpilot-events`, dead-letter queue `cloudpilot-events-dlq`, workers.dev subdomain enabled, and a `*/15 * * * *` Cron Trigger. The Worker has the expected D1/queue and Telegram secret bindings. No Cloudflare Workflow has been provisioned or verified.
+- D1 contains the runtime tables `inbound_events`, `telegram_reply_outbox`, and `runtime_heartbeats`; read-only aggregate checks observed 5 inbound Telegram events, 1 sent outbox reply, and a scheduler heartbeat at 2026-11-09T05:45:29Z. These are runtime events, not imported AppDeploy source records.
+- No AppDeploy source records have been copied, no source/destination parity has been measured, and no cutover has occurred. AppDeploy remains authoritative.
+- The Cloudflare account's billing/plan state has not been verified, so the ₹0/month and no-card constraint is not yet certified. The external Worker health endpoint was not independently exercised during this check.
 - The user's zero-card constraint rules out the VM path described in the older runbook.
 - The existing repository policy requires all work directly on `main`; do not create feature or staging branches.
 
