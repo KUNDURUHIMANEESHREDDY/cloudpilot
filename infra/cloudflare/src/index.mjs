@@ -80,23 +80,23 @@ async function makeReply(update,env){
  }
  if(command==="/provider")return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\nModel configured: "+(typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim()?"yes":"no")+"\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"marker present":"not verified")+"\nExecution gate: locked\nReason: live inference is not enabled until zero-cost eligibility and dispatch safety are verified. No paid fallback is configured.";
  if(command==="/remember"){
-  const parts=text.replace(/^\\/remember(?:@\\w+)?\\s*/i,"");
-  const split=parts.search(/\\s/);
+  const parts=text.replace(/^\/remember(?:@\w+)?\s*/i,"");
+  const split=parts.search(/\s/);
   if(split<1)return "Usage: /remember <key> <value>";
   const key=parts.slice(0,split).trim().toLowerCase(), value=parts.slice(split).trim();
   if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key)||!value||value.length>1200)return "Memory key must be 1-80 simple characters; value must be 1-1,200 characters.";
   const now=new Date().toISOString(), id="mem-"+crypto.randomUUID();
   await env.DB.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at").bind(id,String(env.TELEGRAM_OWNER_ID),key,value,"telegram",now,now).run();
-  return "Saved durable memory: "+key+"\\nStored in CloudPilot D1. The value will be included as context for subsequently submitted tasks.";
+  return "Saved durable memory: "+key+"\nStored in CloudPilot D1. The value will be included as context for subsequently submitted tasks.";
  }
  if(command==="/memory"){
   const rows=await env.DB.prepare("SELECT memory_key,updated_at,length(memory_value) AS value_length FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY memory_key LIMIT 50").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).all();
   const items=rows?.results||[];
   if(!items.length)return "No saved memory yet. Use /remember <key> <value> to save durable context.";
-  return "Saved CloudPilot memory keys\\n\\n"+items.map((r,i)=>(i+1)+". "+r.memory_key+" ("+r.value_length+" chars; updated "+r.updated_at+")").join("\\n");
+  return "Saved CloudPilot memory keys\n\n"+items.map((r,i)=>(i+1)+". "+r.memory_key+" ("+r.value_length+" chars; updated "+r.updated_at+")").join("\n");
  }
  if(command==="/forget"){
-  const key=text.split(/\\s+/)[1]||"";
+  const key=text.split(/\s+/)[1]||"";
   if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key))return "Usage: /forget <key>";
   const result=await env.DB.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?").bind(String(env.TELEGRAM_OWNER_ID),key.toLowerCase()).run();
   return Number(result?.meta?.changes||0)>0?"Deleted durable memory key: "+key:"No memory found for key: "+key;
