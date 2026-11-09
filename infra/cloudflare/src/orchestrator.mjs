@@ -107,6 +107,69 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
   }
 }
 
+export async function evaluateOrchestratorStep(env, db, input) {
+  const evidence = {
+    objective: String(input?.objective || "").slice(0, 1200),
+    step: input?.step || {},
+    result: String(input?.result || "").slice(0, 3000),
+  };
+  if (env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED !== "true"
+      || env.NVIDIA_NIM_PLANNING_ENABLED !== "true"
+      || !isNvidiaNimFreeEntitlementVerified(env)) {
+    return {
+      decision: "human_review",
+      accepted: false,
+      rationale: "Model-based result evaluation is locked until explicit model flags and verified zero-cost entitlement are present.",
+      evidence_required: ["step acceptance criteria", "verifiable result or artifact"],
+    };
+  }
+  try {
+    const completion = await completeNvidiaNim(env, {
+      systemPrompt: "Evaluate task-step evidence against the acceptance criteria. Return only JSON: {decision:'accepted'|'retry'|'replan'|'human_review',rationale:string,evidence_gaps:string[]}. Never claim to have executed tools. Choose accepted only when evidence directly satisfies criteria. High-risk or external side effects always require human review.",
+      input: JSON.stringify(evidence),
+      maxOutputTokens: 350,
+      estimatedCostInr: 0,
+    });
+    const value = JSON.parse(completion.output);
+    if (!value || !["accepted", "retry", "replan", "human_review"].includes(value.decision)
+        || typeof value.rationale !== "string" || !Array.isArray(value.evidence_gaps)
+        || value.evidence_gaps.some((item) => typeof item !== "string")) {
+      throw new Error("Evaluator output failed schema validation");
+    }
+    return {
+      decision: value.decision,
+      accepted: value.decision === "accepted",
+      rationale: value.rationale.slice(0, 600),
+      evidence_required: value.evidence_gaps.slice(0, 8).map((item) => item.slice(0, 240)),
+    };
+  } catch (error) {
+    return {
+      decision: "human_review",
+      accepted: false,
+      rationale: "Evaluation failed closed: " + String(error?.message || "unknown error").slice(0, 200),
+      evidence_required: ["manual owner review"],
+    };
+  }
+}
+
+export async function replanOrchestratorFailure(env, db, objective, failedStep, failureReason, memoryRows = []) {
+  const recoveryObjective = [
+    "Replan this task after a failed step. Preserve the original objective and completed work.",
+    "Do not repeat a failed action without addressing its cause. Add explicit verification and rollback/containment steps when relevant.",
+    "Original objective: " + String(objective || "").slice(0, 1800),
+    "Failed step: " + JSON.stringify(failedStep || {}).slice(0, 700),
+    "Failure: " + String(failureReason || "unspecified failure").slice(0, 700),
+  ].join("\n\n").slice(0, MAX_DESCRIPTION);
+  const plan = await createOrchestratorPlan(env, db, recoveryObjective, memoryRows);
+  return {
+    ...plan,
+    mode: plan.mode === "model_proposed" ? "model_replanned" : "deterministic_recovery_draft",
+    recovery: { reason: String(failureReason || "unspecified failure").slice(0, 500), requires_owner_review: true },
+    review: { status: "pending", required: true },
+    execution: { enabled: false, reason: "Recovery plan is a proposal; owner review and approval are required before any dispatch." },
+  };
+}
+
 export const ORCHESTRATOR_POLICY = Object.freeze({
   maxSteps: MAX_STEPS,
   allowedAgents: [...AGENTS],
