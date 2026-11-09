@@ -97,6 +97,9 @@ export class AgentCoordinator {
     for (const step of plan.steps) {
       const agent = this.#catalogue.get(step.agentId);
       if (!agent || !this.#executors.has(step.agentId)) throw new Error("No real executor is registered for agent " + step.agentId);
+      if (step.capabilities.length === 0 && !Object.prototype.hasOwnProperty.call(completedResults, step.id)) {
+        throw new Error("Incomplete plan step has no capability grant; refusing execution until an operator creates a replacement task with an explicit grant");
+      }
       if (step.capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan exceeds agent capability grant");
       if (!this.#semaphores.has(agent.id)) this.#semaphores.set(agent.id, new Semaphore(agent.maxConcurrentTasks));
     }
