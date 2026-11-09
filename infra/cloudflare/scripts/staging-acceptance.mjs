@@ -94,15 +94,17 @@ async function createTask(label, duplicate = false) {
     (rows) => rows.length === 1 && rows[0].status === "sent");
 
   if (duplicate) {
-    for (const table of ["tasks", "task_approvals", "task_runs", "execution_plans", "orchestrator_jobs", "telegram_reply_outbox", "inbound_events"]) {
-      const rows = await d1(
-        table === "inbound_events"
-          ? "SELECT COUNT(*) AS total FROM inbound_events WHERE source='telegram' AND source_event_id=?"
-          : table === "telegram_reply_outbox"
-            ? "SELECT COUNT(*) AS total FROM telegram_reply_outbox WHERE update_id=?"
-            : "SELECT COUNT(*) AS total FROM " + table + " WHERE " + (table === "tasks" || table === "task_approvals" || table === "task_runs" || table === "execution_plans" || table === "orchestrator_jobs" ? "task_id=?" : "id=?"),
-        [table === "inbound_events" || table === "telegram_reply_outbox" ? String(updateId) : taskId],
-      );
+    const countChecks = [
+      ["tasks", "SELECT COUNT(*) AS total FROM tasks WHERE id=?", taskId],
+      ["task_approvals", "SELECT COUNT(*) AS total FROM task_approvals WHERE task_id=?", taskId],
+      ["task_runs", "SELECT COUNT(*) AS total FROM task_runs WHERE task_id=?", taskId],
+      ["execution_plans", "SELECT COUNT(*) AS total FROM execution_plans WHERE task_id=?", taskId],
+      ["orchestrator_jobs", "SELECT COUNT(*) AS total FROM orchestrator_jobs WHERE task_id=?", taskId],
+      ["telegram_reply_outbox", "SELECT COUNT(*) AS total FROM telegram_reply_outbox WHERE update_id=?", String(updateId)],
+      ["inbound_events", "SELECT COUNT(*) AS total FROM inbound_events WHERE source='telegram' AND source_event_id=?", String(updateId)],
+    ];
+    for (const [table, sql, value] of countChecks) {
+      const rows = await d1(sql, [value]);
       assert.equal(Number(rows[0]?.total), 1, "duplicate delivery must create exactly one " + table + " record");
     }
   }
@@ -110,6 +112,15 @@ async function createTask(label, duplicate = false) {
 }
 
 async function main() {
+  const chatResponse = await fetch(
+    `https://api.telegram.org/bot${botToken}/getChat?chat_id=${ownerId}`,
+    { signal: AbortSignal.timeout(10000) },
+  );
+  const chatPayload = await chatResponse.json();
+  if (!chatResponse.ok || chatPayload.ok !== true) {
+    throw new Error("Open the dedicated staging bot in Telegram and send /start before running staging acceptance");
+  }
+
   const health = await fetch(baseUrl + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200, "staging /health must return 200");
   const ready = await fetch(baseUrl + "/ready", { signal: AbortSignal.timeout(10000) });
