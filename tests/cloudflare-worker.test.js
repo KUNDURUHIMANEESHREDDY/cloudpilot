@@ -369,3 +369,27 @@ test("queue consumer leaves failed Telegram sends unacknowledged for retry", asy
   }
   assert.equal(queued.acknowledged(), false);
 });
+
+test("provider command reports the selected Workers AI model and fail-closed gate", async () => {
+  const { db } = createDb();
+  const update = telegramUpdate({ text: "/provider" });
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 102 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db, { AI: { run: async () => { throw new Error("must not run"); } } }));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.match(sent[0].text, /cloudflare-workers-ai/);
+  assert.match(sent[0].text, /@cf\\/zai-org\\/glm-4\\.7-flash/);
+  assert.match(sent[0].text, /Execution gate: locked/);
+  assert.match(sent[0].text, /No inference request has been sent/);
+});
