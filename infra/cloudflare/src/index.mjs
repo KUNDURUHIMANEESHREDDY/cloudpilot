@@ -3,7 +3,7 @@ const json=(value,status=200)=>new Response(JSON.stringify(value),{status,header
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 const AI_EXECUTION_ENABLED = false;
-const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events"];
+const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -79,6 +79,28 @@ async function makeReply(update,env){
   return "NVIDIA NIM connection status\nAPI key secret: "+(keyPresent?"present":"missing")+"\nModel configuration: "+(modelPresent?"present":"missing")+"\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\nInference: "+(keyPresent&&modelPresent&&freeVerified?"configuration gate passed; live inference remains separately controlled":"LOCKED")+"\n\nThe API key value is never displayed. No test inference is sent by this command.";
  }
  if(command==="/provider")return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\nModel configured: "+(typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim()?"yes":"no")+"\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"marker present":"not verified")+"\nExecution gate: locked\nReason: live inference is not enabled until zero-cost eligibility and dispatch safety are verified. No paid fallback is configured.";
+ if(command==="/remember"){
+  const parts=text.replace(/^\\/remember(?:@\\w+)?\\s*/i,"");
+  const split=parts.search(/\\s/);
+  if(split<1)return "Usage: /remember <key> <value>";
+  const key=parts.slice(0,split).trim().toLowerCase(), value=parts.slice(split).trim();
+  if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key)||!value||value.length>1200)return "Memory key must be 1-80 simple characters; value must be 1-1,200 characters.";
+  const now=new Date().toISOString(), id="mem-"+crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at").bind(id,String(env.TELEGRAM_OWNER_ID),key,value,"telegram",now,now).run();
+  return "Saved durable memory: "+key+"\\nStored in CloudPilot D1. The value will be included as context for subsequently submitted tasks.";
+ }
+ if(command==="/memory"){
+  const rows=await env.DB.prepare("SELECT memory_key,updated_at,length(memory_value) AS value_length FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY memory_key LIMIT 50").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).all();
+  const items=rows?.results||[];
+  if(!items.length)return "No saved memory yet. Use /remember <key> <value> to save durable context.";
+  return "Saved CloudPilot memory keys\\n\\n"+items.map((r,i)=>(i+1)+". "+r.memory_key+" ("+r.value_length+" chars; updated "+r.updated_at+")").join("\\n");
+ }
+ if(command==="/forget"){
+  const key=text.split(/\\s+/)[1]||"";
+  if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key))return "Usage: /forget <key>";
+  const result=await env.DB.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?").bind(String(env.TELEGRAM_OWNER_ID),key.toLowerCase()).run();
+  return Number(result?.meta?.changes||0)>0?"Deleted durable memory key: "+key:"No memory found for key: "+key;
+ }
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
   if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
@@ -88,11 +110,18 @@ async function makeReply(update,env){
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; dispatch to the existing CloudPilot planner is pending.",now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind("run-"+taskId,taskId,"awaiting_provider",0,3,now,now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","D1 execution ledger created; waiting for idempotent handoff to the existing planner.",now).run();
+  const jobId="orch-"+taskId;
+  await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'pending',0,5,?,?,?)").bind(jobId,taskId,now,now,now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.accepted","Task durably enqueued; planner handoff remains approval-gated.",now).run();
+  const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(String(env.TELEGRAM_OWNER_ID),now).all();
+  for(const item of (memoryRows?.results||[]))await env.DB.prepare("INSERT OR IGNORE INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)").bind(taskId,item.id,item.memory_key,item.memory_value,now).run();
   const bindingsReady=hasPipelineBindings(env), schemaReady=await hasPipelineSchema(env.DB);
   if(!bindingsReady||!schemaReady){
    const reason=!bindingsReady?"pipeline HTTPS URL or API/approval credentials are missing":"D1 pipeline bridge migration 0006 is not applied";
    await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.pipeline_blocked",reason,now).run();
    await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.pipeline_blocked",reason+"; task remains held and no execution was started.",now).run();
+   await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',last_error=?,next_attempt_at=?,updated_at=? WHERE task_id=?").bind(reason,new Date(Date.now()+15*60*1000).toISOString(),now,taskId).run();
+   await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.blocked",reason+"; scheduler will retry when the pipeline is configured.",now).run();
    return "Task saved to D1 but not sent to the existing planner\nD1 ID: "+taskId+"\nReason: "+reason+"\nExecution remains held in awaiting_provider. No task execution was started.";
   }
   const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(update.update_id),title:description.slice(0,200),objective:description});
@@ -102,6 +131,8 @@ async function makeReply(update,env){
   const runState=approvalStatus==="pending"?"awaiting_provider":approvalStatus==="approved"?"queued":"cancelled";
   await env.DB.prepare("UPDATE tasks SET status=?,pipeline_task_id=?,approval_id=?,pipeline_status=?,pipeline_synced_at=?,updated_at=? WHERE id=?").bind(taskStatus,pipelineTaskId,approvalId,approvalStatus,now,now,taskId).run();
   await env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id=?").bind(runState,now,taskId).run();
+  await env.DB.prepare("UPDATE orchestrator_jobs SET status='linked',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=?").bind(now,now,taskId).run();
+  await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.linked","Planner task linked; execution remains subject to owner approval.",now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.pipeline_linked","Linked to existing CloudPilot task "+pipelineTaskId+" with approval "+approvalId+" ("+approvalStatus+").",now).run();
   const runEvent=approvalStatus==="pending"?"run.waiting_approval":approvalStatus==="approved"?"run.queued":"run.cancelled";
   const runDetail=approvalStatus==="pending"?"Existing planner task "+pipelineTaskId+" is waiting for owner approval "+approvalId+".":approvalStatus==="approved"?"Existing planner task "+pipelineTaskId+" is already approved and queued.":"Existing planner task "+pipelineTaskId+" was rejected; execution is cancelled.";
@@ -212,6 +243,38 @@ export default {
   }
  },
  async scheduled(controller,env,ctx){
-  if(env.DB)ctx.waitUntil(env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",new Date(controller.scheduledTime).toISOString()).run());
+  if(!env.DB)return;
+  ctx.waitUntil((async()=>{
+   const now=new Date(controller.scheduledTime).toISOString();
+   await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
+   await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
+   if(!hasPipelineBindings(env)||!(await hasPipelineSchema(env.DB)))return;
+   const due=await env.DB.prepare("SELECT j.id,j.task_id,t.source_event_id,t.description FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE ((j.status IN ('pending','retry','blocked') AND j.next_attempt_at<=?) OR (j.status='leased' AND j.lease_until<=?)) AND j.attempt_count<j.max_attempts ORDER BY j.next_attempt_at LIMIT 5").bind(now,now).all();
+   for(const job of (due?.results||[])){
+    const lease=crypto.randomUUID(),leaseUntil=new Date(controller.scheduledTime+5*60*1000).toISOString();
+    const claimed=await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE id=? AND ((status IN ('pending','retry','blocked') AND next_attempt_at<=?) OR (status='leased' AND lease_until<=?))").bind(lease,leaseUntil,now,job.id,now,now).run();
+    if(Number(claimed?.meta?.changes||0)!==1)continue;
+    try{
+     const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(job.source_event_id),title:String(job.description).slice(0,200),objective:job.description});
+     const pipelineTaskId=handoff?.task?.id,approvalId=handoff?.approval?.id,approvalStatus=handoff?.approval?.status;
+     if(!UUID.test(String(pipelineTaskId||""))||!UUID.test(String(approvalId||""))||!["pending","approved","rejected"].includes(approvalStatus))throw new Error("Planner returned an invalid task or approval state");
+     const taskStatus=approvalStatus==="rejected"?"cancelled":"awaiting_provider";
+     const runState=approvalStatus==="pending"?"awaiting_provider":approvalStatus==="approved"?"queued":"cancelled";
+     await env.DB.prepare("UPDATE tasks SET status=?,pipeline_task_id=?,approval_id=?,pipeline_status=?,pipeline_synced_at=?,updated_at=? WHERE id=?").bind(taskStatus,pipelineTaskId,approvalId,approvalStatus,now,now,job.task_id).run();
+     await env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id=?").bind(runState,now,job.task_id).run();
+     await env.DB.prepare("UPDATE orchestrator_jobs SET status='linked',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=?,updated_at=? WHERE id=? AND lease_token=?").bind(now,now,job.id,lease).run();
+     await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.recovered","Recovered planner handoff; approval state: "+approvalStatus+".",now).run();
+     await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(job.task_id,"task.pipeline_linked","Recovered handoff to planner "+pipelineTaskId+" with approval "+approvalId+".",now).run();
+    }catch(error){
+     const message=String(error instanceof Error?error.message:error).slice(0,500);
+     const row=await env.DB.prepare("SELECT attempt_count,max_attempts FROM orchestrator_jobs WHERE id=? AND lease_token=?").bind(job.id,lease).first();
+     const exhausted=Number(row?.attempt_count||0)>=Number(row?.max_attempts||5);
+     const next=new Date(controller.scheduledTime+Math.min(60,5*2**Math.max(0,Number(row?.attempt_count||1)-1))*60*1000).toISOString();
+     await env.DB.prepare("UPDATE orchestrator_jobs SET status=?,lease_token=NULL,lease_until=NULL,last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND lease_token=?").bind(exhausted?"dead_letter":"retry",message,next,now,job.id,lease).run();
+     await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,exhausted?"orchestrator.dead_letter":"orchestrator.retry",message,now).run();
+    }
+   }
+   await env.DB.prepare("UPDATE orchestrator_jobs SET status='dead_letter',last_error=COALESCE(last_error,'Retry limit reached'),updated_at=? WHERE status IN ('pending','retry','blocked') AND attempt_count>=max_attempts").bind(now).run();
+  })());
  }
 };
