@@ -115,7 +115,7 @@ async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now
  if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Approval was concurrently changed or expired; no further state changes were applied."};
  return {ok:true,taskId:approval.task_id};
 }
-async function makeReply(update,env){
+export async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
