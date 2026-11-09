@@ -87,3 +87,32 @@ See [STAGING.md](STAGING.md) for the isolated staging procedure and acceptance g
 - Failed planner handoffs retry with bounded exponential backoff; exhausted jobs enter `dead_letter`. Expired leases can be reclaimed after Worker interruption.
 - The recovery scheduler only creates/links tasks in the existing planner. It does not execute tasks, approve work, call an AI provider, or bypass the separate approval credential.
 - D1 migration `0008_orchestrator_memory_recovery.sql` is additive. Apply and verify it in isolated staging before any production migration or deployment. Existing production Worker and D1 were not changed by this source commit.
+
+
+## Production D1 encrypted backup (GitHub Actions)
+
+The manual workflow `CloudPilot Production D1 Backup` exports the fixed production D1 database read-only, encrypts the SQL dump with AES-256-GCM (key derived using scrypt), records plaintext and ciphertext SHA-256 hashes, and uploads only the encrypted dump plus manifest as a private GitHub Actions artifact. Artifact retention is 30 days; this is a short-retention recovery copy, not permanent archival storage.
+
+### One-time GitHub setup
+
+In repository Settings → Environments → `cloudpilot-production`, configure:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token restricted to the production D1 database and D1 read/export permissions required by Wrangler. Do not use a Global API Key or broad account token.
+- `D1_BACKUP_ENCRYPTION_PASSPHRASE`: a randomly generated secret of at least 32 characters. Store it only as an environment secret. Keep an independently secured recovery copy outside GitHub; losing it makes encrypted artifacts unrecoverable.
+
+Keep required reviewers and the `main`-only deployment branch rule on this environment. The workflow does not create resources, run migrations, deploy a Worker, modify queues, or change Telegram webhooks. It runs only from `main` after the operator types `BACKUP` and passes the protected environment approval.
+
+### Run and verify
+
+1. Open Actions → **CloudPilot Production D1 Backup** → Run workflow on `main`; type `BACKUP`.
+2. Approve the protected `cloudpilot-production` environment when prompted.
+3. Confirm the run uploaded `cloudpilot-production-d1-backup-<run-id>` and inspect the manifest hashes.
+4. Download the artifact only to a trusted machine. Verify the encrypted SHA-256, decrypt with the protected passphrase using `node scripts/d1-backup-crypto.mjs decrypt production.sql.enc production.sql <plaintext-sha256-from-manifest>`, then verify the SQL file and record its schema/table/row-count inventory.
+5. **Do not import into production or the existing `cloudpilot-staging` database.** The isolated restore rehearsal requires a separately provisioned, empty disposable D1 database with a dedicated restore-only token and an independently protected restore passphrase. Confirm that the target database is within the Cloudflare Free quota before creating it. Restore into that empty target, compare schema and row counts with the dump manifest, then delete the disposable target after recording the result.
+
+### Limitations and status
+
+- GitHub Actions artifacts expire after 30 days and are subject to repository artifact storage limits. They are not a permanent backup tier and do not replace a durable off-site backup.
+- Artifact access is limited to repository users with Actions access, but encryption remains mandatory because artifacts contain production data.
+- The backup workflow is implemented; a live encrypted backup, checksum verification, and isolated restore have **not** yet been executed. Do not mark the backup/restore production gate complete until the restore rehearsal succeeds.
+- If GitHub artifact retention/storage is insufficient, do not enable Cloudflare R2 by adding a payment card. Pause and choose another explicitly approved no-cost storage destination.
