@@ -1,0 +1,29 @@
+name = "cloudpilot-edge"
+main = "src/index.mjs"
+compatibility_date = "2026-11-09"
+workers_dev = true
+
+# Provision these resources in the Cloudflare dashboard before deployment.
+# Replace the D1 database_id after creation; never commit credentials.
+[[d1_databases]]
+binding = "DB"
+database_name = "cloudpilot"
+database_id = "REPLACE_AFTER_D1_CREATION"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "cloudpilot-events"
+
+[[queues.consumers]]
+queue = "cloudpilot-events"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+dead_letter_queue = "cloudpilot-events-dlq"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+CLOUDPILOT_ENV = "production"
