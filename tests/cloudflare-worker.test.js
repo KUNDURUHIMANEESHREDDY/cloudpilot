@@ -56,6 +56,9 @@ function configuredEnv(db, overrides = {}) {
     TELEGRAM_BOT_TOKEN: BOT_TOKEN,
     TELEGRAM_OWNER_ID: OWNER_ID,
     TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    CLOUDPILOT_PIPELINE_URL: "https://pipeline.test",
+    CLOUDPILOT_PIPELINE_API_TOKEN: "test-api-token",
+    CLOUDPILOT_PIPELINE_APPROVAL_TOKEN: "test-approval-token",
     ...overrides,
   };
 }
@@ -260,13 +263,22 @@ test("queue consumer persists an owner update and sends a threaded reply through
 });
 
 
-test("owner /task command persists a task but does not claim execution", async () => {
+test("owner /task creates a durable D1 record and hands off to the existing planner behind owner approval", async () => {
   const { db, statements } = createDb();
   const update = telegramUpdate({ text: "/task Build a secure task scheduler" });
   const queued = queueMessage(update);
   const sent = [];
+  const requests = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), headers: init.headers, body: init.body });
+    if (String(url) === "https://pipeline.test/v1/telegram/tasks") {
+      return new Response(JSON.stringify({
+        task: { id: "11111111-1111-4111-8111-111111111111" },
+        approval: { id: "22222222-2222-4222-8222-222222222222", status: "pending" },
+        created: true
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    }
     sent.push(JSON.parse(init.body));
     return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), {
       status: 200,
@@ -279,17 +291,47 @@ test("owner /task command persists a task but does not claim execution", async (
     globalThis.fetch = originalFetch;
   }
   assert.equal(queued.acknowledged(), true);
-  assert.match(sent[0].text, /Task saved/);
-  assert.match(sent[0].text, /awaiting_provider/);
-  assert.match(sent[0].text, /Execution is paused/);
-  assert.ok(statements.some((item) =>
-    item.sql.includes("INSERT OR IGNORE INTO tasks") &&
-    item.values[4] === "Build a secure task scheduler"));
-  assert.ok(statements.some((item) =>
-    item.sql.includes("INSERT OR IGNORE INTO task_events") &&
-    item.values[1] === "task.accepted"));
-  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_runs") && item.values[2] === "awaiting_provider"));
+  assert.equal(requests[0].url, "https://pipeline.test/v1/telegram/tasks");
+  assert.equal(JSON.parse(requests[0].body).sourceEventId, "42");
+  assert.equal(JSON.parse(requests[0].body).objective, "Build a secure task scheduler");
+  assert.match(sent[0].text, /Task submitted to CloudPilot planner/);
+  assert.match(sent[0].text, /waiting_approval/);
+  assert.match(sent[0].text, /No task execution will begin until you explicitly approve/);
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.values[4] === "Build a secure task scheduler"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_events") && item.values[1] === "task.accepted"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status='waiting_approval'") && item.values[0] === "11111111-1111-4111-8111-111111111111"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state='waiting_approval'")));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.created"));
+});
+
+test("owner /approve forwards the separate approval credential and resumes the linked D1 ledger", async () => {
+  const { db, statements } = createDb();
+  const update = telegramUpdate({ text: "/approve 22222222-2222-4222-8222-222222222222 reviewed-and-approved" });
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://pipeline.test/v1/approvals/22222222-2222-4222-8222-222222222222/decision") {
+      assert.equal(init.headers["x-cloudpilot-approval-token"], "test-approval-token");
+      assert.equal(JSON.parse(init.body).decision, "approved");
+      return new Response(JSON.stringify({ approval: { id: "22222222-2222-4222-8222-222222222222", task_id: "11111111-1111-4111-8111-111111111111", status: "approved" } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 102 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /Task execution approved/);
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "queued"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "queued"));
 });
 
 test("queue consumer reports live event and scheduler state for /status", async () => {
