@@ -82,6 +82,8 @@ Do not apply migration `0008` to production or deploy the production Worker unti
 
 The current staging configuration uses `CLOUDPILOT_PLANNER_MODE=d1-native`. This supersedes the earlier transitional Node/PostgreSQL planner-bridge prerequisites above for the staging Worker only. Production remains on its existing runtime and is not changed by this path.
 
+The workflow now validates the dedicated staging bot credential with Telegram's read-only `getMe` method before installing dependencies, applying remote migrations, or deploying the staging Worker. An invalid/revoked token (including HTTP 401) stops before any staging D1 or Worker mutation; the token itself is never written to logs. The later `setWebhook` and `getWebhookInfo` steps still verify webhook registration after deployment.
+
 The current manual `CloudPilot Staging Deploy` workflow:
 
 1. Runs build, workforce, Cloudflare regression, dependency-audit and secret-scan gates.
