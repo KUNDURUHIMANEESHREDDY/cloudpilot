@@ -33,9 +33,10 @@ export async function createTaskPlan(env, { taskId, description }) {
 
   const now = new Date().toISOString();
   const runId = "run-" + taskId;
-  await env.DB.prepare(
-    "UPDATE task_runs SET state='running',attempt_count=attempt_count+1,started_at=?,updated_at=? WHERE id=? AND state='awaiting_provider' AND attempt_count<max_attempts"
-  ).bind(now, now, runId).run();
+  const claimed = await env.DB.prepare(
+    "UPDATE task_runs SET state='running',attempt_count=attempt_count+1,started_at=?,updated_at=? WHERE id=? AND state='awaiting_provider' AND attempt_count<max_attempts RETURNING id"
+  ).bind(now, now, runId).first();
+  if (!claimed) return { state: "already_claimed", reply: "Task " + taskId + " is already being processed or is no longer awaiting a provider. No duplicate inference was sent." };
 
   try {
     const completion = await completeNvidiaNim(env, {
