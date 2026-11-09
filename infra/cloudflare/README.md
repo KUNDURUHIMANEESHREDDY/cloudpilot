@@ -17,13 +17,12 @@ The Cloudflare API confirmed these resources on 2026-11-09: Worker `cloudpilot-e
 
 The account's billing/plan state has not been verified. Resource existence does not prove the ₹0/no-card requirement; do not claim that constraint is certified.
 
-1. Worker named `cloudpilot-edge`.
-2. D1 database named `cloudpilot`; replace the placeholder `database_id` in `wrangler.toml`.
-3. Queue named `cloudpilot-events`.
-4. Dead-letter queue named `cloudpilot-events-dlq`.
-5. Worker secrets: `TELEGRAM_WEBHOOK_SECRET` and (only when the Telegram bot API is called by a later implementation) `TELEGRAM_BOT_TOKEN`.
+Current configuration and bindings:
 
-The Worker config is intentionally not deployable until the real D1 ID and queues exist. Do not add a billing method or accept a paid upgrade.
+- `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
+- The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
+- The D1 migrations define the runtime event, reply-outbox, and heartbeat tables. The live database has those tables.
+- Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
 ## Local verification and deployment
 
