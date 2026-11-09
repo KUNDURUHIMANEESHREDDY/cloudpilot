@@ -17,13 +17,14 @@ The production workflow repeats the build, tests, dependency audit and secret sc
 
 Create/configure these GitHub Environments:
 
+### Repository variable
+- `CLOUDFLARE_STAGING_BASE_URL` (HTTPS base URL for the isolated staging Worker, without a trailing slash). It must be a repository-level variable because both the staging workflow and the production preflight consume it.
+
 ### `cloudpilot-staging`
 - Secret: `CLOUDFLARE_API_TOKEN` (scoped to staging Worker, D1 and queue resources only).
-- Variable: `CLOUDFLARE_STAGING_BASE_URL` (HTTPS base URL for the isolated staging Worker, without a trailing slash).
 
 ### `cloudpilot-production`
 - Secret: `CLOUDFLARE_API_TOKEN` (production-scoped token; do not reuse a broad account token).
-- Variable: `CLOUDFLARE_STAGING_BASE_URL` (same verified staging URL).
 - Variable: `CLOUDFLARE_PRODUCTION_BASE_URL` (HTTPS base URL for the production Worker, without a trailing slash).
 - Configure required reviewers / deployment protection rules. Do not allow self-approval if the GitHub plan/settings support that control.
 - Restrict deployment branches to `main`.
