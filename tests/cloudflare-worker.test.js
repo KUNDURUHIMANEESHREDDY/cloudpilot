@@ -334,6 +334,50 @@ test("owner /approve forwards the separate approval credential and resumes the l
   assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "queued"));
 });
 
+test("owner /reject forwards the decision and marks the D1 task ledger failed", async () => {
+  const { db, statements } = createDb();
+  const update = telegramUpdate({ text: "/reject 22222222-2222-4222-8222-222222222222 not-authorized" });
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://pipeline.test/v1/approvals/22222222-2222-4222-8222-222222222222/decision") {
+      assert.equal(init.headers["x-cloudpilot-approval-token"], "test-approval-token");
+      assert.equal(JSON.parse(init.body).decision, "rejected");
+      return new Response(JSON.stringify({ approval: { id: "22222222-2222-4222-8222-222222222222", task_id: "11111111-1111-4111-8111-111111111111", status: "rejected" } }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    }
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 103 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /Task execution rejected/);
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "failed"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "failed"));
+});
+
+test("missing pipeline credentials leave the D1 task held and never report a handoff", async () => {
+  const { db } = createDb();
+  const queued = queueMessage(telegramUpdate({ text: "/task Do not execute without approval" }));
+  const env = configuredEnv(db, { CLOUDPILOT_PIPELINE_API_TOKEN: "" });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("no external request should be sent without pipeline credentials"); };
+  try {
+    await assert.rejects(worker.queue({ messages: [queued.message] }, env), /pipeline is not configured/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), false);
+});
+
 test("queue consumer reports live event and scheduler state for /status", async () => {
   const { db } = createDb();
   const update = telegramUpdate({ text: "/status", threadId: null });
