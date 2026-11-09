@@ -11,8 +11,8 @@ const staging = readFileSync(resolve(cloudflareDir, "wrangler.staging.toml"), "u
 const production = readFileSync(resolve(cloudflareDir, "wrangler.toml"), "utf8");
 
 function scalar(config, key) {
-  const match = config.match(new RegExp("^" + key + "\\s*=\\s*\\"([^\\"]+)\\"\\s*$", "m"));
-  assert.ok(match, `missing TOML scalar: ${key}`);
+  const match = config.match(new RegExp("^" + key + "\\s*=\\s*\"([^\"]+)\"\\s*$", "m"));
+  assert.ok(match, "missing TOML scalar: " + key);
   return match[1];
 }
 
@@ -29,8 +29,8 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.ok(!staging.includes("35047d34-b8f4-4a2a-9321-fb5b5e48e409"), "staging must not bind the production D1 database");
   assert.ok(!staging.includes('queue = "cloudpilot-events"'), "staging must not publish to the production queue");
   assert.ok(!staging.includes('queue = "cloudpilot-events-dlq"'), "staging must not use the production dead-letter queue");
-  assert.doesNotMatch(staging, /^\\s*\\[ai\\]\\s*$/m, "staging must not configure an inference binding");
-  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\\s*=/, "staging secrets must be supplied out of band");
+  assert.doesNotMatch(staging, /^\s*\[ai\]\s*$/m, "staging must not configure an inference binding");
+  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");
   assert.match(staging, /Cloudflare Free.*owner-attested|owner-attested.*Cloudflare Free/i);
   assert.match(staging, /billing.*not.*API-verified|API-verified.*billing/i);
 });
@@ -45,7 +45,7 @@ test("production Worker remains bound only to its production D1 and queues", () 
 });
 
 test("staging migration directory contains the complete reviewed sequence", () => {
-  const files = readdirSync(migrationsDir).filter((name) => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+  const files = readdirSync(migrationsDir).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
   assert.deepEqual(files, [
     "0001_initial.sql",
     "0002_telegram_reply_outbox.sql",
