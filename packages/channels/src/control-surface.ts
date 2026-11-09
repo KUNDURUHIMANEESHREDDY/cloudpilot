@@ -14,6 +14,26 @@ interface ReportSummary { id: string; summary: string; created_at: string | Date
 
 const APPROVAL_ID = /^[0-9a-f-]{36}$/i;
 
+/**
+ * Plain HTTP is only acceptable when the control plane cannot be reached by the public
+ * internet: loopback, a private RFC1918 address, an IPv6 link-local/loopback address, or a
+ * single-label hostname with no dot (which cannot be a real public DNS name — it only
+ * resolves inside a private network such as a Docker Compose service name). Every other
+ * hostname must use HTTPS, because that request carries the owner's bearer token.
+ */
+export function allowsPlaintextControlPlane(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host === "::1" || host === "[::1]") return true;
+  if (/^127(?:\.\d{1,3}){3}$/.test(host)) return true;
+  if (/^10(?:\.\d{1,3}){3}$/.test(host)) return true;
+  if (/^192\.168(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (/^172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (/^169\.254(?:\.\d{1,3}){2}$/.test(host)) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
+  if (!host.includes(".")) return true;
+  return false;
+}
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value?.trim()) throw new Error(name + " is required");
@@ -35,8 +55,9 @@ export class ControlSurface {
   constructor(input: { controlPlaneUrl: string; apiToken: string; approvalToken: string }) {
     if (!input.apiToken.trim() || !input.approvalToken.trim()) throw new Error("Control-plane credentials are required");
     this.#baseUrl = new URL(input.controlPlaneUrl);
-    if (this.#baseUrl.protocol !== "https:" && !(this.#baseUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(this.#baseUrl.hostname))) {
-      throw new Error("Control-plane URL must use HTTPS or loopback HTTP");
+    if (this.#baseUrl.protocol !== "https:"
+      && !(this.#baseUrl.protocol === "http:" && allowsPlaintextControlPlane(this.#baseUrl.hostname))) {
+      throw new Error("Control-plane URL must use HTTPS, or HTTP to a host that is not reachable from the public internet (loopback, a private RFC1918 address, or a single-label hostname)");
     }
     this.#apiToken = input.apiToken;
     this.#approvalToken = input.approvalToken;

@@ -58,11 +58,41 @@ export class TelegramControlBot {
     await Promise.allSettled([this.#organization.close(),this.#pool.end()]);
   }
 
+  /**
+   * Telegram delivers updates by long polling OR by webhook, never both. This transport is
+   * long-polling by design (no public port, no domain, no certificate), so a webhook left
+   * behind by an earlier deployment is a real defect rather than an unknown configuration:
+   * Telegram answers every getUpdates with 409 Conflict and the owner silently receives
+   * nothing. Detect it, report it, and clear it before polling, and treat a repeated
+   * re-registration as a poll-loop failure rather than an infinite silent loop.
+   */
+  async #ensureLongPollingDelivery(): Promise<void> {
+    const info = await this.#api<{ ok: boolean; result?: { url?: string } }>("getWebhookInfo");
+    const url = info.result?.url ?? "";
+    if (!url) return;
+    process.stderr.write(JSON.stringify({
+      event: "telegram_webhook_removed_for_long_polling", url: url.slice(0, 200)
+    }) + "\n");
+    const cleared = await this.#api<{ ok: boolean }>("deleteWebhook", { method: "POST" });
+    if (!cleared.ok) throw new Error("Telegram refused to remove the existing webhook; long polling remains unavailable");
+    const after = await this.#api<{ ok: boolean; result?: { url?: string } }>("getWebhookInfo");
+    if (after.result?.url) throw new Error("Telegram still reports a webhook after deletion; another process is registering it");
+  }
+
+  async #api<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetch("https://api.telegram.org/bot" + this.#token + "/" + path, {
+      ...init, signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) throw new Error("Telegram API " + path + " returned HTTP " + response.status);
+    return await response.json() as T;
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     const lockClient = await this.#pool.connect();
     const lock = await lockClient.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(246813580) AS locked");
     if (!lock.rows[0]?.locked) { lockClient.release(); throw new Error("Another Telegram polling process already owns this bot token"); }
     try {
+    await this.#ensureLongPollingDelivery();
     let offset = await this.#getOffset();
     while (!signal.aborted) {
       try {
