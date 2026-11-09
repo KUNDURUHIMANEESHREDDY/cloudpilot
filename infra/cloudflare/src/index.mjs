@@ -42,7 +42,7 @@ async function makeReply(update,env){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
   const freeVerified=isNvidiaNimFreeEntitlementVerified(env);
-  return "NVIDIA NIM connection status\\nAPI key secret: "+(keyPresent?"present":"missing")+"\\nModel configuration: "+(modelPresent?"present":"missing")+"\\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\\nInference: "+(keyPresent&&modelPresent&&freeVerified?"configuration gate passed; live inference remains separately controlled":"LOCKED")+"\\n\\nThe API key value is never displayed. No test inference is sent by this command.";
+  return "NVIDIA NIM connection status\nAPI key secret: "+(keyPresent?"present":"missing")+"\nModel configuration: "+(modelPresent?"present":"missing")+"\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\nInference: "+(keyPresent&&modelPresent&&freeVerified?"configuration gate passed; live inference remains separately controlled":"LOCKED")+"\n\nThe API key value is never displayed. No test inference is sent by this command.";
  }
  if(command==="/provider")return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\nModel configured: "+(typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim()?"yes":"no")+"\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"marker present":"not verified")+"\nExecution gate: locked\nReason: live inference is not enabled until zero-cost eligibility and dispatch safety are verified. No paid fallback is configured.";
  if(command==="/task"){
@@ -61,10 +61,10 @@ async function makeReply(update,env){
   await env.DB.prepare("UPDATE task_runs SET state='waiting_approval',updated_at=? WHERE task_id=?").bind(now,taskId).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.pipeline_linked","Linked to existing CloudPilot task "+pipelineTaskId+"; execution is held for explicit owner approval "+approvalId+".",now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.waiting_approval","Existing planner task "+pipelineTaskId+" is waiting for owner approval "+approvalId+".",now).run();
-  return "Task submitted to CloudPilot planner\\nD1 ID: "+taskId+"\\nPlanner ID: "+pipelineTaskId+"\\nStatus: waiting_approval\\nApproval: "+approvalId+"\\n\\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.";
+  return "Task submitted to CloudPilot planner\nD1 ID: "+taskId+"\nPlanner ID: "+pipelineTaskId+"\nStatus: waiting_approval\nApproval: "+approvalId+"\n\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.";
  }
  if(command==="/approve"||command==="/reject"){
-  const parts=text.split(/\\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
+  const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
   const decision=command==="/approve"?"approved":"rejected",now=new Date().toISOString();
   const result=await pipelineRequest(env,"/v1/approvals/"+approvalId+"/decision","POST",{decision,reason},true);
@@ -73,13 +73,13 @@ async function makeReply(update,env){
   await env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id IN (SELECT id FROM tasks WHERE approval_id=?)").bind(nextState,now,approvalId).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT id,?,?,? FROM tasks WHERE approval_id=?").bind("task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT r.id,?,?,? FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.approval_id=?").bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
-  return "Task execution "+decision+"\\nApproval: "+approvalId+"\\nPlanner task: "+(result?.approval?.task_id||"recorded")+"\\n"+(decision==="approved"?"The existing task planner may now claim the task.":"The task has been stopped.");
+  return "Task execution "+decision+"\nApproval: "+approvalId+"\nPlanner task: "+(result?.approval?.task_id||"recorded")+"\n"+(decision==="approved"?"The existing task planner may now claim the task.":"The task has been stopped.");
  }
  if(command==="/approvals"){
   const result=await pipelineRequest(env,"/v1/approvals?limit=10");
   const rows=result?.approvals||[];
   if(!rows.length)return "No pending approvals.";
-  return "Pending approvals\\n\\n"+rows.map((a,i)=>(i+1)+". "+a.id+"\\nTask: "+(a.task_id||"unlinked")+"\\nExpires: "+a.expires_at).join("\\n\\n");
+  return "Pending approvals\n\n"+rows.map((a,i)=>(i+1)+". "+a.id+"\nTask: "+(a.task_id||"unlinked")+"\nExpires: "+a.expires_at).join("\n\n");
  }
  if(command==="/tasks"){
   const result=await env.DB.prepare("SELECT t.id,t.description,t.status,t.created_at,t.pipeline_task_id,t.approval_id,r.state AS run_state,r.attempt_count FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id ORDER BY t.created_at DESC LIMIT 10").all();
