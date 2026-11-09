@@ -23,6 +23,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "database_id"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
   assert.equal(scalar(staging, "migrations_dir"), "migrations");
   assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
+  assert.equal(scalar(staging, "CLOUDPILOT_PLANNER_MODE"), "d1-native");
 
   const queueNames = [
     ...staging.matchAll(/^queue = "([^"]+)"$/gm),
@@ -63,5 +64,6 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0006_pipeline_bridge.sql",
     "0007_task_lifecycle_states.sql",
     "0008_orchestrator_memory_recovery.sql",
+    "0009_d1_native_approvals.sql",
   ]);
 });
