@@ -123,11 +123,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
 
       - name: Install dedicated staging Telegram secrets on the staging Worker
-        run: |
-          $env:TELEGRAM_BOT_TOKEN | pnpm dlx wrangler@4 secret put TELEGRAM_BOT_TOKEN --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Failed to install the staging Telegram bot token." }
-          $env:TELEGRAM_WEBHOOK_SECRET | pnpm dlx wrangler@4 secret put TELEGRAM_WEBHOOK_SECRET --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Failed to install the staging Telegram webhook secret." }
+        run: node infra/cloudflare/scripts/install-staging-secrets.mjs
       - name: Verify staging health and readiness
         run: |
           $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
