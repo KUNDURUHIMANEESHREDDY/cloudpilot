@@ -77,14 +77,19 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
     && env.NVIDIA_NIM_PLANNING_ENABLED === "true";
   if (!modelEnabled) return fallbackPlan(cleanObjective);
   if (!isNvidiaNimFreeEntitlementVerified(env)) return fallbackPlan(cleanObjective, "Model planning is enabled by configuration but current zero-cost entitlement is not verified; inference was not attempted.");
-  const memory = memoryRows.slice(0, 20).map((item) =>
-    String(item.memory_key).slice(0, 80) + ": " + String(item.memory_value).slice(0, 500)
+  const memory = memoryRows.slice(0, 8).map((item) =>
+    String(item.memory_key).slice(0, 80) + ": " + String(item.memory_value).slice(0, 240)
   ).join("\n");
-  const input = JSON.stringify({
-    objective: cleanObjective,
+  const inputData = {
+    objective: cleanObjective.slice(0, 2400),
     owner_memory_reference_only: memory,
     constraints: ["Do not execute tools", "Do not bypass approval", "Return a valid JSON plan", "No production actions"],
-  });
+  };
+  // Keep JSON plus system prompt safely below the NVIDIA adapter's 8 KB input ceiling.
+  while (new TextEncoder().encode(JSON.stringify(inputData)).byteLength > 6500 && inputData.owner_memory_reference_only) {
+    inputData.owner_memory_reference_only = inputData.owner_memory_reference_only.slice(0, -200);
+  }
+  const input = JSON.stringify(inputData);
   try {
     const completion = await completeNvidiaNim(env, {
       systemPrompt: SYSTEM_PROMPT,
