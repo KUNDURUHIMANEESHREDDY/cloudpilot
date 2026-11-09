@@ -389,7 +389,7 @@ test("provider command reports the selected Workers AI model and fail-closed gat
     globalThis.fetch = originalFetch;
   }
   assert.match(sent[0].text, /cloudflare-workers-ai/);
-  assert.match(sent[0].text, /@cf\\/zai-org\\/glm-4\\.7-flash/);
+  assert.match(sent[0].text, /@cf\/zai-org\/glm-4\.7-flash/);
   assert.match(sent[0].text, /Execution gate: locked/);
   assert.match(sent[0].text, /No inference request has been sent/);
 });
