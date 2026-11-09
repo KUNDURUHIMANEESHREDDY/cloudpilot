@@ -21,6 +21,7 @@ const SYSTEM_PROMPT = [
   "You are CloudPilot's task planner. Return only one valid JSON object and no markdown.",
   "Create a minimal, verifiable execution plan for the supplied task.",
   "Use only the provided agent catalogue and each agent's declared capabilities.",
+  "Every step must request at least one capability from its selected agent; never emit an empty capabilities array.",
   "Never invent capabilities, credentials, repository permissions, or external side effects.",
   "Do not attempt to bypass approval policy; the ToolGateway independently enforces approvals.",
   "Return schema: {version:1,steps:[{id,agentId,objective,capabilities,risk,dependsOn}]}",
@@ -31,6 +32,7 @@ function isRisk(value: unknown): value is RiskLevel {
   return value === "low" || value === "medium" || value === "high" || value === "critical";
 }
 
+/** Validate planner output against the current agent catalogue and durable completion evidence. */
 export function validatePlan(
   taskId: string,
   value: unknown,
@@ -38,7 +40,9 @@ export function validatePlan(
   model: string,
   minimumRisk: RiskLevel = "low",
   department?: TaskDepartment,
-  catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE
+  catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE,
+  completedStepIds: ReadonlySet<string> = new Set<string>(),
+  planSource: "fresh" | "persisted" = "fresh"
 ): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
@@ -56,6 +60,12 @@ export function validatePlan(
     if (typeof step.objective !== "string" || !step.objective.trim() || step.objective.length > 4000) throw new Error("Plan step objective is invalid");
     if (!Array.isArray(step.capabilities) || !step.capabilities.every((item) => typeof item === "string")) throw new Error("Plan step capabilities must be a string array");
     const capabilities = step.capabilities as string[];
+    if (capabilities.length === 0) {
+      if (planSource === "fresh") throw new Error("Every fresh plan step must request at least one granted capability");
+      if (!completedStepIds.has(step.id)) {
+        throw new Error("Persisted plan step " + step.id + " has no capability grant and is incomplete; automatic re-planning is disabled. An operator must review the original task and create a replacement task with an explicitly granted plan.");
+      }
+    }
     if (capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan requested a capability outside agent grant: " + agent.id);
     if (!isRisk(step.risk)) throw new Error("Plan step risk classification is invalid");
     const riskRank: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2, critical: 3 };
@@ -83,12 +93,14 @@ export function validatePlan(
   return { version: 1, taskId, steps, provider, model, createdAt: new Date().toISOString() };
 }
 
+/** Normalize static and dynamically refreshed agent catalogue inputs. */
 function fixedSource(source: AgentCatalogueSource): (() => Promise<readonly import("../../contracts/src/index.js").AgentDefinition[]>) | AgentCatalogue {
   if (typeof source === "function") return source;
   if (Array.isArray(source)) return buildAgentCatalogue(source);
   return source as AgentCatalogue;
 }
 
+/** Build and validate bounded task plans using only currently configured agents. */
 export class AgentPlanner {
   readonly #providers: ProviderRouter;
   readonly #model: string;
@@ -105,6 +117,7 @@ export class AgentPlanner {
     return this.#source;
   }
 
+  /** Request a plan, retrying validation failures once with bounded corrective context. */
   async plan(task: PlanningTask): Promise<ExecutionPlan> {
     const catalogue = await this.#catalogue();
     const candidates = catalogue.list(task.department).map((agent) => ({
@@ -113,16 +126,35 @@ export class AgentPlanner {
       systemPrompt: agent.systemPrompt
     }));
     if (candidates.length === 0) throw new Error("No real executors are configured for department " + task.department);
-    const response = await this.#providers.complete({
-      model: this.#model,
-      systemPrompt: SYSTEM_PROMPT,
-      input: JSON.stringify({ task, availableAgents: candidates }),
-      maxOutputTokens: 3000,
-      estimatedCostInr: 0
-    });
-    let parsed: unknown;
-    try { parsed = JSON.parse(response.output); }
-    catch { throw new Error("Planner returned invalid JSON; task was not dispatched"); }
-    return validatePlan(task.id, parsed, response.provider, response.model, task.risk, task.department, catalogue);
+
+    let correction: { previousOutput: string; validationError: string } | undefined;
+    let lastValidationError: Error | undefined;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const response = await this.#providers.complete({
+        model: this.#model,
+        systemPrompt: SYSTEM_PROMPT,
+        input: JSON.stringify({ task, availableAgents: candidates, ...(correction ? { correction } : {}) }),
+        maxOutputTokens: 3000,
+        estimatedCostInr: 0
+      });
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(response.output);
+      } catch {
+        lastValidationError = new Error("Planner returned invalid JSON");
+        correction = { previousOutput: response.output.slice(0, 12_000), validationError: lastValidationError.message };
+        continue;
+      }
+
+      try {
+        return validatePlan(task.id, parsed, response.provider, response.model, task.risk, task.department, catalogue);
+      } catch (error) {
+        lastValidationError = error instanceof Error ? error : new Error("Planner output failed validation");
+        correction = { previousOutput: response.output.slice(0, 12_000), validationError: lastValidationError.message };
+      }
+    }
+
+    throw new Error("Planner output failed validation after 2 attempts: " + (lastValidationError?.message ?? "unknown validation error"));
   }
 }
