@@ -2,6 +2,7 @@ name = "cloudpilot-edge"
 main = "src/index.mjs"
 compatibility_date = "2026-11-09"
 workers_dev = true
+preview_urls = true
 
 # Cloudflare resources provisioned for CloudPilot. No credentials are stored here.
 [[d1_databases]]
@@ -27,6 +28,9 @@ crons = ["*/15 * * * *"]
 [vars]
 CLOUDPILOT_ENV = "production"
 TELEGRAM_OWNER_ID = "8593447241"
+NVIDIA_NIM_MODEL = "stepfun-ai/step-5-preview"
+NVIDIA_NIM_EXECUTION_ENABLED = "false"
+NVIDIA_NIM_TIMEOUT_MS = "15000"
 
 [ai]
 binding = "AI"

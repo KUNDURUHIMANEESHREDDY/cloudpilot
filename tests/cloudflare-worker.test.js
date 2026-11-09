@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 7, outboxStatus = "pending" } = {}) {
+function createDb({ tableCount = 9, outboxStatus = "pending" } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -157,6 +157,26 @@ test("Telegram webhook rejects missing owner-response bindings as not configured
   assert.equal(response.status, 503);
 });
 
+test("public version preview refuses Telegram webhook ingestion", async () => {
+  const { db } = createDb();
+  let enqueued = false;
+  const env = configuredEnv(db, {
+    CLOUDPILOT_ENV: "preview",
+    EVENTS: { send: async () => { enqueued = true; } },
+  });
+  const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({ update_id: 1 }),
+  }), env);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "preview_webhook_disabled" });
+  assert.equal(enqueued, false);
+});
+
 test("Telegram webhook rejects an invalid secret when all bindings are configured", async () => {
   const { db } = createDb();
   let enqueued = false;
@@ -250,7 +270,7 @@ test("queue consumer persists an owner update and sends a threaded reply through
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, OWNER_ID);
   assert.equal(sent[0].message_thread_id, 7);
-  assert.match(sent[0].text, /AI orchestration is not yet connected/);
+  assert.match(sent[0].text, /AI orchestration: connected in draft-planning mode/);
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT OR IGNORE INTO inbound_events") && item.values[1] === "42"));
   assert.ok(statements.some((item) =>
@@ -281,7 +301,7 @@ test("owner /task command persists a task but does not claim execution", async (
   assert.equal(queued.acknowledged(), true);
   assert.match(sent[0].text, /Task saved/);
   assert.match(sent[0].text, /awaiting_provider/);
-  assert.match(sent[0].text, /Execution is paused/);
+  assert.match(sent[0].text, /AI planning is connected but paused/);
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT OR IGNORE INTO tasks") &&
     item.values[4] === "Build a secure task scheduler"));
@@ -314,7 +334,7 @@ test("queue consumer reports live event and scheduler state for /status", async 
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Telegram updates stored: 5/);
   assert.match(sent[0].text, /Scheduler heartbeat: 2026-11-09T05:45:29.175Z/);
-  assert.match(sent[0].text, /AI orchestration: not yet connected/);
+  assert.match(sent[0].text, /AI orchestration: connected in draft-planning mode/);
 });
 
 test("queue consumer stores but does not reply to a non-owner message", async () => {
@@ -390,9 +410,9 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   }
   assert.match(sent[0].text, /Provider: NVIDIA NIM/);
   assert.match(sent[0].text, /API key secret: missing/);
-  assert.match(sent[0].text, /Model configured: no/);
+  assert.match(sent[0].text, /Model: not configured/);
   assert.match(sent[0].text, /Zero-cost verification: not verified/);
-  assert.match(sent[0].text, /Execution gate: locked/);
+  assert.match(sent[0].text, /Planning gate: LOCKED/);
   assert.match(sent[0].text, /No paid fallback is configured/);
 });
 
@@ -424,6 +444,6 @@ test("owner /nvidia_status reports secret presence without revealing its value o
   assert.match(sent[0].text, /API key secret: present/);
   assert.match(sent[0].text, /Model configuration: present/);
   assert.match(sent[0].text, /Zero-cost eligibility: not verified/);
-  assert.match(sent[0].text, /Inference: LOCKED/);
+  assert.match(sent[0].text, /Planning gate: LOCKED/);
   assert.doesNotMatch(sent[0].text, new RegExp(secret));
 });
