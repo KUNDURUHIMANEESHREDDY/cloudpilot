@@ -15,62 +15,68 @@ The production workflow repeats the build, tests, dependency audit and secret sc
 
 ## Required GitHub configuration
 
-Create/configure these GitHub Environments:
-
 ### `cloudpilot-staging`
-- Secret: `CLOUDFLARE_API_TOKEN` (scoped to staging Worker, D1 and queue resources only).
-- Staging URL is fixed to `https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev`.
+- Secret: `CLOUDFLARE_API_TOKEN`, scoped to staging Worker, D1 and queue resources only.
+- Staging URL: `https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev`.
 
 ### `cloudpilot-production`
-- Secret: `CLOUDFLARE_API_TOKEN` (production-scoped token; do not reuse a broad account token).
-- Production URL is fixed to `https://cloudpilot-edge.himaneeshreddyk.workers.dev`.
-- Configure required reviewers / deployment protection rules. Do not allow self-approval if the GitHub plan/settings support that control.
-- Restrict deployment branches to `main`.
+- Secret: `CLOUDFLARE_API_TOKEN`, production-scoped; do not reuse a broad account token.
+- Production URL: `https://cloudpilot-edge.himaneeshreddyk.workers.dev`.
+- Configure required reviewers / deployment protection rules and restrict deployment branches to `main`.
 
-The workflow file cannot create GitHub Environment protection rules or secrets. Production remains blocked until the environment is configured.
+The workflow cannot create GitHub Environment protection rules or secrets. Production remains blocked until the environment is configured.
 
 ## Release procedure
 
 1. Merge the workforce hardening PR after its checks pass.
 2. Merge the release-gate PR after its checks pass.
-3. Deploy staging manually and verify migrations, Telegram task intake, approval gates, job recovery and the live `/ready` endpoint.
-4. Verify the production environment's required reviewers and secrets.
+3. Deploy staging manually and verify migrations, Telegram task intake, approval gates, job recovery and live readiness.
+4. Verify production environment reviewers and secrets.
 5. Run **CloudPilot Production Deploy** from `main`; type `DEPLOY`.
-6. The workflow reruns all CI/security gates and checks staging health/readiness.
-7. GitHub then pauses at the protected `cloudpilot-production` environment for human approval.
-8. After approval only, production D1 migrations and Worker deployment run; health/readiness are checked again.
+6. The workflow reruns CI/security gates and checks staging health/readiness.
+7. GitHub pauses at the protected `cloudpilot-production` environment for human approval.
+8. Only after approval do production D1 migrations and Worker deployment run; health/readiness are checked again.
 
-Any failed gate stops the workflow. No production deployment is run by push, PR merge, or staging deployment.
+Any failed gate stops the workflow. No production deployment is run by push, PR merge or staging deployment.
 
 ## Safety invariants
 
 - Cloudflare Free / ₹0 spend ceiling remains mandatory; no paid service is provisioned by these workflows.
-- NVIDIA inference stays fail-closed: `NVIDIA_NIM_EXECUTION_ENABLED=false` and no free-tier verification timestamp is configured. This release pipeline does not enable inference or configure a paid fallback.
+- NVIDIA inference stays fail-closed: `NVIDIA_NIM_EXECUTION_ENABLED=false` and no free-tier verification timestamp is configured. No paid fallback is configured.
 - Production Worker is not touched by CI or staging deployment.
-- A production deploy requires both typed dispatch confirmation and GitHub Environment approval.
-- A post-deploy readiness failure is a release incident; use the existing Cloudflare Worker rollback procedure and investigate before retrying.
+- Production deploy requires typed dispatch confirmation and GitHub Environment approval.
+- A post-deploy readiness failure is a release incident; use the reviewed rollback procedure and investigate before retrying.
 
-## Limits
+## Live staging result — 2026-11-09
 
-The automated secret scan is a guardrail, not a substitute for a dedicated secret scanner or Cloudflare secret inventory review. Dependency audit needs registry access. Staging readiness must represent the full runtime integration and not a synthetic health response. Database backups/restore and a rollback rehearsal remain explicit operational acceptance items.
+The first credentialed staging deployment completed its build, workforce, security and regression gates, applied all eight D1 migrations, and deployed the isolated staging Worker. The deployment evidence is [GitHub Actions run #42638806867](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42638806867), attempt 2.
 
-## Live release blockers verified on 2026-11-09
+Verified from that run:
+- `CLOUDFLARE_API_TOKEN` was available to the `cloudpilot-staging` environment; the staging preflight passed.
+- All migrations `0001` through `0008` applied to D1 database `cloudpilot-staging` (ID `2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`).
+- Worker `cloudpilot-edge-staging` deployed successfully as version `19112bf2-8b25-4655-a5b8-83421abbeb17`.
+- Cloudflare confirmed the staging queue producer and consumer bindings.
+- `/health` passed. `/ready` returned HTTP 503 with a generic not-ready response; the deployment correctly failed closed. No production resource was changed.
 
-The source-level gates are merged and CI is green, but the live Cloudflare runtime is not production-ready:
+### Remaining staging blockers
 
-- The `cloudpilot-edge-staging` Worker does not exist yet. The staging D1 database contains no application migrations, and the staging queues have no Worker producer or consumer.
-- The first staging workflow preflight stopped before any migration or deployment because `CLOUDFLARE_API_TOKEN` is not configured in the `cloudpilot-staging` GitHub Environment. Add it there; never paste the token into chat or commit it.
-- Production D1 is missing the `agent_memory`, `task_memory`, `orchestrator_jobs` and `orchestrator_events` tables and the Telegram planner bridge columns. The production Worker also has no `CLOUDPILOT_PIPELINE_URL`, `CLOUDPILOT_PIPELINE_API_TOKEN` or `CLOUDPILOT_PIPELINE_APPROVAL_TOKEN` binding, so `/ready` cannot pass.
-- The Node control plane's HTTPS endpoint and PostgreSQL-backed readiness have not been verified. A Cloudflare edge Worker is not a substitute for the long-running Node control plane, persistent PostgreSQL, worker and scheduler.
-- The live Worker metadata currently reports `CLOUDPILOT_ENV=preview` and `NVIDIA_NIM_EXECUTION_ENABLED=true`. The NIM adapter still rejects inference because `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` is absent. The production Wrangler config now explicitly sets `NVIDIA_NIM_EXECUTION_ENABLED=false` for the next approved deployment; no inference activation is authorized.
-- A Telegram bot token was exposed in an earlier chat message, and the connected AppDeploy Telegram diagnostic currently reports `Unauthorized`. Revoke/rotate that bot token through BotFather and update the Cloudflare secret before enabling Telegram traffic. Use a separate staging bot for staging acceptance.
-- Cloudflare billing-plan eligibility has not been independently verified through the connected account API. Do not claim the ₹0/no-card condition is certified until checked in the dashboard.
+The current Worker implementation's `/ready` gate requires:
+1. Staging-only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated staging bot.
+2. A reachable HTTPS control-plane URL with healthy PostgreSQL schema readiness.
+3. Separate staging `CLOUDPILOT_PIPELINE_API_TOKEN` and `CLOUDPILOT_PIPELINE_APPROVAL_TOKEN` credentials.
+4. The already-applied D1 bridge schema and all required tables.
 
-### Required before staging can pass
+Do not use the exposed/old production Telegram bot token for staging. Rotate it through BotFather before production Telegram traffic is re-enabled. Do not reuse production pipeline credentials in staging.
 
-1. Add a least-privilege Cloudflare API token as the `CLOUDFLARE_API_TOKEN` secret in the `cloudpilot-staging` GitHub Environment. Required account permissions cover Worker script deployment, D1 migration and Queue configuration.
-2. Provision and verify the HTTPS Node control-plane service with persistent PostgreSQL; configure the staging pipeline URL and separate API/approval credentials without reusing production secrets.
-3. Configure a dedicated staging Telegram bot and its token/webhook secret. Do not point the production bot webhook at staging.
-4. Re-run **CloudPilot Staging Deploy** manually. Require successful migration, deployment, `/health`, `/ready`, task intake, approval/rejection, queue retry and persisted recovery tests.
+The longer-term Cloudflare-native D1 planner is specified in ADR-0006; it must pass parity tests for task creation, approvals, idempotency, retries, recovery and audit semantics before replacing the transitional Node/PostgreSQL bridge. Do not bypass the existing readiness gate by making it report success without these dependencies.
 
-Production remains blocked until those staging checks pass, the production Telegram credential is rotated, the production environment has its own scoped Cloudflare token and required reviewers, and the live billing plan is confirmed.
+## Remaining production blockers
+
+- Staging integration acceptance is incomplete: task intake, approve/reject, queue retry, persisted recovery and dedicated staging Telegram webhook have not been demonstrated live.
+- Production D1 migration and Worker deployment have not been performed. Production runtime still requires its own verified readiness and configuration.
+- Production Telegram credential must be rotated and stored securely.
+- Production environment must have its own scoped Cloudflare token and required reviewers.
+- Cloudflare Free/no-card eligibility and current quota headroom must be verified in the dashboard; the API connection cannot independently attest billing state.
+- Backup/restore and rollback rehearsal remain mandatory.
+
+Production remains blocked until every staging and production requirement above is satisfied. NVIDIA inference remains disabled until its zero-cost entitlement is independently verified.
