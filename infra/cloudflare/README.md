@@ -1,13 +1,13 @@
 # CloudPilot Cloudflare edge runtime
 
-**Status: Cloudflare resources provisioned and Worker deployed; the narrow Telegram/scheduler slice is partially runtime-verified as of 2026-11-09 11:17 IST.** This is not a completed migration or an AI-agent runtime.
+**Status: Cloudflare Worker task-inbox slice deployed on 2026-11-09.** D1 task tables are applied and the new Worker version has 100% traffic. Telegram command acceptance has not yet been externally smoke-tested. This is not a completed migration or an AI-agent runtime.
 
 ## What this slice provides
 
 - `GET /health`: non-sensitive liveness response.
-- `GET /ready`: source-level readiness check for required bindings and all five D1 runtime tables; returns only ready/not-ready without exposing configuration details. This route is committed to GitHub source but is not in the currently deployed Worker until a separately authorized deployment.\n- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
+- `GET /ready`: readiness check for required bindings and all five D1 runtime tables; returns only ready/not-ready without exposing configuration details.\n- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
 - `POST /telegram/webhook`: validates Telegram's webhook secret header and refuses ingestion when any owner-reply binding is missing, then queues a validated update.
-- Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified replies through a D1 outbox. The task-inbox commands exist in source only until the new migration and Worker deployment are separately applied.
+- Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified replies through a D1 outbox. It also persists owner `/task` requests and returns their held status.
 - Cron trigger: writes a scheduler heartbeat only; it does not claim to run autonomous agents.
 
 No bot token, GitHub credentials, source records, or secret values belong in this directory or Git history.
@@ -22,7 +22,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
-- The first two D1 migrations define the runtime event, reply-outbox, and heartbeat tables. The live database has those tables. A third migration (`0003_task_inbox.sql`) now defines durable task and task-event tables in GitHub source; it has **not** been applied to the live D1 database.
+- The first two migrations define event, reply-outbox, and heartbeat tables. Migration `0003_task_inbox.sql` adds durable task and task-event tables. All five required tables were confirmed in the live D1 database after applying the additive migration.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
 ## Local verification and deployment
@@ -46,9 +46,9 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The currently deployed Worker still runs the prior limited command set. The new `/ready`, `/task`, and `/tasks` source changes and task-inbox migration are not deployed/applied. Even after deployment, tasks remain `awaiting_provider`; this is durable intake, not AI execution.
+- The new Worker version is deployed at 100% traffic. Its version ID is `a1197f1f-31c0-4b3d-bd9a-50a720897dd1`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. `/ready` and Telegram `/task` command have not yet been externally smoke-tested. Tasks remain `awaiting_provider`; this is durable intake, not AI execution.
 - The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
-- Before the task-inbox change can run, review and apply migration `0003_task_inbox.sql`, deploy the Worker in a separately authorized step, and run the updated tests. Then add bounded orchestration, deduplication, approval checks, usage caps, and dead-letter replay before enabling autonomous execution.
+- The task inbox is now deployed. The updated Node test suite has not been executed in this environment. Next, run the repository tests and perform a Telegram `/task` then `/tasks` smoke test. Add bounded orchestration, deduplication, approval checks, usage caps, and dead-letter replay before enabling autonomous execution.
