@@ -52,3 +52,50 @@ test("NVIDIA task planning requires API key and model configuration", () => {
     NVIDIA_NIM_API_KEY: "test-key",
   }), false);
 });
+
+test("duplicate Telegram delivery replays the persisted draft without another provider request", async () => {
+  let providerCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    providerCalls += 1;
+    throw new Error("a persisted plan must be replayed without inference");
+  };
+  try {
+    const storedPlan = {
+      version: 1,
+      kind: "draft_execution_plan",
+      requiresApproval: true,
+      content: "1. Inspect the repository\n2. Propose a bounded change",
+      provider: "nvidia-nim",
+      model: "stg/nvidia/nemotron-3.5-bolt-e4b",
+    };
+    const env = {
+      NVIDIA_NIM_API_KEY: "test-key",
+      NVIDIA_NIM_MODEL: "stg/nvidia/nemotron-3.5-bolt-e4b",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_EXECUTION_ENABLED: "true",
+      DB: {
+        prepare(sql) {
+          assert.match(sql, /^SELECT id, plan_json FROM execution_plans/);
+          return {
+            bind(taskId) {
+              assert.equal(taskId, "tg-42");
+              return {
+                first: async () => ({ id: "plan-tg-42", plan_json: JSON.stringify(storedPlan) }),
+              };
+            },
+          };
+        },
+      },
+    };
+
+    const result = await createTaskPlan(env, { taskId: "tg-42", description: "inspect the repo" });
+    assert.equal(result.state, "succeeded");
+    assert.match(result.reply, /Plan ID: plan-tg-42/);
+    assert.match(result.reply, /Inspect the repository/);
+    assert.match(result.reply, /Approval required/);
+    assert.equal(providerCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
