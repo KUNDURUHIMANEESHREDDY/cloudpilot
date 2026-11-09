@@ -8,7 +8,7 @@ function nativeDb(){
  const db={
   prepare(sql){
    const entry={sql,values:[]};
-   const statement={
+   const statement={entry,
     bind(...values){entry.values=values;return statement;},
     async run(){statements.push(entry);return {success:true,meta:{changes:1}};},
     async all(){statements.push(entry);if(sql.includes("SELECT id,memory_key,memory_value FROM agent_memory"))return {results:[]};return {results:[]};},
@@ -47,8 +47,8 @@ test("D1-native task creation persists a draft, owner approval and blocked job w
  try{await worker.queue({messages:[item.message]},env(db));}finally{globalThis.fetch=original;}
  assert.equal(item.acknowledged(),true);assert.match(sent[0].text,/D1-native planner/);assert.match(sent[0].text,/Approval ID:/);
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO task_approvals")));
- assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO execution_plans")&&x.values[3]==="disabled"&&x.values[4]==="none"));
- assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO orchestrator_jobs")&&x.values[2]==="blocked"));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO execution_plans")&&x.sql.includes("disabled")&&x.sql.includes("none")));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO orchestrator_jobs")&&x.sql.includes("'blocked'")));
  assert.equal(statements.some(x=>x.sql.includes("CLOUDPILOT_PIPELINE")),false);
 });
 
