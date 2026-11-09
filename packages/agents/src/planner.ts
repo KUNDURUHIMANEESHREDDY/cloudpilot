@@ -41,7 +41,8 @@ export function validatePlan(
   minimumRisk: RiskLevel = "low",
   department?: TaskDepartment,
   catalogue: AgentCatalogue = STATIC_AGENT_CATALOGUE,
-  completedStepIds: ReadonlySet<string> = new Set<string>()
+  completedStepIds: ReadonlySet<string> = new Set<string>(),
+  planSource: "fresh" | "persisted" = "fresh"
 ): ExecutionPlan {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Planner output must be a JSON object");
   const raw = value as Record<string, unknown>;
@@ -59,8 +60,11 @@ export function validatePlan(
     if (typeof step.objective !== "string" || !step.objective.trim() || step.objective.length > 4000) throw new Error("Plan step objective is invalid");
     if (!Array.isArray(step.capabilities) || !step.capabilities.every((item) => typeof item === "string")) throw new Error("Plan step capabilities must be a string array");
     const capabilities = step.capabilities as string[];
-    if (capabilities.length === 0 && !completedStepIds.has(step.id)) {
-      throw new Error("Persisted plan step " + step.id + " has no capability grant and is incomplete; automatic re-planning is disabled. An operator must review the original task and create a replacement task with an explicitly granted plan.");
+    if (capabilities.length === 0) {
+      if (planSource === "fresh") throw new Error("Every fresh plan step must request at least one granted capability");
+      if (!completedStepIds.has(step.id)) {
+        throw new Error("Persisted plan step " + step.id + " has no capability grant and is incomplete; automatic re-planning is disabled. An operator must review the original task and create a replacement task with an explicitly granted plan.");
+      }
     }
     if (capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan requested a capability outside agent grant: " + agent.id);
     if (!isRisk(step.risk)) throw new Error("Plan step risk classification is invalid");
