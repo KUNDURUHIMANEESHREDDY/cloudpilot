@@ -151,7 +151,7 @@ async function makeReply(update,env){
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
   return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
    "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
-   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; this scheduler only links tasks to the existing planner.";
+   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; "+(isD1NativePlanner(env)?"D1-native approval ledger; inference disabled and no execution dispatch.":"legacy planner bridge; no task can run before owner approval.")+"";
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
