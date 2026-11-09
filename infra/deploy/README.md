@@ -1,3 +1,5 @@
+> **Compatibility warning — this VM runbook does not meet the current no-card requirement.** The Oracle Cloud and Google Cloud paths below require payment-card or billing-account verification. Do not follow them for the current migration. The claimed always-free VM availability, capacity, and eligibility must not be treated as verified for this user. The old VM topology also conflicts with the current Cloudflare-first direction. See [the active no-card migration plan](../../docs/CLOUDFLARE-MIGRATION.md). Keep the current AppDeploy source online; no verified AppDeploy data dump or restore has been completed.
+
 # Free, always-on deployment runbook
 
 This runbook deploys the **complete** CloudPilot organization — control plane and dashboard,
