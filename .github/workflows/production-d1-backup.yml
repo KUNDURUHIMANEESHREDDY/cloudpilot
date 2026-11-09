@@ -19,12 +19,12 @@ concurrency:
 jobs:
   backup:
     if: github.ref == 'refs/heads/main' && inputs.confirm_backup == 'BACKUP'
-    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    runs-on: ubuntu-latest
     environment: cloudpilot-production
     timeout-minutes: 30
     defaults:
       run:
-        shell: powershell -ExecutionPolicy Bypass -File {0}
+        shell: pwsh
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
