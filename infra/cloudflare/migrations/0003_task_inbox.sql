@@ -23,3 +23,6 @@ CREATE TABLE IF NOT EXISTS task_events (
 
 CREATE INDEX IF NOT EXISTS idx_task_events_task_created
   ON task_events(task_id, created_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_events_task_type
+  ON task_events(task_id, event_type);
