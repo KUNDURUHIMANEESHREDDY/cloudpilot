@@ -1,11 +1,11 @@
 # CloudPilot Cloudflare edge runtime
 
-**Status: Cloudflare Worker task-inbox slice deployed on 2026-11-09.** D1 task tables are applied and the new Worker version has 100% traffic. Telegram command acceptance has not yet been externally smoke-tested. This is not a completed migration or an AI-agent runtime.
+**Status: Cloudflare Worker task-inbox slice deployed on 2026-11-09.** D1 task tables are applied and the new Worker version has 100% traffic. Telegram `/task` and `/tasks` commands were externally smoke-tested successfully on 2026-11-09. This is not a completed migration or an AI-agent runtime.
 
 ## What this slice provides
 
 - `GET /health`: non-sensitive liveness response.
-- `GET /ready`: readiness check for required bindings and all five D1 runtime tables; returns only ready/not-ready without exposing configuration details.\n- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
+- `GET /ready`: readiness check for required bindings and all seven D1 runtime tables; returns only ready/not-ready without exposing configuration details.\n- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
 - `POST /telegram/webhook`: validates Telegram's webhook secret header and refuses ingestion when any owner-reply binding is missing, then queues a validated update.
 - Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified replies through a D1 outbox. It also persists owner `/task` requests and returns their held status.
 - Cron trigger: writes a scheduler heartbeat only; it does not claim to run autonomous agents.
@@ -51,4 +51,4 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
-- The task inbox is now deployed. The updated Node test suite has not been executed in this environment. Next, run the repository tests and perform a Telegram `/task` then `/tasks` smoke test. Add bounded orchestration, deduplication, approval checks, usage caps, and dead-letter replay before enabling autonomous execution.
+- The task inbox and durable task-run ledger are deployed. Telegram `/task` and `/tasks` were externally smoke-tested successfully. The updated Node test suite has not been executed in this environment. Task runs remain `awaiting_provider`; no execution consumer is enabled. Before enabling execution, add bounded orchestration, deduplication, approval checks, usage caps, and dead-letter replay.
