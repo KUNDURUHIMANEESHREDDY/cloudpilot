@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 7, outboxStatus = "pending", taskColumnCount = 4 } = {}) {
+function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount = 4 } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -395,6 +395,40 @@ test("owner /task creates a durable D1 record and hands off to the existing plan
   assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "awaiting_provider" && item.values[3] === "pending"));
   assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "awaiting_provider"));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.created"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO orchestrator_jobs") && item.values[1] === "tg-42"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO orchestrator_events") && item.values[2] === "orchestrator.accepted"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_memory")));
+});
+
+test("owner /remember stores owner-scoped durable memory without exposing it in the reply", async () => {
+  const { db, statements } = createDb();
+  const queued = queueMessage(telegramUpdate({ text: "/remember deployment.region Bengaluru" }));
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 120 } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try { await worker.queue({ messages: [queued.message] }, configuredEnv(db)); }
+  finally { globalThis.fetch = originalFetch; }
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /Saved durable memory: deployment.region/);
+  assert.ok(statements.some((item) => item.sql.includes("INSERT INTO agent_memory") && item.values[1] === OWNER_ID && item.values[2] === "deployment.region" && item.values[3] === "Bengaluru"));
+});
+
+test("owner /forget deletes only the requesting owner's selected memory key", async () => {
+  const { db, statements } = createDb();
+  const queued = queueMessage(telegramUpdate({ text: "/forget deployment.region" }));
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 121 } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try { await worker.queue({ messages: [queued.message] }, configuredEnv(db)); }
+  finally { globalThis.fetch = originalFetch; }
+  assert.equal(queued.acknowledged(), true);
+  assert.ok(statements.some((item) => item.sql.includes("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?") && item.values[0] === OWNER_ID && item.values[1] === "deployment.region"));
 });
 
 test("owner /approve forwards the separate approval credential and resumes the linked D1 ledger", async () => {
