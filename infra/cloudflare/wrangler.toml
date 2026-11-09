@@ -26,3 +26,4 @@ crons = ["*/15 * * * *"]
 
 [vars]
 CLOUDPILOT_ENV = "production"
+TELEGRAM_OWNER_ID = "8593447241"
