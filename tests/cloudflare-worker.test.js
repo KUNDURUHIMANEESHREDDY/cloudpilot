@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 7, outboxStatus = "pending" } = {}) {
+function createDb({ tableCount = 7, outboxStatus = "pending", taskColumnCount = 4 } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -17,11 +17,22 @@ function createDb({ tableCount = 7, outboxStatus = "pending" } = {}) {
           return statement;
         },
         async run() {
+          if (sql.startsWith("UPDATE tasks SET status=?") && !["awaiting_provider", "cancelled"].includes(entry.values[0])) {
+            throw new Error("CHECK constraint failed: tasks.status");
+          }
+          if (sql.startsWith("UPDATE task_runs SET state=?") && !["awaiting_provider", "queued", "running", "succeeded", "failed", "cancelled"].includes(entry.values[0])) {
+            throw new Error("CHECK constraint failed: task_runs.state");
+          }
           statements.push(entry);
           return { success: true };
         },
+        async all() {
+          statements.push(entry);
+          return { results: [] };
+        },
         async first() {
           statements.push(entry);
+          if (sql.includes("pragma_table_info('tasks')")) return { total: taskColumnCount };
           if (sql.includes("sqlite_master")) return { total: tableCount };
           if (sql.includes("SELECT COUNT(*) AS total, MAX(received_at)")) {
             return { total: 5, latest: "2026-11-09T05:54:38.807Z" };
@@ -143,6 +154,24 @@ test("readiness endpoint requires all runtime tables and configured bindings", a
     service: "cloudpilot-edge",
     ready: false,
   });
+
+  const missingBridge = createDb({ taskColumnCount: 0 });
+  const bridgeNotReady = await worker.fetch(
+    new Request("https://cloudpilot.test/ready"),
+    configuredEnv(missingBridge.db),
+  );
+  assert.equal(bridgeNotReady.status, 503);
+  assert.deepEqual(await bridgeNotReady.json(), {
+    ok: false,
+    service: "cloudpilot-edge",
+    ready: false,
+  });
+
+  const missingApprovalSecret = await worker.fetch(
+    new Request("https://cloudpilot.test/ready"),
+    configuredEnv(healthy.db, { CLOUDPILOT_PIPELINE_APPROVAL_TOKEN: "" }),
+  );
+  assert.equal(missingApprovalSecret.status, 503);
 });
 
 test("Telegram webhook rejects missing owner-response bindings as not configured", async () => {
@@ -300,8 +329,9 @@ test("owner /task creates a durable D1 record and hands off to the existing plan
   assert.match(sent[0].text, /No task execution will begin until you explicitly approve/);
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.values[4] === "Build a secure task scheduler"));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_events") && item.values[1] === "task.accepted"));
-  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status='waiting_approval'") && item.values[0] === "11111111-1111-4111-8111-111111111111"));
-  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state='waiting_approval'")));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.sql.includes("'awaiting_provider'")));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "awaiting_provider" && item.values[3] === "pending"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "awaiting_provider"));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.created"));
 });
 
@@ -331,8 +361,41 @@ test("owner /approve forwards the separate approval credential and resumes the l
   }
   assert.equal(queued.acknowledged(), true);
   assert.match(sent[0].text, /Task execution approved/);
-  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "queued"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "awaiting_provider" && item.values[1] === "approved"));
   assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "queued"));
+});
+
+test("owner /approve leaves the D1 ledger unchanged when the planner does not confirm the requested decision", async () => {
+  const { db, statements } = createDb();
+  const queued = queueMessage(telegramUpdate({
+    text: "/approve 22222222-2222-4222-8222-222222222222 reviewed-and-approved"
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://pipeline.test/v1/approvals/22222222-2222-4222-8222-222222222222/decision") {
+      return new Response(JSON.stringify({
+        approval: {
+          id: "22222222-2222-4222-8222-222222222222",
+          task_id: "11111111-1111-4111-8111-111111111111",
+          status: "pending"
+        }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 106 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    await assert.rejects(
+      worker.queue({ messages: [queued.message] }, configuredEnv(db)),
+      /did not confirm the requested decision/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), false);
+  assert.ok(!statements.some((item) => item.sql.includes("UPDATE tasks SET status=?")));
+  assert.ok(!statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?")));
 });
 
 test("owner /reject forwards the decision and marks the D1 task ledger failed", async () => {
@@ -361,22 +424,57 @@ test("owner /reject forwards the decision and marks the D1 task ledger failed", 
   }
   assert.equal(queued.acknowledged(), true);
   assert.match(sent[0].text, /Task execution rejected/);
-  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "failed"));
-  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "failed"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE tasks SET status=?") && item.values[0] === "cancelled" && item.values[1] === "rejected"));
+  assert.ok(statements.some((item) => item.sql.includes("UPDATE task_runs SET state=?") && item.values[0] === "cancelled"));
 });
 
-test("missing pipeline credentials leave the D1 task held and never report a handoff", async () => {
-  const { db } = createDb();
+test("missing pipeline credentials save a held D1 task without calling the planner", async () => {
+  const { db, statements } = createDb();
   const queued = queueMessage(telegramUpdate({ text: "/task Do not execute without approval" }));
   const env = configuredEnv(db, { CLOUDPILOT_PIPELINE_API_TOKEN: "" });
+  let sent;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { throw new Error("no external request should be sent without pipeline credentials"); };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`);
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 104 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
   try {
-    await assert.rejects(worker.queue({ messages: [queued.message] }, env), /pipeline is not configured/);
+    await worker.queue({ messages: [queued.message] }, env);
   } finally {
     globalThis.fetch = originalFetch;
   }
-  assert.equal(queued.acknowledged(), false);
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent.text, /Task saved to D1 but not sent/);
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.sql.includes("'awaiting_provider'")));
+  assert.ok(statements.some((item) => item.sql.includes("task.pipeline_blocked")));
+  assert.ok(!statements.some((item) => item.sql.includes("UPDATE tasks SET status=?")));
+});
+
+test("missing D1 bridge migration preserves the task and never calls the planner", async () => {
+  const { db, statements } = createDb({ taskColumnCount: 0 });
+  const queued = queueMessage(telegramUpdate({ text: "/task Preserve this task until migration" }));
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), `https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`);
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 105 } }), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /D1 pipeline bridge migration 0006 is not applied/);
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO tasks") && item.sql.includes("'awaiting_provider'")));
+  assert.ok(statements.some((item) => item.sql.includes("run.pipeline_blocked")));
+  assert.ok(!statements.some((item) => item.sql.includes("UPDATE tasks SET status=?")));
 });
 
 test("queue consumer reports live event and scheduler state for /status", async () => {
