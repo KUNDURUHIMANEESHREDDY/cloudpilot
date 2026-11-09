@@ -18,6 +18,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const SOURCE_TABLES = Object.freeze([
   "cp_agents",
@@ -29,7 +30,7 @@ export const SOURCE_TABLES = Object.freeze([
   "cp_state",
 ]);
 
-const SECRET_FIELD = /^(?:.*(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|private[_-]?key|password|authorization|bot[_-]?token|webhook[_-]?secret).*)$/i;
+const SECRET_FIELD = /(?:^|[_-])(?:access|refresh|bot|webhook)?[_-]?(?:token|secret)(?:$|[_-])|client[_-]?secret|api[_-]?key|private[_-]?key|password|authorization/i;
 
 export function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -129,7 +130,7 @@ function parseArgs(argv) {
   return args;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname)) {
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   try {
     const args = parseArgs(process.argv.slice(2));
     const bundle = JSON.parse(await readFile(args.input, "utf8"));
