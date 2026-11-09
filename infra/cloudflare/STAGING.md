@@ -94,6 +94,33 @@ The current manual `CloudPilot Staging Deploy` workflow:
 The live acceptance runner sends signed synthetic Telegram webhook updates to the staging Worker and verifies the resulting D1 records plus actual Telegram reply delivery. It covers duplicate-update recovery/idempotency, task creation, owner approval, rejection, and the invariant that approval leaves the task blocked at `awaiting_provider` while inference is disabled. The local Cloudflare suite additionally exercises transient delivery retry and expired-approval recovery against an in-memory SQLite database built from the real migrations.
 
 Before dispatching the workflow:
+
+### Obtain the dedicated staging bot ID on Windows
+
+The workflow reads `TELEGRAM_STAGING_BOT_ID` from the GitHub environment's **Variables** (not Secrets). Obtain the numeric ID from Telegram's read-only `getMe` response without putting the bot token in shell history or command-line arguments:
+
+```powershell
+$secureToken = Read-Host "Dedicated staging bot token" -AsSecureString
+$token = [System.Net.NetworkCredential]::new("", $secureToken).Password
+try {
+  $response = Invoke-RestMethod -Method Get -TimeoutSec 15 -Uri ("https://api.telegram.org/bot{0}/getMe" -f $token)
+  if (-not $response.ok -or $null -eq $response.result.id) {
+    throw "Telegram did not return a bot identity."
+  }
+  "TELEGRAM_STAGING_BOT_ID={0}" -f $response.result.id
+}
+catch {
+  throw "Could not verify the staging bot identity. Check the dedicated staging token privately and retry."
+}
+finally {
+  $token = $null
+  $secureToken = $null
+}
+```
+
+Copy only the numeric ID into repository Settings → Environments → `cloudpilot-staging` → Variables as `TELEGRAM_STAGING_BOT_ID`. Keep `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `CLOUDFLARE_API_TOKEN` in that environment's Secrets. Do not use the production bot or production token.
+
+Then:
 - Set the GitHub Actions environment variable `TELEGRAM_STAGING_BOT_ID` to the numeric ID returned by `getMe` for the dedicated staging bot. The workflow compares the token's live bot identity with this value before migrations or deployment; do not set it to the production bot ID.
 
 - In Telegram, open the **dedicated staging bot** and send `/start` once so it can reply to the owner chat.
