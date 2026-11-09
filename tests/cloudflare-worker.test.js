@@ -370,7 +370,7 @@ test("queue consumer leaves failed Telegram sends unacknowledged for retry", asy
   assert.equal(queued.acknowledged(), false);
 });
 
-test("provider command reports the selected Workers AI model and fail-closed gate", async () => {
+test("provider command reports NVIDIA NIM and remains fail-closed until zero-cost eligibility is verified", async () => {
   const { db } = createDb();
   const update = telegramUpdate({ text: "/provider" });
   const queued = queueMessage(update);
@@ -391,7 +391,7 @@ test("provider command reports the selected Workers AI model and fail-closed gat
   assert.match(sent[0].text, /cloudflare-workers-ai/);
   assert.match(sent[0].text, /@cf\/zai-org\/glm-4\.7-flash/);
   assert.match(sent[0].text, /Execution gate: locked/);
-  assert.match(sent[0].text, /No inference request has been sent/);
+  assert.match(sent[0].text, /No paid fallback is configured/);
 });
 
 
