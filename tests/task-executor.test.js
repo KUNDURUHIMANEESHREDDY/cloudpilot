@@ -17,7 +17,7 @@ function fixture(events) {
         executors: []
       };
     },
-    supportedDepartments() { return ["research"]; }
+    supportedDepartments() { return ["intelligence"]; }
   };
   const executor = new PlannedTaskExecutor({
     store,
@@ -29,7 +29,7 @@ function fixture(events) {
     owner_id: "00000000-0000-4000-8000-000000000001",
     title: "Resume legacy plan",
     objective: "Restore durable completed results.",
-    department: "research",
+    department: "intelligence",
     risk: "low"
   };
   return { executor, task, executions: () => executions, appended };
