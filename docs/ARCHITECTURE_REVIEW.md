@@ -1,3 +1,17 @@
+> **SUPERSEDED HOSTING BASELINE — READ BEFORE USING THIS REVIEW**
+>
+> The original hosting and persistence recommendations in Sections 3, 4, 8 and 9 below are historical and are **not the approved target architecture**. The owner subsequently selected Cloudflare-native hosting. **ADR-0006 (\`docs/ADR-0006-CLOUDFLARE-NATIVE-HOSTING.md\`) is authoritative** for hosting, runtime and persistence decisions and takes precedence wherever this review conflicts with it.
+>
+> In particular:
+> - Do not provision a dedicated Linux/Windows host or register a self-hosted GitHub runner as a CloudPilot runtime requirement.
+> - Do not treat PostgreSQL as the canonical store for the selected Cloudflare-native deployment. D1 is the canonical operational database, subject to verified quotas and tested migration behavior.
+> - Do not treat D1 as merely an edge inbox or require a D1-to-PostgreSQL handoff.
+> - Do not enable generated/untrusted code execution inside the control-plane Worker. Engineering execution needs a separately approved, isolated Cloudflare-compatible execution design.
+> - Keep production Worker, production D1, production queues, Telegram webhook and production secrets untouched until staging verification and explicit owner approval.
+> - The Cloudflare account's Free plan is not yet verified; API billing access is unavailable. No inference or production activation is authorized until the plan and all relevant free quotas are verified.
+>
+> The product invariants and security requirements below remain applicable unless ADR-0006 explicitly refines their implementation.
+>
 # CloudPilot architecture review — Stage 1
 
 **Review date:** 2026-11-09  
