@@ -1,0 +1,318 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import worker from "../src/index.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const migrationsDir = resolve(here, "../migrations");
+const OWNER = "123456";
+const BOT = "staging-test-bot";
+const SECRET = "staging-test-secret";
+
+function createD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  const migrations = readdirSync(migrationsDir)
+    .filter((name) => /^\\d{4}_.+\\.sql$/.test(name))
+    .sort();
+  for (const migration of migrations) {
+    sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
+  }
+
+  const DB = {
+    prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      let values = [];
+      const wrapped = {
+        bind(...nextValues) {
+          values = nextValues;
+          return wrapped;
+        },
+        async run() {
+          const result = statement.run(...values);
+          return {
+            success: true,
+            meta: {
+              changes: Number(result.changes),
+              last_row_id: Number(result.lastInsertRowid || 0),
+            },
+          };
+        },
+        async first() {
+          return statement.get(...values) ?? null;
+        },
+        async all() {
+          return { results: statement.all(...values) };
+        },
+        _statement: statement,
+        _values: () => values,
+      };
+      return wrapped;
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const results = statements.map((item) => {
+          const result = item._statement.run(...item._values());
+          return {
+            success: true,
+            meta: {
+              changes: Number(result.changes),
+              last_row_id: Number(result.lastInsertRowid || 0),
+            },
+          };
+        });
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+
+  return { DB, sqlite, close: () => sqlite.close() };
+}
+
+function makeEnv(DB) {
+  return {
+    DB,
+    EVENTS: { send: async () => {} },
+    TELEGRAM_BOT_TOKEN: BOT,
+    TELEGRAM_OWNER_ID: OWNER,
+    TELEGRAM_WEBHOOK_SECRET: SECRET,
+    CLOUDPILOT_PLANNER_MODE: "d1-native",
+  };
+}
+
+function queueMessage(text, updateId) {
+  let acknowledged = false;
+  return {
+    message: {
+      body: {
+        type: "telegram.update",
+        updateId,
+        receivedAt: new Date().toISOString(),
+        payload: {
+          update_id: updateId,
+          message: {
+            text,
+            from: { id: OWNER },
+            chat: { id: OWNER },
+          },
+        },
+      },
+      ack() {
+        acknowledged = true;
+      },
+    },
+    acknowledged: () => acknowledged,
+  };
+}
+
+async function processTelegram(DB, text, updateId, fetchHandler) {
+  const item = queueMessage(text, updateId);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fetchHandler;
+  try {
+    await worker.queue({ messages: [item.message] }, makeEnv(DB));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  return item;
+}
+
+function telegramOk(sent) {
+  return async (url, init) => {
+    assert.equal(String(url), `https://api.telegram.org/bot${BOT}/sendMessage`);
+    assert.equal(init.method, "POST");
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: sent.length } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+}
+
+async function createTask(DB, updateId, sent) {
+  const item = await processTelegram(
+    DB,
+    "/task Verify the staging approval workflow",
+    updateId,
+    telegramOk(sent),
+  );
+  assert.equal(item.acknowledged(), true);
+  const taskId = `tg-${updateId}`;
+  const approval = DB.prepare("SELECT id,status FROM task_approvals WHERE task_id=?").bind(taskId);
+  const result = await approval.first();
+  assert.ok(result?.id);
+  assert.equal(result.status, "pending");
+  return { taskId, approvalId: result.id };
+}
+
+test("live-path contract: duplicate Telegram delivery creates one task, approval, run, plan and orchestrator job", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const first = await processTelegram(
+      DB,
+      "/task Build a safe staging release checklist",
+      701,
+      telegramOk(sent),
+    );
+    const duplicate = await processTelegram(
+      DB,
+      "/task Build a safe staging release checklist",
+      701,
+      telegramOk(sent),
+    );
+    assert.equal(first.acknowledged(), true);
+    assert.equal(duplicate.acknowledged(), true);
+    assert.equal(sent.length, 1, "a sent outbox entry must not be delivered twice");
+
+    for (const table of ["tasks", "task_approvals", "task_runs", "execution_plans", "orchestrator_jobs", "telegram_reply_outbox", "inbound_events"]) {
+      const row = sqlite.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get();
+      assert.equal(Number(row.total), 1, `${table} must contain exactly one idempotent record`);
+    }
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id='tg-701'").get().status, "waiting_approval");
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE task_id='tg-701'").get().status, "pending");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id='tg-701'").get().state, "waiting_approval");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id='tg-701'").get().status, "blocked");
+  } finally {
+    close();
+  }
+});
+
+test("approval acceptance: owner approval is atomic, audited and still cannot dispatch inference", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const { taskId, approvalId } = await createTask(DB, 702, sent);
+    const decision = await processTelegram(
+      DB,
+      `/approve ${approvalId} staging-review-passed`,
+      703,
+      telegramOk(sent),
+    );
+    assert.equal(decision.acknowledged(), true);
+    assert.match(sent.at(-1).text, /Execution remains blocked/);
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id=?").get(approvalId).status, "approved");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "awaiting_provider");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state, "awaiting_provider");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "approved");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "blocked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id=? AND event_type='task.approval_approved'").get(taskId).total, 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.approval_approved'").get(taskId).total, 1);
+  } finally {
+    close();
+  }
+});
+
+test("rejection acceptance: owner rejection cancels task, run, plan and orchestration job", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const { taskId, approvalId } = await createTask(DB, 704, sent);
+    const decision = await processTelegram(
+      DB,
+      `/reject ${approvalId} rejected-during-staging-review`,
+      705,
+      telegramOk(sent),
+    );
+    assert.equal(decision.acknowledged(), true);
+    assert.match(sent.at(-1).text, /task is cancelled/);
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id=?").get(approvalId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state, "cancelled");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id=? AND event_type='task.approval_rejected'").get(taskId).total, 1);
+  } finally {
+    close();
+  }
+});
+
+test("recovery acceptance: transient Telegram delivery failure is retried without duplicating task state", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const failed = queueMessage("/task Retry a failed Telegram delivery", 706);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(
+      JSON.stringify({ ok: false, description: "temporary staging transport failure" }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+    try {
+      await assert.rejects(
+        worker.queue({ messages: [failed.message] }, makeEnv(DB)),
+        /Telegram sendMessage failed/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal(failed.acknowledged(), false);
+    assert.equal(sqlite.prepare("SELECT status FROM telegram_reply_outbox WHERE update_id='706'").get().status, "pending");
+
+    const sent = [];
+    const retried = await processTelegram(
+      DB,
+      "/task Retry a failed Telegram delivery",
+      706,
+      telegramOk(sent),
+    );
+    assert.equal(retried.acknowledged(), true);
+    assert.equal(sent.length, 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM tasks WHERE id='tg-706'").get().total, 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM task_approvals WHERE task_id='tg-706'").get().total, 1);
+    assert.equal(sqlite.prepare("SELECT status FROM telegram_reply_outbox WHERE update_id='706'").get().status, "sent");
+  } finally {
+    close();
+  }
+});
+
+test("recovery acceptance: expired owner approval is atomically expired and cannot execute", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const { taskId, approvalId } = await createTask(DB, 707, sent);
+    const scheduledTime = Date.now() + 48 * 60 * 60 * 1000;
+    let scheduledPromise;
+    await worker.scheduled(
+      { scheduledTime },
+      makeEnv(DB),
+      { waitUntil(promise) { scheduledPromise = promise; } },
+    );
+    await scheduledPromise;
+
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id=?").get(approvalId).status, "expired");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state, "cancelled");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id=? AND event_type='task.approval_expired'").get(taskId).total, 1);
+  } finally {
+    close();
+  }
+});
+
+test("staging readiness stays fail-closed until the D1-native approvals migration is present", async () => {
+  const { DB, close } = createD1();
+  try {
+    const response = await worker.fetch(
+      new Request("https://staging.test/ready"),
+      makeEnv(DB),
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      service: "cloudpilot-edge",
+      ready: true,
+      planner: "d1-native",
+      inference: "disabled",
+    });
+  } finally {
+    close();
+  }
+});
