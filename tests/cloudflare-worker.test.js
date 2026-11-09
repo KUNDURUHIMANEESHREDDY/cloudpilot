@@ -385,7 +385,7 @@ test("owner /task creates a durable D1 record and hands off to the existing plan
   assert.equal(queued.acknowledged(), true);
   assert.equal(requests[0].url, "https://pipeline.test/v1/telegram/tasks");
   assert.equal(JSON.parse(requests[0].body).sourceEventId, "42");
-  assert.equal(JSON.parse(requests[0].body).objective, "Build a secure task scheduler");
+  assert.match(JSON.parse(requests[0].body).objective, /^Build a secure task scheduler/);\n  assert.match(JSON.parse(requests[0].body).objective, /deployment.region: Bengaluru/);
   assert.match(sent[0].text, /Task submitted to CloudPilot planner/);
   assert.match(sent[0].text, /waiting_approval/);
   assert.match(sent[0].text, /No task execution will begin until you explicitly approve/);
