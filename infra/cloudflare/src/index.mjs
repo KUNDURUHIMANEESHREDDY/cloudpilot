@@ -1,88 +1,57 @@
-const json = (value, status = 200) =>
-  new Response(JSON.stringify(value), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-
-function constantTimeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return mismatch === 0;
+const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
+function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
+async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
+async function makeReply(update,env){
+ const m=update.message;if(!m||typeof m.text!=="string")return null;
+ if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
+ const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/help — show commands\n\nTask, organization, approvals and AI-agent commands are not connected to this Cloudflare runtime yet. Ordinary messages are received, but AI orchestration is not yet wired.";
+ if(command==="/status"){
+  const [events,heartbeat]=await Promise.all([
+   env.DB.prepare("SELECT COUNT(*) AS total, MAX(received_at) AS latest FROM inbound_events WHERE source='telegram'").first(),
+   env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
+  ]);
+  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nAI orchestration: not yet connected to this Telegram runtime.";
+ }
+ if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
+ return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI orchestration is not yet connected, so I cannot execute tasks or generate an AI answer yet.";
 }
-
 export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-
-    if (request.method === "GET" && url.pathname === "/health") {
-      return json({ service: "cloudpilot-edge", status: "ok", mode: "edge-ingress" });
-    }
-
-    if (request.method === "POST" && url.pathname === "/telegram/webhook") {
-      if (!env.TELEGRAM_WEBHOOK_SECRET || !env.EVENTS) {
-        return json({ error: "webhook_not_configured" }, 503);
-      }
-
-      const supplied = request.headers.get("x-telegram-bot-api-secret-token") || "";
-      if (!constantTimeEqual(supplied, env.TELEGRAM_WEBHOOK_SECRET)) {
-        return json({ error: "unauthorized" }, 401);
-      }
-
-      let update;
-      try {
-        update = await request.json();
-      } catch {
-        return json({ error: "invalid_json" }, 400);
-      }
-
-      if (!update || !Number.isSafeInteger(update.update_id)) {
-        return json({ error: "invalid_update" }, 400);
-      }
-
-      // Queue only validated Telegram updates. Never log or echo message contents.
-      await env.EVENTS.send({
-        type: "telegram.update",
-        updateId: update.update_id,
-        receivedAt: new Date().toISOString(),
-        payload: update,
-      });
-      return json({ ok: true }, 202);
-    }
-
-    return json({ error: "not_found" }, 404);
-  },
-
-  async queue(batch, env) {
-    if (!env.DB) throw new Error("D1 binding DB is not configured");
-    for (const message of batch.messages) {
-      const event = message.body;
-      if (!event || event.type !== "telegram.update" || !Number.isSafeInteger(event.updateId)) {
-        message.ack();
-        continue;
-      }
-
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO inbound_events (source, source_event_id, event_type, payload_json, received_at) VALUES (?, ?, ?, ?, ?)"
-      ).bind(
-        "telegram",
-        String(event.updateId),
-        event.type,
-        JSON.stringify(event.payload),
-        event.receivedAt,
-      ).run();
-      message.ack();
-    }
-  },
-
-  async scheduled(controller, env, ctx) {
-    // Heartbeat only: orchestration must be implemented as bounded, resumable jobs.
-    if (env.DB) {
-      ctx.waitUntil(
-        env.DB.prepare(
-          "INSERT INTO runtime_heartbeats (id, scheduled_at) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET scheduled_at = excluded.scheduled_at"
-        ).bind("scheduler", new Date(controller.scheduledTime).toISOString()).run(),
-      );
-    }
-  },
+ async fetch(request,env){
+  const url=new URL(request.url);
+  if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
+  if(request.method==="POST"&&url.pathname==="/telegram/webhook"){
+   if(!env.TELEGRAM_WEBHOOK_SECRET||!env.EVENTS||!env.TELEGRAM_BOT_TOKEN||!env.DB)return json({error:"webhook_not_configured"},503);
+   const supplied=request.headers.get("x-telegram-bot-api-secret-token")||"";
+   if(!constantTimeEqual(supplied,env.TELEGRAM_WEBHOOK_SECRET))return json({error:"unauthorized"},401);
+   let update;try{update=await request.json()}catch{return json({error:"invalid_json"},400)}
+   if(!update||!Number.isSafeInteger(update.update_id))return json({error:"invalid_update"},400);
+   await env.EVENTS.send({type:"telegram.update",updateId:update.update_id,receivedAt:new Date().toISOString(),payload:update});
+   return json({ok:true},202);
+  }
+  return json({error:"not_found"},404);
+ },
+ async queue(batch,env){
+  if(!env.DB||!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_OWNER_ID)throw new Error("Telegram response bindings are not configured");
+  for(const message of batch.messages){
+   const event=message.body;
+   if(!event||event.type!=="telegram.update"||!Number.isSafeInteger(event.updateId)){message.ack();continue;}
+   await env.DB.prepare("INSERT OR IGNORE INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?)").bind("telegram",String(event.updateId),event.type,JSON.stringify(event.payload),event.receivedAt).run();
+   const update=event.payload, reply=await makeReply(update,env), m=update?.message;
+   if(!reply||!m?.chat?.id){message.ack();continue;}
+   const updateId=String(event.updateId), chatId=String(m.chat.id), threadId=Number.isInteger(m.message_thread_id)?m.message_thread_id:null;
+   await env.DB.prepare("INSERT OR IGNORE INTO telegram_reply_outbox (update_id,chat_id,thread_id,reply_text,status,created_at) VALUES (?,?, ?,?,'pending',?)").bind(updateId,chatId,threadId,reply,new Date().toISOString()).run();
+   const outbox=await env.DB.prepare("SELECT chat_id,thread_id,reply_text,status FROM telegram_reply_outbox WHERE update_id=?").bind(updateId).first();
+   if(outbox?.status!=="sent"){
+    const payload={chat_id:outbox.chat_id,text:outbox.reply_text,disable_web_page_preview:true};
+    if(outbox.thread_id!==null&&outbox.thread_id!==undefined)payload.message_thread_id=outbox.thread_id;
+    await telegram(env,"sendMessage",payload);
+    await env.DB.prepare("UPDATE telegram_reply_outbox SET status='sent',sent_at=? WHERE update_id=?").bind(new Date().toISOString(),updateId).run();
+   }
+   message.ack();
+  }
+ },
+ async scheduled(controller,env,ctx){
+  if(env.DB)ctx.waitUntil(env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",new Date(controller.scheduledTime).toISOString()).run());
+ }
 };
