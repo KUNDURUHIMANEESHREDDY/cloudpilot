@@ -69,6 +69,12 @@ jobs:
               $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
             throw "Production resource reference found in staging config. Refusing deployment."
           }
+          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
+            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
+          }
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
