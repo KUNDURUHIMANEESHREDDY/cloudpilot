@@ -1,0 +1,59 @@
+# CloudPilot staging: Telegram → task planner
+
+## Safety boundary
+
+- This config deploys a distinct Worker named `cloudpilot-edge-staging`.
+- It uses a separate D1 database and separate primary/dead-letter queues.
+- It contains no production D1 ID, production queue name, or AI binding.
+- Do not register the production Telegram bot token's webhook against staging. Use synthetic updates or a dedicated staging bot.
+- Do not run a remote migration against the production `cloudpilot` D1 database.
+- Production Worker `cloudpilot-edge`, its D1 records, queues, webhook and cron remain unchanged until all gates below pass and the owner separately approves cutover.
+
+## Preflight blockers
+
+1. Confirm Cloudflare Dashboard shows the Free plan and no paid subscription or billing method is required. The connected account's plan is not currently verified; do not create resources or deploy before this check.
+2. Create only Free-eligible staging resources: D1 `cloudpilot-staging`, Queue `cloudpilot-events-staging`, and DLQ `cloudpilot-events-dlq-staging`. Do not enable paid products or accept upgrades.
+3. Replace the sentinel `database_id` in `wrangler.staging.toml` with the new staging D1 ID. Never paste the production D1 ID.
+4. Configure staging-only secrets:
+   - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated test bot (not the production bot)
+   - `CLOUDPILOT_PIPELINE_URL` for the verified existing Node control-plane HTTPS origin
+   - `CLOUDPILOT_PIPELINE_API_TOKEN`
+   - `CLOUDPILOT_PIPELINE_APPROVAL_TOKEN`
+5. The Node control plane must be reachable over HTTPS and have its PostgreSQL schema/migrations applied. Its existing owner bootstrap, task worker, provider zero-cost guard and approval store must be operational. The API route persists tasks as `waiting_approval`; it does not execute a task itself.
+
+The current repository does not contain a verified public control-plane URL or a live PostgreSQL-backed worker endpoint. Therefore end-to-end cloud staging is blocked until that existing runtime is available. Do not substitute a new paid database or a second planner.
+
+## Local and CI verification
+
+From the repository root:
+
+```sh
+node --check infra/cloudflare/src/index.mjs
+node --test tests/cloudflare-worker.test.js
+pnpm test
+```
+
+The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. They must verify:
+- owner allowlist and Telegram webhook secret validation;
+- D1 event, task and execution-ledger persistence;
+- idempotent handoff keyed by Telegram `update_id`;
+- pipeline task creation and a pending owner approval;
+- `/approve` uses the separate approval credential and resumes the existing task;
+- `/reject` stops the existing task;
+- missing/failed pipeline configuration never marks a task as dispatched;
+- duplicate Telegram deliveries do not create duplicate planner tasks or repeat sent replies.
+
+## Staging deployment (only after preflight)
+
+```sh
+npx wrangler d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
+npx wrangler deploy --config infra/cloudflare/wrangler.staging.toml
+```
+
+Use Wrangler's secure secret prompt for each secret; never place secret values in command arguments, source files, CI logs or chat.
+
+Register only the dedicated staging bot webhook to the staging Worker. Run a synthetic task, confirm the D1 record and run ledger, confirm the matching PostgreSQL task and pending approval, approve it, and verify the existing worker claims it. Then repeat with rejection and duplicate delivery. Export and compare production D1 counts before/after in read-only mode to prove no production record changed.
+
+## Production cutover gate
+
+Production remains untouched until all staging checks pass, D1/task/approval parity is verified, rollback is documented, Cloudflare Free quota headroom is confirmed, and the owner explicitly authorizes cutover. No deployment or webhook ownership change is included in this work.
