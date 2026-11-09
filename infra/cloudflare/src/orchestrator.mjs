@@ -89,6 +89,9 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
   while (new TextEncoder().encode(JSON.stringify(inputData)).byteLength > 6500 && inputData.owner_memory_reference_only) {
     inputData.owner_memory_reference_only = inputData.owner_memory_reference_only.slice(0, -200);
   }
+  while (new TextEncoder().encode(JSON.stringify(inputData)).byteLength > 6500 && inputData.objective.length > 500) {
+    inputData.objective = inputData.objective.slice(0, -250);
+  }
   const input = JSON.stringify(inputData);
   try {
     const completion = await completeNvidiaNim(env, {
