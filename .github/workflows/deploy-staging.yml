@@ -23,6 +23,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+      TELEGRAM_OWNER_ID: "8593447241"
       CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
     steps:
       - name: Checkout
@@ -147,3 +148,8 @@ jobs:
             throw "Could not register and verify the dedicated staging Telegram webhook. Check the staging bot token and webhook secret in the cloudpilot-staging environment."
           }
           Write-Host "Dedicated staging Telegram webhook registered and verified."
+
+      - name: Run live staging Telegram task acceptance tests
+        run: |
+          node infra/cloudflare/scripts/staging-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
