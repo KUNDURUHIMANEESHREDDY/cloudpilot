@@ -49,8 +49,8 @@ export class PlannedTaskExecutor implements TaskExecutor {
     for (const event of events) {
       if (event.event_type !== "task.step_completed") continue;
       const payload = event.payload as { stepId?: unknown; result?: unknown };
-      if (typeof payload.stepId === "string" && Object.prototype.hasOwnProperty.call(payload, "result")) {
-        completedResults[payload.stepId] = payload.result;
+      if (typeof payload.stepId === "string") {
+        completedResults[payload.stepId] = payload.result === undefined ? null : payload.result;
       }
     }
     const planEvent = [...events].reverse().find((event) => event.event_type === "task.plan_created");
@@ -61,7 +61,7 @@ export class PlannedTaskExecutor implements TaskExecutor {
       if (!stored || stored.taskId !== task.id || typeof stored.provider !== "string" || typeof stored.model !== "string") {
         throw new Error("Persisted task plan is invalid; refusing to re-plan implicitly");
       }
-      plan = validatePlan(task.id, { version: stored.version, steps: stored.steps }, stored.provider, stored.model, task.risk, task.department, snapshot.catalogue, new Set(Object.keys(completedResults)));
+      plan = validatePlan(task.id, { version: stored.version, steps: stored.steps }, stored.provider, stored.model, task.risk, task.department, snapshot.catalogue, new Set(Object.keys(completedResults)), "persisted");
     } else {
       plan = await planner.plan({ id: task.id, title: task.title, objective: task.objective, department: task.department, risk: task.risk });
       await this.#store.appendEvent(task.owner_id, task.id, "task.plan_created", { plan }, "system");
