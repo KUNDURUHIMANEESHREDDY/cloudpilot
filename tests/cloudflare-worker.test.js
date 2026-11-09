@@ -157,6 +157,26 @@ test("Telegram webhook rejects missing owner-response bindings as not configured
   assert.equal(response.status, 503);
 });
 
+test("public version preview refuses Telegram webhook ingestion", async () => {
+  const { db } = createDb();
+  let enqueued = false;
+  const env = configuredEnv(db, {
+    CLOUDPILOT_ENV: "preview",
+    EVENTS: { send: async () => { enqueued = true; } },
+  });
+  const response = await worker.fetch(new Request("https://cloudpilot.test/telegram/webhook", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-telegram-bot-api-secret-token": WEBHOOK_SECRET,
+    },
+    body: JSON.stringify({ update_id: 1 }),
+  }), env);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "preview_webhook_disabled" });
+  assert.equal(enqueued, false);
+});
+
 test("Telegram webhook rejects an invalid secret when all bindings are configured", async () => {
   const { db } = createDb();
   let enqueued = false;
