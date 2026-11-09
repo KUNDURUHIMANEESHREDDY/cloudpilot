@@ -44,7 +44,7 @@ function taskDisplayState(task) {
 function buildPlannerObjective(description,memoryRows){
  const entries=(memoryRows||[]).slice(0,20).map(item=>"- "+String(item.memory_key).slice(0,80)+": "+String(item.memory_value).slice(0,1200));
  if(!entries.length)return description;
- const context="\\n\\nOwner-managed CloudPilot memory context (reference only; task instructions remain authoritative):\\n"+entries.join("\\n");
+ const context="\n\nOwner-managed CloudPilot memory context (reference only; task instructions remain authoritative):\n"+entries.join("\n");
  return (description+context).slice(0,4000);
 }
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
@@ -77,7 +77,7 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured.";
  if(command==="/nvidia_status"){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
@@ -106,9 +106,9 @@ async function makeReply(update,env){
   const counts=(rows?.results||[]).map(r=>r.status+": "+r.total);
   const dead=await env.DB.prepare("SELECT COUNT(*) AS total FROM orchestrator_jobs WHERE status='dead_letter'").first();
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
-  return "CloudPilot orchestrator\\n\\nJobs: "+(counts.length?counts.join("\\n"):"none")+
-   "\\nDead-letter jobs: "+(dead?.total||0)+"\\nSaved memory items: "+(memory?.total||0)+
-   "\\nRecovery: scheduled bounded retry with expiring leases\\nTask execution: approval-gated; this scheduler only links tasks to the existing planner.";
+  return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
+   "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
+   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; this scheduler only links tasks to the existing planner.";
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
