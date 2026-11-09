@@ -77,6 +77,7 @@ export default {
    return json({ok:true,service:"cloudpilot-edge",ready:true});
   }
   if(request.method==="POST"&&url.pathname==="/telegram/webhook"){
+   if(env.CLOUDPILOT_ENV==="preview")return json({error:"preview_webhook_disabled"},403);
    if(!hasTelegramBindings(env))return json({error:"webhook_not_configured"},503);
    const supplied=request.headers.get("x-telegram-bot-api-secret-token")||"";
    if(!constantTimeEqual(supplied,env.TELEGRAM_WEBHOOK_SECRET))return json({error:"unauthorized"},401);
