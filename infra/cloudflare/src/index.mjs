@@ -272,8 +272,11 @@ export async function makeReply(update,env){
    ?"SELECT t.id,t.description,t.status,t.pipeline_task_id,t.approval_id,t.pipeline_status,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?"
    :"SELECT t.id,t.description,t.status,NULL AS pipeline_task_id,NULL AS approval_id,NULL AS pipeline_status,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?";
   const run=await env.DB.prepare(sql).bind(taskId).first();
-  if(!run)return "Task not found."; 
-  return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+taskDisplayState(run)+"\nPlanner task: "+(run.pipeline_task_id||"not linked")+"\nApproval: "+(run.approval_id||"none")+"\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
+  if(!run)return "Task not found.";
+  const stepRows=await env.DB.prepare("SELECT sequence_no,agent,tool,status,last_error FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(taskId).all();
+  const stepSummary=(stepRows?.results||[]).map(item=>item.sequence_no+". "+item.agent+" ["+item.tool+"]: "+item.status+(item.last_error?" — "+String(item.last_error).slice(0,140):""));
+  return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+taskDisplayState(run)+"\nPlanner task: "+(run.pipeline_task_id||"not linked")+"\nApproval: "+(run.approval_id||"none")+"\nAgent steps:\n"+(stepSummary.length?stepSummary.join("\n"):"not dispatched")+
+   "\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
  }
  if(command==="/status"){
   const [events,heartbeat]=await Promise.all([
