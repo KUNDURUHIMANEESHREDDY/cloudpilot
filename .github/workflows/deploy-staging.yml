@@ -1,0 +1,91 @@
+name: CloudPilot Staging Deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudpilot-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    # Dedicated self-hosted runner avoids hosted-runner usage and keeps deployment
+    # within the existing CloudPilot machine.
+    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    environment: cloudpilot-staging
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell -ExecutionPolicy Bypass -File {0}
+    env:
+      CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Require staging-only config and credentials
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
+            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
+          }
+          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
+          if ($config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
+              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
+              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
+              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"') {
+            throw "Staging config safety check failed. Refusing deployment."
+          }
+          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
+              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
+            throw "Production resource reference found in staging config. Refusing deployment."
+          }
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Verify application and Cloudflare migrations
+        run: |
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
+          pnpm test:cloudflare-nim
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare migration and inference safety tests failed." }
+
+      - name: Apply migrations to staging D1 only
+        run: |
+          pnpm dlx wrangler@4 d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
+          if ($LASTEXITCODE -ne 0) { throw "Staging D1 migration failed; Worker deployment stopped." }
+
+      - name: Deploy staging Worker only
+        run: |
+          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
+          if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
+
+      - name: Verify staging Worker endpoint
+        run: |
+          $url = "https://cloudpilot-edge-staging.$env:CLOUDFLARE_ACCOUNT_ID.workers.dev/health"
+          try {
+            $response = Invoke-WebRequest -Uri $url -Method Get -TimeoutSec 20
+            if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
+              throw "Unexpected health status: $($response.StatusCode)"
+            }
+            Write-Output $response.Content
+          } catch {
+            Write-Error "Staging health verification failed: $_"
+            throw
+          }
