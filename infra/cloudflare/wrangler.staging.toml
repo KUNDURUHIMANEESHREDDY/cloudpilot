@@ -1,0 +1,30 @@
+name = "cloudpilot-edge-staging"
+main = "src/index.mjs"
+compatibility_date = "2026-11-09"
+workers_dev = true
+
+# STAGING ONLY. Never copy the production D1 ID or queue names here.
+# Replace this sentinel only after Cloudflare Free eligibility is verified and a separate
+# cloudpilot-staging D1 database has been created.
+[[d1_databases]]
+binding = "DB"
+database_name = "cloudpilot-staging"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "cloudpilot-events-staging"
+
+[[queues.consumers]]
+queue = "cloudpilot-events-staging"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 2
+dead_letter_queue = "cloudpilot-events-dlq-staging"
+
+[vars]
+CLOUDPILOT_ENV = "staging"
+TELEGRAM_OWNER_ID = "8593447241"
+
+# Deliberately no [ai] binding: staging cannot send inference or incur model usage.
