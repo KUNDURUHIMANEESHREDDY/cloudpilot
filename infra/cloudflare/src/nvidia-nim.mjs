@@ -7,7 +7,7 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 30000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-function verifiedFreeEntitlement(env, now = Date.now()) {
+export function isNvidiaNimFreeEntitlementVerified(env, now = Date.now()) {
   // This timestamp must only be configured after manually verifying the
   // provider's current free-tier terms, account eligibility and quota.
   const raw = env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
@@ -19,7 +19,7 @@ function verifiedFreeEntitlement(env, now = Date.now()) {
 }
 
 function validateConfig(env, now = Date.now()) {
-  if (!verifiedFreeEntitlement(env, now)) {
+  if (!isNvidiaNimFreeEntitlementVerified(env, now)) {
     throw new Error("NVIDIA NIM disabled: current free-tier entitlement has not been verified");
   }
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
