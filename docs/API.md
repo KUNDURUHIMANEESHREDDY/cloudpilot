@@ -21,6 +21,7 @@ All /v1/* endpoints require Authorization: Bearer <CONTROL_PLANE_API_TOKEN>.
 | GET | /health/live | Process liveness only |
 | GET | /health/ready | PostgreSQL schema readiness |
 | POST | /v1/tasks | Enqueue an owner-scoped task with an idempotency key and required department |
+| POST | /v1/telegram/tasks | Idempotent Telegram intake; atomically creates a task in `waiting_approval` plus a pending owner approval |
 | GET | /v1/tasks | List owner tasks; optional limit 1–100 |
 | GET | /v1/approvals | List pending owner approval requests |
 | GET | /v1/tasks/:id | Read an owner-scoped task |
