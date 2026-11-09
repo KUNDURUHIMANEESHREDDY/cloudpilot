@@ -54,7 +54,8 @@ jobs:
           if ($config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
               $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
               $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"') {
+              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
+              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
             throw "Staging config safety check failed. Refusing deployment."
           }
           if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
