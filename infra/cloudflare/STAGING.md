@@ -19,7 +19,8 @@
    - `CLOUDPILOT_PIPELINE_URL` for the verified existing Node control-plane HTTPS origin
    - `CLOUDPILOT_PIPELINE_API_TOKEN`
    - `CLOUDPILOT_PIPELINE_APPROVAL_TOKEN`
-5. The Node control plane must be reachable over HTTPS and have its PostgreSQL schema/migrations applied. Its existing owner bootstrap, task worker, provider zero-cost guard and approval store must be operational. The API route persists tasks as `waiting_approval`; it does not execute a task itself.
+5. Add `CLOUDFLARE_API_TOKEN` as a **GitHub Actions environment secret** under repository Settings → Environments → `cloudpilot-staging`. This is separate from Cloudflare Worker secrets and is required by the manual staging-deploy workflow before it can install dependencies, apply migrations or deploy. Use a dedicated Cloudflare API token with only the Workers Scripts and D1 permissions Wrangler needs; do not use the Global API Key or an account-admin token. The workflow verifies the staging-only config before any remote operation. The latest manual attempt [#42621679252](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42621679252) stopped at this preflight because the environment secret was absent; migration and deploy steps were skipped.
+6. The Node control plane must be reachable over HTTPS and have its PostgreSQL schema/migrations applied. Its existing owner bootstrap, task worker, provider zero-cost guard and approval store must be operational. The API route persists tasks as `waiting_approval`; it does not execute a task itself.
 
 The current repository does not contain a verified public control-plane URL or a live PostgreSQL-backed worker endpoint. Therefore the legacy planner bridge's end-to-end staging test remains blocked until that runtime and staging-only credentials are available. Do not substitute production credentials, a paid database or an unapproved second planner. The Cloudflare-native D1 planner is a separate implementation track under ADR-0006.
 
@@ -34,7 +35,7 @@ pnpm test
 pnpm test:cloudflare-nim
 ```
 
-The dedicated Cloudflare suite runs every `infra/cloudflare/tests/*.test.mjs` file. It includes a staging-configuration regression that asserts the staging Worker, D1 ID, primary queue and dead-letter queue are distinct from production, that staging has no AI binding or committed secrets, and that migrations 0001–0007 are present. This is a static configuration check; it does not apply a remote migration or deploy a Worker.
+The dedicated Cloudflare suite runs every `infra/cloudflare/tests/*.test.mjs` file. It includes a staging-configuration regression that asserts the staging Worker, D1 ID, primary queue and dead-letter queue are distinct from production, that staging has no AI binding or committed secrets, and that migrations 0001–0008 are present. This is a static configuration check; it does not apply a remote migration or deploy a Worker.
 
 The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks while rebuilding dependent tables and copying existing IDs/events; its preservation test must pass before it is applied to any remote database. `GET /ready` must also verify the HTTPS control-plane `/health/ready` contract (service `cloudpilot-control-plane`, scope `database-schema`, status `ready`, database `connected`) and fail closed on timeout, HTTP failure or a mismatched response. This health endpoint is public; do not send the API or approval token to it. Tests must verify:
 - owner allowlist and Telegram webhook secret validation;
