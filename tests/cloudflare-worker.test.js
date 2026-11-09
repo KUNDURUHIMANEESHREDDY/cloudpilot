@@ -288,6 +288,8 @@ test("owner /task command persists a task but does not claim execution", async (
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT INTO task_events") &&
     item.values[1] === "task.accepted"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_runs") && item.values[2] === "awaiting_provider"));
+  assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.created"));
 });
 
 test("queue consumer reports live event and scheduler state for /status", async () => {
