@@ -97,7 +97,7 @@ test("orchestrator and memory migration supports durable context, idempotent job
     const snapshot = db.prepare("SELECT memory_value FROM task_memory WHERE task_id='task-memory' AND memory_key='project.preference'").get();
     assert.equal(snapshot.memory_value, "Use Cloudflare Free");
     const job = db.prepare("SELECT status,attempt_count,max_attempts FROM orchestrator_jobs WHERE id='orch-1'").get();
-    assert.deepEqual(job, { status: "pending", attempt_count: 0, max_attempts: 5 });
+    assert.deepEqual({ ...job }, { status: "pending", attempt_count: 0, max_attempts: 5 });
 
     db.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token='lease-1',lease_until='2026-01-01T00:05:00Z',attempt_count=attempt_count+1 WHERE id='orch-1'").run();
     assert.equal(db.prepare("SELECT lease_token FROM orchestrator_jobs WHERE id='orch-1'").get().lease_token, "lease-1");
