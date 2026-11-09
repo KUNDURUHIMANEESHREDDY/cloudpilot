@@ -114,11 +114,11 @@ Never put secret values in this ledger or Git history.
 - The installer restore path uses `psql -v ON_ERROR_STOP=0`, which can allow SQL errors to continue and can misreport a partial restore. This is tracked in [issue #6](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/issues/6); it has not been changed or executed.
 - Main remains unprotected. Branch-policy changes and sensitive runtime writes require owner/admin action.
 
-- Last fully code-verified main: `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`; this checkpoint is a documentation-only update on `main`.
+## Current engineering checkpoint — 9 November 2026, 17:12 IST
 
 This checkpoint supersedes earlier status entries that referenced main commit `3f84843a` and described the rootless preflight as branch-only.
 
-- Current main: `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`.
+- Last fully code-verified main: `c8fd8b72046d5db0e2dcd937c502a8e4dec498a9`; the status-ledger updates are documentation-only commits on `main`.
 - Exact-main GitHub Actions run [#42612939828](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42612939828) passed: frozen install, shell validation, build, typecheck, unit tests, and the Cloudflare edge suite. The edge suite reports 7/7 passing tests.
 - Rootless Docker preflight is on main and is covered by `packages/sandbox/src/docker-runner.ts` and `tests/sandbox.test.js`. This verifies daemon metadata handling, not a live Linux Docker host or effective host UID/GID mapping.
 - GitHub lists three branches: `main`, `feat/nvidia-nim-orchestration`, and `fix/sandbox-require-rootless-docker-20261109`. All report `protected=false`; the two non-main branches remain a single-main-policy violation. No branch was deleted or force-pushed.
