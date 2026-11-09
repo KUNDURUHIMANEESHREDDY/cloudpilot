@@ -18,7 +18,7 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/task <description> — save a task\n/tasks — list recent tasks\n/help — show commands\n\nTask intake and durable task storage are connected. Execution, organization, approvals and AI-agent orchestration remain paused until a verified zero-cost AI provider is configured. Ordinary messages are recorded.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/task <description> — save a task\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/help — show commands\n\nTask intake and durable task storage are connected. Execution, organization, approvals and AI-agent orchestration remain paused until a verified zero-cost AI provider is configured. Ordinary messages are recorded.";
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
   if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
@@ -31,10 +31,17 @@ async function makeReply(update,env){
   return "Task saved\nID: "+taskId+"\nStatus: awaiting_provider\n\nCloudPilot has persisted your task. Execution is paused until a verified zero-cost AI provider is configured. No paid provider or fallback will be used.";
  }
  if(command==="/tasks"){
-  const result=await env.DB.prepare("SELECT id,description,status,created_at FROM tasks ORDER BY created_at DESC LIMIT 10").all();
+  const result=await env.DB.prepare("SELECT t.id,t.description,t.status,t.created_at,r.state AS run_state,r.attempt_count FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id ORDER BY t.created_at DESC LIMIT 10").all();
   const rows=result?.results||[];
   if(!rows.length)return "No tasks saved yet. Send /task <description> to create one.";
-  return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+t.status+"] "+t.description.slice(0,180)+"\nID: "+t.id).join("\n\n");
+  return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+(t.run_state||t.status)+"] "+t.description.slice(0,180)+"\nID: "+t.id+"\nAttempts: "+(t.attempt_count??0)).join("\n\n");
+ }
+ if(command==="/task-status"){
+  const taskId=text.split(/\s+/)[1]||"";
+  if(!/^tg-[A-Za-z0-9_-]{1,80}$/.test(taskId))return "Usage: /task-status <task-id>";
+  const run=await env.DB.prepare("SELECT t.id,t.description,t.status,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?").bind(taskId).first();
+  if(!run)return "Task not found."; 
+  return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+(run.state||run.status)+"\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
  }
  if(command==="/status"){
   const [events,heartbeat]=await Promise.all([
