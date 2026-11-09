@@ -137,16 +137,62 @@ jobs:
         run: |
           $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
           $expected = "$base/telegram/webhook"
-          $setUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $env:TELEGRAM_BOT_TOKEN + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $env:TELEGRAM_WEBHOOK_SECRET; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
+          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
+          $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
+          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+
+
+      - name: Run live staging Telegram task acceptance tests
+        run: |
+          node infra/cloudflare/scripts/staging-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
+) {
+            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Add the token copied from BotFather for the dedicated staging bot; do not use the production bot token."
+          }
+          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+
+
+      - name: Run live staging Telegram task acceptance tests
+        run: |
+          node infra/cloudflare/scripts/staging-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
+) {
+            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
+          }
+          $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
+          $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
+          $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
           try {
             $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-            if ($set.ok -ne $true) { throw "Telegram rejected webhook registration." }
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-            if ($info.ok -ne $true -or $info.result.url -ne $expected) { throw "Telegram webhook URL verification failed." }
           } catch {
-            throw "Could not register and verify the dedicated staging Telegram webhook. Check the staging bot token and webhook secret in the cloudpilot-staging environment."
+            $status = "unknown"
+            $description = "request failed before Telegram returned a response"
+            if ($_.Exception.Response) {
+              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
+            }
+            if ($_.ErrorDetails.Message) {
+              try {
+                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
+                if ($telegramError.description) { $description = [string]$telegramError.description }
+              } catch {}
+            }
+            $description = $description.Replace($botToken, "[REDACTED]")
+            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
+            throw "Telegram rejected staging webhook registration. Use the diagnostic above; the bot token itself was not printed."
+          }
+          if ($set.ok -ne $true) {
+            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
+            throw "Telegram rejected staging webhook registration."
+          }
+          try {
+            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
+          } catch {
+            $status = "unknown"
+            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
+            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
+            throw "Could not verify the staging webhook with Telegram."
+          }
+          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
+            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
+            throw "Telegram webhook URL verification failed."
           }
           Write-Host "Dedicated staging Telegram webhook registered and verified."
 
