@@ -24,8 +24,15 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "migrations_dir"), "migrations");
   assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
 
-  const queueNames = [...staging.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
-  assert.deepEqual(queueNames, ["cloudpilot-events-staging", "cloudpilot-events-dlq-staging"]);
+  const queueNames = [
+    ...staging.matchAll(/^queue = "([^"]+)"$/gm),
+  ].map((match) => match[1]).filter((name) => name !== "cloudpilot-events-staging");
+  const configuredQueues = [
+    ...staging.matchAll(/^queue = "([^"]+)"$/gm),
+  ].map((match) => match[1]);
+  assert.deepEqual(configuredQueues, ["cloudpilot-events-staging", "cloudpilot-events-staging"]);
+  assert.match(staging, /dead_letter_queue = "cloudpilot-events-dlq-staging"/);
+  assert.ok(!queueNames.includes("cloudpilot-events-dlq-staging"));
   assert.ok(!staging.includes("35047d34-b8f4-4a2a-9321-fb5b5e48e409"), "staging must not bind the production D1 database");
   assert.ok(!staging.includes('queue = "cloudpilot-events"'), "staging must not publish to the production queue");
   assert.ok(!staging.includes('queue = "cloudpilot-events-dlq"'), "staging must not use the production dead-letter queue");
@@ -39,8 +46,9 @@ test("production Worker remains bound only to its production D1 and queues", () 
   assert.equal(scalar(production, "name"), "cloudpilot-edge");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
-  const queueNames = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
-  assert.deepEqual(queueNames, ["cloudpilot-events", "cloudpilot-events-dlq"]);
+  const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
+  assert.deepEqual(configuredQueues, ["cloudpilot-events", "cloudpilot-events"]);
+  assert.match(production, /dead_letter_queue = "cloudpilot-events-dlq"/);
   assert.doesNotMatch(production, /cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e/);
 });
 
