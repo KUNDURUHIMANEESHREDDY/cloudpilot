@@ -9,7 +9,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "cloudpilot-staging"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"
 migrations_dir = "migrations"
 
 [[queues.producers]]
