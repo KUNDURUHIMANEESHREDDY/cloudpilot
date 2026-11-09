@@ -151,9 +151,16 @@ export async function makeReply(update,env){
   const counts=(rows?.results||[]).map(r=>r.status+": "+r.total);
   const dead=await env.DB.prepare("SELECT COUNT(*) AS total FROM orchestrator_jobs WHERE status='dead_letter'").first();
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
+  const steps=await env.DB.prepare("SELECT status,COUNT(*) AS total FROM orchestrator_step_runs GROUP BY status ORDER BY status").all();
+  const stepCounts=(steps?.results||[]).map(r=>r.status+": "+r.total);
+  const gates="Agent execution: "+(env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)?"enabled by configuration and entitlement marker":"LOCKED")+
+   "\nModel planning: "+(env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)?"enabled by configuration and entitlement marker":"LOCKED");
   return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
+   "\nAgent steps: "+(stepCounts.length?stepCounts.join("\n"):"none")+
    "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
-   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; "+(isD1NativePlanner(env)?"D1-native approval ledger; inference disabled and no execution dispatch.":"legacy planner bridge; no task can run before owner approval.")+"";
+   "\n"+gates+"\nScheduler: 15-minute Cron; approval and execution gates checked on every dispatch."+
+   "\nRecovery: expiring leases, bounded retry, evidence review and owner-gated recovery."+
+   "\nTask execution: "+(isD1NativePlanner(env)?"D1-native approval ledger; only approved plans can enter the agent dispatcher.":"legacy planner bridge; owner approval required.");
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
