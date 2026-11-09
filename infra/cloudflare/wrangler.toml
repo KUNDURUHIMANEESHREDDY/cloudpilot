@@ -28,7 +28,7 @@ crons = ["*/15 * * * *"]
 [vars]
 CLOUDPILOT_ENV = "production"
 TELEGRAM_OWNER_ID = "8593447241"
-NVIDIA_NIM_MODEL = "stepfun-ai/step-5-preview"
+NVIDIA_NIM_MODEL = "stg/nvidia/nemotron-3.5-bolt-e4b"
 NVIDIA_NIM_EXECUTION_ENABLED = "false"
 NVIDIA_NIM_TIMEOUT_MS = "15000"
 
