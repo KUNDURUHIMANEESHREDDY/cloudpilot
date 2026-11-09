@@ -23,7 +23,7 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
-/task <description> — create a draft plan
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — create a draft plan\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. AI planning is connected but inference remains paused until zero-cost entitlement is verified and explicitly enabled. No paid provider or fallback is configured.";
  if(command==="/nvidia_status"){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
@@ -61,7 +61,7 @@ async function makeReply(update,env){
    env.DB.prepare("SELECT COUNT(*) AS total, MAX(received_at) AS latest FROM inbound_events WHERE source='telegram'").first(),
    env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
   ]);
-AI orchestration: connected in draft-planning mode; inference remains gated until zero-cost entitlement is verified and explicitly enabled.
+  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nAI orchestration: connected in draft-planning mode; inference remains gated until zero-cost entitlement is verified and explicitly enabled.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI orchestration is not yet connected, so I cannot execute tasks or generate an AI answer yet.";
