@@ -31,6 +31,18 @@ export interface DockerSandboxConfig {
 const IMAGE_DIGEST = /^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/i;
 const MAX_TIMEOUT_MS = 15 * 60 * 1000;
 
+/** Return true only when Docker explicitly reports its rootless security option. */
+export function isRootlessDockerSecurityOptions(output: string): boolean {
+  let options: unknown;
+  try {
+    options = JSON.parse(output);
+  } catch {
+    return false;
+  }
+  return Array.isArray(options) && options.some((option) => option === "name=rootless");
+}
+
+
 export function validateSandboxFilePath(filePath: string): string[] {
   if (!filePath || filePath.length > 240 || filePath.includes("\0") || filePath.includes("\\")) {
     throw new Error("Sandbox file path is empty, too long, or contains an invalid character");
@@ -119,6 +131,25 @@ function execute(binary: string, args: string[], timeoutMs: number, outputLimit:
   });
 }
 
+async function requireRootlessDocker(binary: string): Promise<void> {
+  let info: SandboxRunResult;
+  try {
+    info = await execute(binary, ["info", "--format", "{{json .SecurityOptions}}"], 10_000, 4096);
+  } catch {
+    throw new Error("CloudPilot sandbox requires a reachable rootless Docker daemon; Docker preflight failed");
+  }
+  if (
+    info.exitCode !== 0 ||
+    info.timedOut ||
+    info.outputTruncated ||
+    !isRootlessDockerSecurityOptions(info.stdout.trim())
+  ) {
+    throw new Error(
+      "CloudPilot sandbox requires rootless Docker; refusing to run against an unavailable, rootful, or unrecognized daemon"
+    );
+  }
+}
+
 async function stopContainer(binary: string,cidFilePath: string): Promise<void> {
   const id = (await readFile(cidFilePath,"utf8").catch(() => "")).trim();
   if (!id || !/^[a-f0-9]{12,64}$/i.test(id)) return;
@@ -163,6 +194,9 @@ export class DockerSandboxRunner {
     }
     const timeoutMs = request.timeoutMs ?? this.#config.timeoutMs;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > MAX_TIMEOUT_MS) throw new Error("Sandbox timeout must be between 1000 ms and 15 minutes");
+    // Container UID 0 is mapped to the unprivileged daemon owner only in rootless Docker.
+    // Refuse rootful or unknown daemon configurations before creating a workspace.
+    await requireRootlessDocker(this.#config.dockerBinary);
     const workspace = await mkdtemp(join(tmpdir(),"cloudpilot-sandbox-"));
     const cidFile = join(tmpdir(),"cloudpilot-sandbox-" + randomUUID() + ".cid");
     try {
