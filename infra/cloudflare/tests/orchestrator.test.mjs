@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOrchestratorPlan, ORCHESTRATOR_POLICY } from "../src/orchestrator.mjs";
+import { createOrchestratorPlan, evaluateOrchestratorStep, replanOrchestratorFailure, ORCHESTRATOR_POLICY } from "../src/orchestrator.mjs";
 
 test("creates a deterministic, approval-gated fallback when model planning is disabled", async () => {
   const plan = await createOrchestratorPlan({}, {}, "Prepare a release checklist");
@@ -51,4 +51,25 @@ test("exposes bounded agent and tool routing policy with approval required", () 
   assert.equal(ORCHESTRATOR_POLICY.modelPlanningRequiresVerifiedFreeEntitlement, true);
   assert.ok(ORCHESTRATOR_POLICY.allowedAgents.includes("verifier"));
   assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));
+});
+
+test("result evaluation fails closed to human review while model planning is locked", async () => {
+  const result = await evaluateOrchestratorStep({}, {}, {
+    objective: "Build a tested feature",
+    step: { acceptance_criteria: "Tests pass" },
+    result: "Done",
+  });
+  assert.equal(result.decision, "human_review");
+  assert.equal(result.accepted, false);
+});
+
+test("failure replanning creates a new review-gated proposal without dispatch", async () => {
+  const plan = await replanOrchestratorFailure({}, {}, "Deploy staging", {
+    description: "Run acceptance tests",
+  }, "Health check timed out");
+  assert.equal(plan.mode, "deterministic_recovery_draft");
+  assert.equal(plan.recovery.requires_owner_review, true);
+  assert.equal(plan.review.required, true);
+  assert.equal(plan.execution.enabled, false);
+  assert.match(plan.objective, /Health check timed out/);
 });
