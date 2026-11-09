@@ -56,6 +56,7 @@ export function validatePlan(
     if (typeof step.objective !== "string" || !step.objective.trim() || step.objective.length > 4000) throw new Error("Plan step objective is invalid");
     if (!Array.isArray(step.capabilities) || !step.capabilities.every((item) => typeof item === "string")) throw new Error("Plan step capabilities must be a string array");
     const capabilities = step.capabilities as string[];
+    if (capabilities.length === 0) throw new Error("Plan step must request at least one granted capability");
     if (capabilities.some((capability) => !agent.capabilities.includes(capability))) throw new Error("Plan requested a capability outside agent grant: " + agent.id);
     if (!isRisk(step.risk)) throw new Error("Plan step risk classification is invalid");
     const riskRank: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2, critical: 3 };
