@@ -1,19 +1,21 @@
 # CloudPilot Cloudflare edge runtime
 
-**Status: scaffold committed; not deployed.** This is a safe first slice, not a completed migration.
+**Status: Cloudflare resources provisioned and Worker deployed; the narrow Telegram/scheduler slice is partially runtime-verified as of 2026-11-09 11:17 IST.** This is not a completed migration or an AI-agent runtime.
 
 ## What this slice provides
 
 - `GET /health`: non-sensitive runtime health response.
 - `POST /telegram/webhook`: validates Telegram's webhook secret header and queues a validated update.
-- Queue consumer: idempotently stores Telegram update IDs in D1.
+- Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified `/start`, `/help`, `/status`, and generic receipt replies through a D1 outbox. It does not execute AI tasks.
 - Cron trigger: writes a scheduler heartbeat only; it does not claim to run autonomous agents.
 
 No bot token, GitHub credentials, source records, or secret values belong in this directory or Git history.
 
-## Required Cloudflare resources
+## Provisioned Cloudflare resources
 
-Create these resources in the Cloudflare dashboard on the Free plan, after confirming the account can use them without adding a payment method:
+The Cloudflare API confirmed these resources on 2026-11-09: Worker `cloudpilot-edge` (100% traffic on the current deployment; workers.dev enabled), D1 database `cloudpilot`, queue `cloudpilot-events`, dead-letter queue `cloudpilot-events-dlq`, and a `*/15 * * * *` Cron Trigger. The primary queue has one Worker producer and one consumer. The Worker has D1/queue bindings, an owner-identity binding, and Telegram token/webhook secret bindings. Secret values were not read.
+
+The account's billing/plan state has not been verified. Resource existence does not prove the ₹0/no-card requirement; do not claim that constraint is certified.
 
 1. Worker named `cloudpilot-edge`.
 2. D1 database named `cloudpilot`; replace the placeholder `database_id` in `wrangler.toml`.
@@ -33,7 +35,7 @@ npx wrangler d1 migrations apply cloudpilot --local
 npx wrangler dev --config infra/cloudflare/wrangler.toml
 ```
 
-After resources are provisioned and secrets entered through Cloudflare's secret manager:
+For an intentionally authorized future deployment after code review and runtime verification:
 
 ```sh
 npx wrangler d1 migrations apply cloudpilot --remote --config infra/cloudflare/wrangler.toml
@@ -44,8 +46,8 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The current queue consumer stores inbound Telegram updates; it does not execute AI tasks or send Telegram replies.
-- The cron handler is a heartbeat, not the 48-hour project cycle.
+- The queue consumer persists inbound Telegram updates and sends a limited owner-only reply set (`/start`, `/help`, `/status`, and generic receipt acknowledgments). It does not execute AI tasks, create projects, manage approvals, or run the 48-hour project cycle.
+- The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
