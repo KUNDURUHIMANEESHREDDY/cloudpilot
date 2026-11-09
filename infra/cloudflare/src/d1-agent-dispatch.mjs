@@ -31,7 +31,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
           || !Array.isArray(step.depends_on || [])) throw new Error("Stored plan step "+(i+1)+" failed validation");
         await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,String(step.tool||"none"),JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk||"medium",depends_on:step.depends_on||[]}),now,now).run();
       }
-      await env.DB.prepare("UPDATE orchestrator_step_runs SET status=CASE WHEN attempt_count<2 THEN 'retry' ELSE 'needs_review' END,lease_token=NULL,lease_until=NULL,last_error='Previous agent lease expired',updated_at=? WHERE task_id=? AND status='leased' AND lease_until<=?").bind(now,job.task_id,now).run();
+      await env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Previous agent lease expired; replay withheld to avoid duplicate side effects',updated_at=? WHERE task_id=? AND status='leased' AND lease_until<=?").bind(now,job.task_id,now).run();
       const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows=ledger?.results||[];
       if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
@@ -67,9 +67,8 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       const priorResults=prior.filter(row=>row.status==="succeeded").map(row=>({step_id:row.step_id,result_text:row.result_text}));
       const worker=await runAgentWorker(env,step,{objective:job.description,priorResults});
       if(worker.status!=="completed") {
-        const attempts=Number(pending.attempt_count||0)+1;
-        const stepStatus=worker.status==="retry"&&attempts<2?"retry":"needs_review";
-        const message=String(worker.error||"Agent step blocked").slice(0,500);
+        const stepStatus="needs_review";
+        const message=String(worker.error||"Agent step blocked; owner review required and automatic replay withheld").slice(0,500);
         await env.DB.batch([
           env.DB.prepare("UPDATE orchestrator_step_runs SET status=?,lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(stepStatus,message,now,job.task_id,pending.step_id,stepLease),
           env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(message,now,job.id,lease),
