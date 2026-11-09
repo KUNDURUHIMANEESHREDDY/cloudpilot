@@ -157,6 +157,15 @@ async function makeReply(update,env){
   const result=await env.DB.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?").bind(String(env.TELEGRAM_OWNER_ID),key.toLowerCase()).run();
   return Number(result?.meta?.changes||0)>0?"Deleted durable memory key: "+key:"No memory found for key: "+key;
  }
+ if(command==="/task"&&isD1NativePlanner(env)){
+  const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
+  if(!description)return "Usage: /task <description>\n\nThe D1-native planner saves a reviewable draft and waits for your approval. Execution remains disabled."; 
+  if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
+  const taskId="tg-"+String(update.update_id),now=new Date().toISOString();
+  const {approval}=await createD1NativeTask(update,env,description,taskId,now);
+  if(!approval)return "Task saved, but the approval record could not be loaded. No execution was started.";
+  return "Task saved by the D1-native planner\nTask ID: "+taskId+"\nStatus: "+approval.status+"\nApproval ID: "+approval.id+"\nExpires: "+approval.expires_at+"\n\nReview with /approvals. Approve using /approve "+approval.id+" <reason>. Approval does not start execution; inference remains disabled."; 
+ }
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
   if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
@@ -198,6 +207,14 @@ async function makeReply(update,env){
   const nextStep=approvalStatus==="pending"?"\n\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.":approvalStatus==="approved"?"\n\nThe existing planner has already recorded owner approval.":"\n\nThe task is rejected and will not execute.";
   return "Task submitted to CloudPilot planner\nD1 ID: "+taskId+"\nPlanner ID: "+pipelineTaskId+"\nStatus: "+statusLabel+"\nApproval: "+approvalId+nextStep;
  }
+ if((command==="/approve"||command==="/reject")&&isD1NativePlanner(env)){
+  const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
+  if(!UUID.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
+  const decision=command==="/approve"?"approved":"rejected",now=new Date().toISOString();
+  const result=await decideD1NativeApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,reason,now);
+  if(!result.ok)return result.message;
+  return "Task "+decision+" in the D1-native planner\nTask ID: "+result.taskId+"\nApproval: "+approvalId+"\n"+(decision==="approved"?"Execution remains blocked until inference is independently verified and enabled. No job was dispatched.":"The task is cancelled; no execution was dispatched.");
+ }
  if(command==="/approve"||command==="/reject"){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
@@ -213,6 +230,12 @@ async function makeReply(update,env){
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT id,?,?,? FROM tasks WHERE approval_id=?").bind("task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT r.id,?,?,? FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.approval_id=?").bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
   return "Task execution "+decision+"\nApproval: "+approvalId+"\nPlanner task: "+approval.task_id+"\n"+(decision==="approved"?"The existing task planner may now claim the task.":"The task has been stopped.");
+ }
+ if(command==="/approvals"&&isD1NativePlanner(env)){
+  const result=await env.DB.prepare("SELECT a.id,a.task_id,a.expires_at,t.description FROM task_approvals a JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=? AND a.status='pending' AND a.expires_at>? ORDER BY a.created_at LIMIT 10").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).all();
+  const rows=result?.results||[];
+  if(!rows.length)return "No pending approvals.";
+  return "Pending D1-native approvals\n\n"+rows.map((a,i)=>(i+1)+". "+a.id+"\nTask: "+a.description.slice(0,160)+"\nTask ID: "+a.task_id+"\nExpires: "+a.expires_at).join("\n\n");
  }
  if(command==="/approvals"){
   const result=await pipelineRequest(env,"/v1/approvals?limit=10");
