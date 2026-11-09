@@ -281,7 +281,7 @@ async function makeReply(update,env){
  }
  if(text.length>4000)return "Message is too long for the current safe chat limit (4,000 characters).";
  try{
-  const history=await env.DB.prepare("SELECT e.payload_json,o.reply_text FROM inbound_events e LEFT JOIN telegram_reply_outbox o ON o.update_id=e.source_event_id WHERE e.source='telegram' AND json_extract(e.payload_json,'$.message.chat.id')=? ORDER BY e.received_at DESC LIMIT 8").bind(String(m.chat.id)).all();
+  const history=await env.DB.prepare("SELECT e.payload_json,o.reply_text FROM inbound_events e LEFT JOIN telegram_reply_outbox o ON o.update_id=e.source_event_id WHERE e.source='telegram' AND json_extract(e.payload_json,'$.message.chat.id')=? AND e.source_event_id<>? ORDER BY e.received_at DESC LIMIT 8").bind(String(m.chat.id),String(update.update_id)).all();
   const turns=[];
   for(const row of (history?.results||[]).reverse()){
    let prior;try{prior=JSON.parse(row.payload_json);}catch{continue;}
