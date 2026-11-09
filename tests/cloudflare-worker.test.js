@@ -286,7 +286,7 @@ test("owner /task command persists a task but does not claim execution", async (
     item.sql.includes("INSERT OR IGNORE INTO tasks") &&
     item.values[4] === "Build a secure task scheduler"));
   assert.ok(statements.some((item) =>
-    item.sql.includes("INSERT INTO task_events") &&
+    item.sql.includes("INSERT OR IGNORE INTO task_events") &&
     item.values[1] === "task.accepted"));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_runs") && item.values[2] === "awaiting_provider"));
   assert.ok(statements.some((item) => item.sql.includes("INSERT OR IGNORE INTO task_run_events") && item.values[1] === "run.created"));
