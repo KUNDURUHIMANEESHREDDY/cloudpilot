@@ -1,3 +1,5 @@
+> **Current review status:** This file contains the historical review and superseded PostgreSQL/Linux hosting proposal. The accepted Cloudflare-native hosting decision is ADR-0006, and the current Stage 1 verification result, live inventory and remaining activation gates are recorded in [STAGE-1-ARCHITECTURE-BASELINE.md](STAGE-1-ARCHITECTURE-BASELINE.md). Where this historical review or its conclusion conflicts with ADR-0006 or the Stage 1 baseline, those newer documents take precedence. Stage 1 design is verified; production/runtime activation is not approved.
+
 > **SUPERSEDED HOSTING BASELINE — READ BEFORE USING THIS REVIEW**
 >
 > The original hosting and persistence recommendations in Sections 3, 4, 8 and 9 below are historical and are **not the approved target architecture**. The owner subsequently selected Cloudflare-native hosting. **ADR-0006 (\`docs/ADR-0006-CLOUDFLARE-NATIVE-HOSTING.md\`) is authoritative** for hosting, runtime and persistence decisions and takes precedence wherever this review conflicts with it.
