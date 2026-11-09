@@ -28,3 +28,6 @@ CLOUDPILOT_ENV = "staging"
 TELEGRAM_OWNER_ID = "8593447241"
 
 # Deliberately no [ai] binding: staging cannot send inference or incur model usage.
+
+[triggers]
+crons = ["*/15 * * * *"]
