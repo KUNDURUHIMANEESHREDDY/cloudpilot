@@ -113,13 +113,13 @@ export async function evaluateOrchestratorStep(env, db, input) {
     step: input?.step || {},
     result: String(input?.result || "").slice(0, 3000),
   };
-  if (env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED !== "true"
-      || env.NVIDIA_NIM_PLANNING_ENABLED !== "true"
+  if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"
+      || env.NVIDIA_NIM_EXECUTION_ENABLED !== "true"
       || !isNvidiaNimFreeEntitlementVerified(env)) {
     return {
       decision: "human_review",
       accepted: false,
-      rationale: "Model-based result evaluation is locked until explicit model flags and verified zero-cost entitlement are present.",
+      rationale: "Model-based result evaluation is locked until explicit agent-execution flags and verified zero-cost entitlement are present.",
       evidence_required: ["step acceptance criteria", "verifiable result or artifact"],
     };
   }
