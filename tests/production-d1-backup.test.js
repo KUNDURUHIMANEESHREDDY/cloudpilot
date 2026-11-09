@@ -66,3 +66,18 @@ test("backup encryption utility authenticates ciphertext and detects tampering",
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("backup verification plaintext is removed even when round-trip verification fails", () => {
+  const decrypt = workflow.indexOf("d1-backup-crypto.mjs decrypt production.sql.enc backup-verification.sql");
+  const tryBlock = workflow.lastIndexOf("try {", decrypt);
+  const finallyBlock = workflow.indexOf("finally {", decrypt);
+  const cleanup = workflow.indexOf('Remove-Item "backup-verification.sql" -Force', finallyBlock);
+  const manifest = workflow.indexOf("$manifest = @{", cleanup);
+
+  assert.ok(decrypt >= 0, "authenticated decryption must run");
+  assert.ok(tryBlock >= 0 && tryBlock < decrypt, "decryption must be inside try");
+  assert.ok(finallyBlock > decrypt, "cleanup must be in finally");
+  assert.ok(cleanup > finallyBlock, "finally must remove the decrypted dump");
+  assert.ok(manifest > cleanup, "manifest creation and upload preparation must follow cleanup");
+  assert.match(workflow.slice(finallyBlock, manifest), /if \(Test-Path "backup-verification\\.sql"\)/);
+});
