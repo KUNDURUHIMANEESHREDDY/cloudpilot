@@ -280,7 +280,18 @@ export default {
   const url=new URL(request.url);
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
   if(request.method==="GET"&&url.pathname==="/ready"){
-   if(!hasTelegramBindings(env)||!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   if(isD1NativePlanner(env)){
+    try{
+     const required=[...REQUIRED_D1_TABLES,"execution_plans","task_approvals"];
+     const placeholders=required.map(()=>"?").join(",");
+     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...required).first();
+     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
+     if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
+    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);}
+    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled"});
+   }
+   if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{
     const placeholders=REQUIRED_D1_TABLES.map(()=>"?").join(",");
     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
@@ -328,6 +339,21 @@ export default {
    const now=new Date(controller.scheduledTime).toISOString();
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
+   if(isD1NativePlanner(env)){
+    const expired=await env.DB.prepare("SELECT id,task_id FROM task_approvals WHERE status='pending' AND expires_at<=? LIMIT 25").bind(now).all();
+    for(const item of (expired?.results||[])){
+     const result=await env.DB.prepare("UPDATE task_approvals SET status='expired',decided_at=? WHERE id=? AND status='pending' AND expires_at<=?").bind(now,item.id,now).run();
+     if(Number(result?.meta?.changes||0)!==1)continue;
+     await env.DB.batch([
+      env.DB.prepare("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND status='waiting_approval'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE task_runs SET state='cancelled',updated_at=? WHERE task_id=? AND state='waiting_approval'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE execution_plans SET status='rejected',updated_at=? WHERE task_id=? AND status='draft'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='cancelled',last_error='Owner approval expired',updated_at=? WHERE task_id=? AND status='blocked'").bind(now,item.task_id),
+      env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(item.task_id,"task.approval_expired","Owner approval expired; task cancelled without execution.",now)
+     ]);
+    }
+    return;
+   }
    if(!hasPipelineBindings(env)||!(await hasPipelineSchema(env.DB)))return;
    const due=await env.DB.prepare("SELECT j.id,j.task_id,t.source_event_id,t.description FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE ((j.status IN ('pending','retry','blocked') AND j.next_attempt_at<=?) OR (j.status='leased' AND j.lease_until<=?)) AND j.attempt_count<j.max_attempts ORDER BY j.next_attempt_at LIMIT 5").bind(now,now).all();
    for(const job of (due?.results||[])){
