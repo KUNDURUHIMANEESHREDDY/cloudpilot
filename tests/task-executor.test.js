@@ -14,10 +14,7 @@ function fixture(events) {
     async refresh() {
       return {
         catalogue: STATIC_AGENT_CATALOGUE,
-        executors: [{
-          agentId: "product-researcher",
-          async execute() { executions += 1; return { unexpected: true }; }
-        }]
+        executors: []
       };
     },
     supportedDepartments() { return ["research"]; }
