@@ -81,7 +81,47 @@ jobs:
           $plainHash = (node scripts/d1-backup-crypto.mjs sha256 production.sql | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $plainHash -notmatch '^[a-f0-9]{64}$') { throw "Could not calculate plaintext SHA-256." }
           $encryptedHash = (node scripts/d1-backup-crypto.mjs sha256 production.sql.enc | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $encryptedHash -notmatch '^[a-f0-9]{64}$') { throw "Could not calculate encrypted SHA-256." }
+          if ($LASTEXITCODE -ne 0 -or $encryptedHash -notmatch '^[a-f0-9]{64}
+            format = "CLOUDPILOT_D1_BACKUP_V1"
+            database = "cloudpilot"
+            database_id = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
+            source_commit = "$env:GITHUB_SHA"
+            created_utc = [DateTime]::UtcNow.ToString("o")
+            plaintext_file = "production.sql"
+            plaintext_sha256 = $plainHash
+            encrypted_file = "production.sql.enc"
+            encrypted_sha256 = $encryptedHash
+            encryption = "AES-256-GCM; scrypt N=131072,r=8,p=1"
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "manifest.json" -Encoding utf8
+          Remove-Item "production.sql" -Force
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudpilot-production-d1-backup-${{ github.run_id }}
+          path: |
+            production.sql.enc
+            manifest.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Report backup metadata (no secrets)
+        run: |
+          $manifest = Get-Content "manifest.json" -Raw | ConvertFrom-Json
+          Write-Host "Encrypted production D1 artifact uploaded."
+          Write-Host "Database: $($manifest.database)"
+          Write-Host "Source commit: $($manifest.source_commit)"
+          Write-Host "Plaintext SHA-256: $($manifest.plaintext_sha256)"
+          Write-Host "Encrypted SHA-256: $($manifest.encrypted_sha256)"
+          Write-Host "Retention: 30 days. This artifact is not a permanent archival backup."
+) { throw "Could not calculate encrypted SHA-256." }
+          node scripts/d1-backup-crypto.mjs decrypt production.sql.enc backup-verification.sql $plainHash
+          if ($LASTEXITCODE -ne 0) { throw "Encrypted backup round-trip verification failed." }
+          $verifiedHash = (node scripts/d1-backup-crypto.mjs sha256 backup-verification.sql | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $verifiedHash -ne $plainHash) { throw "Backup round-trip checksum mismatch." }
+          Remove-Item "backup-verification.sql" -Force
           $manifest = @{
             format = "CLOUDPILOT_D1_BACKUP_V1"
             database = "cloudpilot"
