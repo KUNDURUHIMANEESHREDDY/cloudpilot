@@ -65,5 +65,6 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0007_task_lifecycle_states.sql",
     "0008_orchestrator_memory_recovery.sql",
     "0009_d1_native_approvals.sql",
+    "0010_orchestrator_step_runs.sql",
   ]);
 });
