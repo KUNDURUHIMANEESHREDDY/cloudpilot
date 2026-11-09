@@ -76,3 +76,28 @@ After deployment, verify:
 6. No inference is called, no approval is synthesized, and no production D1/queue/Worker binding is referenced.
 
 Do not apply migration `0008` to production or deploy the production Worker until the staging acceptance evidence and rollback plan are reviewed.
+
+
+## D1-native staging acceptance (current release path)
+
+The current staging configuration uses `CLOUDPILOT_PLANNER_MODE=d1-native`. This supersedes the earlier transitional Node/PostgreSQL planner-bridge prerequisites above for the staging Worker only. Production remains on its existing runtime and is not changed by this path.
+
+The current manual `CloudPilot Staging Deploy` workflow:
+
+1. Runs build, workforce, Cloudflare regression, dependency-audit and secret-scan gates.
+2. Applies all reviewed migrations through `0009_d1_native_approvals.sql` to `cloudpilot-staging` only.
+3. Deploys `cloudpilot-edge-staging` only and installs the dedicated staging Telegram bot secrets.
+4. Checks `/health` and `/ready`, registers the dedicated staging bot webhook, then runs `infra/cloudflare/scripts/staging-acceptance.mjs`.
+
+The live acceptance runner sends signed synthetic Telegram webhook updates to the staging Worker and verifies the resulting D1 records plus actual Telegram reply delivery. It covers duplicate-update recovery/idempotency, task creation, owner approval, rejection, and the invariant that approval leaves the task blocked at `awaiting_provider` while inference is disabled. The local Cloudflare suite additionally exercises transient delivery retry and expired-approval recovery against an in-memory SQLite database built from the real migrations.
+
+Before dispatching the workflow:
+
+- In Telegram, open the **dedicated staging bot** and send `/start` once so it can reply to the owner chat.
+- In GitHub repository Settings → Environments → `cloudpilot-staging`, configure `CLOUDFLARE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`. Use a bot created specifically for staging; never reuse the production bot token.
+- Confirm the `cloudpilot` self-hosted Windows runner is online. The workflow is manual and runs on that labelled runner.
+- Keep the production Worker, production D1, production queues and production webhook untouched.
+
+After the workflow succeeds, open the staging bot in Telegram. Use `/help`, then `/task <description>`, `/approvals`, `/approve <approval-id> <reason>`, `/reject <approval-id> <reason>`, `/tasks`, and `/orchestrator`. Approval is a recorded human decision only; it does not activate inference or dispatch execution.
+
+The workflow's live synthetic acceptance messages are delivered to the owner in the staging Telegram chat. A successful run is staging evidence, not production authorization. Production still requires the separate release gates in `docs/PRODUCTION-RELEASE-GATES.md`.
