@@ -31,6 +31,10 @@ RestrictRealtime=yes
 ProtectProc=invisible
 ProcSubset=pid
 LimitNOFILE=65536
+# The worker reaches the Docker socket for isolated sandbox verification. ProtectSystem=strict
+# would block that socket, so the runtime directory is explicitly writable for this unit only.
+ReadWritePaths=/var/run /var/lib/docker
+SupplementaryGroups=docker
 StandardOutput=journal
 StandardError=journal
 

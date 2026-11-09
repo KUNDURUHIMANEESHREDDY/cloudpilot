@@ -34,7 +34,7 @@ log "target host: $(. /etc/os-release && echo "$PRETTY_NAME") / kernel $(uname -
 MEMORY_MB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 ))
 MEMORY_BUDGET_MB=$(( MEMORY_MB - 350 ))
 log "total memory: ${MEMORY_MB}MB; node/service budget after the OS: ${MEMORY_BUDGET_MB}MB"
-if (( MEMORY_BUDGET_MB < MEMORY_LIMIT_SENTINEL 2>/dev/null || MEMORY_BUDGET_MB < 500 )); then
+if (( MEMORY_BUDGET_MB < 500 )); then
   log "WARNING: this host has less than 500MB free for services after the OS."
   log "         Run Postgres and the worker on one VM, or move to the Arm A1 free tier."
 fi
@@ -113,6 +113,25 @@ if [[ ! -f "$ENV_FILE_TARGET" ]]; then
 else
   log "keeping the existing $ENV_FILE_TARGET"
 fi
+# An extra env file carries credentials the operator pastes outside the shell (so they never
+# appear in shell history), for example a Telegram bot token. It is merged into the target
+# without overwriting anything already set.
+if [[ -n "$EXTRA_ENV_FILE" ]]; then
+  [[ -f "$EXTRA_ENV_FILE" ]] || die "extra env file not found: $EXTRA_ENV_FILE"
+  while IFS= read -r line; do
+    case "$line" in \#*|"") continue ;; esac
+    key="${line%%=*}"
+    [[ -n "$key" && "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if grep -q "^${key}=" "$ENV_FILE_TARGET"; then
+      sed -i "s|^${key}=.*|${line}|" "$ENV_FILE_TARGET"
+    else
+      printf '%s\n' "$line" >> "$ENV_FILE_TARGET"
+    fi
+  done < "$EXTRA_ENV_FILE"
+  chown root:"$SERVICE_USER" "$ENV_FILE_TARGET"
+  chmod 0640 "$ENV_FILE_TARGET"
+  log "merged credentials from $EXTRA_ENV_FILE into $ENV_FILE_TARGET"
+fi
 if [[ -n "$ENV_SOURCE" ]]; then
   [[ -f "$ENV_SOURCE" ]] || die "env file not found: $ENV_SOURCE"
   install -m 0640 -o root -g "$SERVICE_USER" "$ENV_SOURCE" "$ENV_FILE_TARGET"
@@ -126,6 +145,22 @@ for unit in "$APP_DIR"/infra/systemd/cloudpilot-*.service; do
 done
 systemctl daemon-reload
 systemctl enable cloudpilot-api.service cloudpilot-scheduler.service cloudpilot-telegram.service cloudpilot-worker.service cloudpilot-whatsapp.service >/dev/null
+
+# Restore the durable organization from a dump produced by transfer-database.mjs. This is what
+# makes "everything moves to the cloud" true: the owner UUID (bound into every credential),
+# the workforce registry, task history, approvals and memory all survive the move.
+if [[ -n "$RESTORE_DUMP" ]]; then
+  [[ -f "$RESTORE_DUMP" ]] || die "restore dump not found: $RESTORE_DUMP"
+  log "restoring durable state from $RESTORE_DUMP"
+  sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${CLOUDPILOT_DATABASE_NAME:-cloudpilot}'" | grep -q 1 \
+    || sudo -u postgres createdb -O "${CLOUDPILOT_DATABASE_USER:-cloudpilot}" "${CLOUDPILOT_DATABASE_NAME:-cloudpilot}"
+  sudo -u "$SERVICE_USER" env HOME="/home/$SERVICE_USER" \
+    PGPASSWORD="$CLOUDPILOT_DATABASE_PASSWORD" \
+    psql -U "${CLOUDPILOT_DATABASE_USER:-cloudpilot}" -d "${CLOUDPILOT_DATABASE_NAME:-cloudpilot}" \
+    -h 127.0.0.1 -v ON_ERROR_STOP=0 -q < "$RESTORE_DUMP" >/dev/null \
+    || die "restore failed; inspect it with: psql -U cloudpilot -d cloudpilot -f $RESTORE_DUMP"
+  log "durable state restored from the dump"
+fi
 
 log "applying a default-deny firewall that still allows SSH and outbound HTTPS"
 if command -v ufw >/dev/null 2>&1; then
