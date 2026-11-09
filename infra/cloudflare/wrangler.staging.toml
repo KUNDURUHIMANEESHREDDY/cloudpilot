@@ -25,6 +25,7 @@ dead_letter_queue = "cloudpilot-events-dlq-staging"
 
 [vars]
 CLOUDPILOT_ENV = "staging"
+CLOUDPILOT_PLANNER_MODE = "d1-native"
 TELEGRAM_OWNER_ID = "8593447241"
 
 # Deliberately no [ai] binding: staging cannot send inference or incur model usage.
