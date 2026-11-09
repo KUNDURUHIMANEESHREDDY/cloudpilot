@@ -18,21 +18,21 @@ async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/help — show commands\n\nTask intake and durable task storage are connected. Execution, organization, approvals and AI-agent orchestration remain paused until a verified zero-cost AI provider is configured. Ordinary messages are recorded.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/task <description> — save a task\n/tasks — list recent tasks\n/help — show commands\n\nTask intake and durable task storage are connected. Execution, organization, approvals and AI-agent orchestration remain paused until a verified zero-cost AI provider is configured. Ordinary messages are recorded.";
  if(command==="/task"){
-  const description=text.replace(/^\\/task(?:@\\w+)?\\s*/i,"").trim();
-  if(!description)return "Usage: /task <what you want CloudPilot to do>\\n\\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
+  const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
+  if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
   if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
   const taskId="tg-"+String(update.update_id), now=new Date().toISOString();
   await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_provider',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; execution held because no verified zero-cost inference provider is configured.",now).run();
-  return "Task saved\\nID: "+taskId+"\\nStatus: awaiting_provider\\n\\nCloudPilot has persisted your task. Execution is paused until a verified zero-cost AI provider is configured. No paid provider or fallback will be used.";
+  return "Task saved\nID: "+taskId+"\nStatus: awaiting_provider\n\nCloudPilot has persisted your task. Execution is paused until a verified zero-cost AI provider is configured. No paid provider or fallback will be used.";
  }
  if(command==="/tasks"){
   const result=await env.DB.prepare("SELECT id,description,status,created_at FROM tasks ORDER BY created_at DESC LIMIT 10").all();
   const rows=result?.results||[];
   if(!rows.length)return "No tasks saved yet. Send /task <description> to create one.";
-  return "Recent CloudPilot tasks\\n\\n"+rows.map((t,i)=>(i+1)+". ["+t.status+"] "+t.description.slice(0,180)+"\\nID: "+t.id).join("\\n\\n");
+  return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+t.status+"] "+t.description.slice(0,180)+"\nID: "+t.id).join("\n\n");
  }
  if(command==="/status"){
   const [events,heartbeat]=await Promise.all([
