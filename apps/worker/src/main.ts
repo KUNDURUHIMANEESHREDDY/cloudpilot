@@ -21,6 +21,7 @@ import { SecurityAuditor } from "../../../packages/organization/src/security.js"
 import { DeploymentEngine } from "../../../packages/organization/src/deployments.js";
 import { EvolutionEngine } from "../../../packages/organization/src/evolution.js";
 import { registerOrganizationTools } from "../../../packages/organization/src/tools.js";
+import { ProviderRouter } from "../../../packages/providers/src/router.js";
 import { createProviderRuntime } from "./provider-runtime.js";
 import { createGitHubRuntime } from "./github-runtime.js";
 import { createResearchRuntime } from "./research-runtime.js";
@@ -28,7 +29,12 @@ import { createResearchRuntime } from "./research-runtime.js";
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
+// An inference provider is optional: a control-plane-only or Telegram-only deployment starts
+// with an empty router, and any inference request then fails closed at the router boundary.
 const providerRuntime = createProviderRuntime();
+const providers: ProviderRouter = providerRuntime
+  ? providerRuntime.router
+  : new ProviderRouter([],{ onHealth: async () => undefined });
 const approvals = new ApprovalStore(databaseUrl);
 const gateway = new ToolGateway(databaseUrl, approvals);
 const store = new PostgresTaskStore(databaseUrl);
@@ -105,30 +111,30 @@ try {
     ...(evolution ? { evolution } : {})
   });
 
-  operationsExecutor = new OperationsAgentExecutor(databaseUrl,providerRuntime.router);
+  operationsExecutor = new OperationsAgentExecutor(databaseUrl,providers);
   const factories = new Map<string, ExecutorFactory>();
   factories.set("site-reliability-engineer", () => operationsExecutor);
   if (githubRuntime) {
-    factories.set("engineering-lead", () => new GitHubEngineeringAgentExecutor("engineering-lead",providerRuntime.router,gateway));
-    factories.set("software-engineer", () => new GitHubEngineeringAgentExecutor("software-engineer",providerRuntime.router,gateway));
-    factories.set("quality-engineer", () => new GitHubEngineeringAgentExecutor("quality-engineer",providerRuntime.router,gateway));
+    factories.set("engineering-lead", () => new GitHubEngineeringAgentExecutor("engineering-lead",providers,gateway));
+    factories.set("software-engineer", () => new GitHubEngineeringAgentExecutor("software-engineer",providers,gateway));
+    factories.set("quality-engineer", () => new GitHubEngineeringAgentExecutor("quality-engineer",providers,gateway));
   }
   if (researchRuntime) {
-    factories.set("product-researcher", () => new ResearchAgentExecutor(providerRuntime.router,gateway,intelligenceStore));
+    factories.set("product-researcher", () => new ResearchAgentExecutor(providers,gateway,intelligenceStore));
   }
   if (researchRuntime && githubRuntime) {
-    factories.set("innovation-architect", () => new InnovationAgentExecutor(providerRuntime.router,gateway,gateway));
+    factories.set("innovation-architect", () => new InnovationAgentExecutor(providers,gateway,gateway));
   }
 
   const workforce = new WorkforceRuntime({
     registry,
-    providers: providerRuntime.router,
+    providers,
     tools: gateway,
     availableCapabilities: gateway.capabilities(),
     factories
   });
   const snapshot = await workforce.refresh(true);
-  const executor = new PlannedTaskExecutor({ store, providers: providerRuntime.router, workforce, globalConcurrency: 6 });
+  const executor = new PlannedTaskExecutor({ store, providers, workforce, globalConcurrency: 6 });
   const worker = new TaskWorker(store, executor, {
     workerId: process.env.CLOUDPILOT_WORKER_ID?.trim() || "cloudpilot-worker-" + process.pid,
     leaseSeconds: 90,
@@ -161,7 +167,7 @@ try {
     registry.close(),
     gateway.close(),
     approvals.close(),
-    providerRuntime.close(),
+    (providerRuntime ? providerRuntime.close() : Promise.resolve()),
     ...(operationsExecutor ? [operationsExecutor.close()] : []),
     ...(researchRuntime ? [researchRuntime.close()] : []),
     ...(githubRuntime ? [githubRuntime.close()] : [])

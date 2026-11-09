@@ -61,7 +61,7 @@ export function buildDockerRunArguments(
     "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
     "--label=cloudpilot.sandbox=true",
     "--cidfile", cidFilePath,
-    "--mount", "type=bind,src=" + workspacePath + ",dst=/workspace,rw",
+    "--mount", "type=bind,src=" + workspacePath + ",dst=/workspace,readonly=false",
     "--workdir=/workspace",
     imageDigest,
     ...command

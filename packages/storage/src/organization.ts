@@ -294,7 +294,10 @@ export class OrganizationStore {
   }
 
   async setState(key: string, value: unknown): Promise<void> {
-    if (!/^[a-z0-9][a-z0-9._:-]{1,120}$/.test(key)) throw new Error("System state key contains unsupported characters");
+    // Internal keys are lowercase-dotted identifiers; the strict character class keeps the
+    // primary key an opaque identifier rather than user-controlled text. Uppercase is
+    // permitted because several durable markers are camelCase.
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{1,120}$/.test(key)) throw new Error("System state key contains unsupported characters");
     assertNoLikelySecrets(JSON.stringify(value ?? null) ?? "null", "System state");
     await this.#pool.query(
       "INSERT INTO system_state(state_key,state_value) VALUES($1,$2) ON CONFLICT(state_key) DO UPDATE SET state_value=EXCLUDED.state_value,updated_at=now()",

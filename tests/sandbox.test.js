@@ -34,7 +34,9 @@ test("Docker sandbox disables network and drops ambient privileges", () => {
   assert.ok(args.includes("--user=0:0"));
   assert.ok(args.includes("--cpus=2"));
   assert.ok(args.includes("--pull=never"));
-  assert.ok(args.includes("type=bind,src=/tmp/workspace,dst=/workspace,rw"));
+  // Docker rejects the `-v` shorthand `rw` and the bare `readwrite` inside a --mount field list:
+  // every field must be key=value. `readonly=false` is the explicit read-write form Docker accepts.
+  assert.ok(args.includes("type=bind,src=/tmp/workspace,dst=/workspace,readonly=false"));
   assert.equal(args.includes("--privileged"),false);
 });
 
