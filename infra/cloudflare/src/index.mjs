@@ -26,6 +26,8 @@ async function makeReply(update,env){
   const taskId="tg-"+String(update.update_id), now=new Date().toISOString();
   await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_provider',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; execution held because no verified zero-cost inference provider is configured.",now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind("run-"+taskId,taskId,"awaiting_provider",0,3,now,now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","Execution ledger created; waiting for a verified zero-cost provider.",now).run();
   return "Task saved\nID: "+taskId+"\nStatus: awaiting_provider\n\nCloudPilot has persisted your task. Execution is paused until a verified zero-cost AI provider is configured. No paid provider or fallback will be used.";
  }
  if(command==="/tasks"){
