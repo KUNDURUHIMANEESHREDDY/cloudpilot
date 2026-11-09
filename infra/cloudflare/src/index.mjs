@@ -61,7 +61,7 @@ async function makeReply(update,env){
   return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nAI orchestration: connected in draft-planning mode; inference remains gated until zero-cost entitlement is verified and explicitly enabled.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
- return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI task planning is connected but remains paused until the zero-cost and explicit-enable gates pass.";
+ return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI orchestration: connected in draft-planning mode; task planning remains paused until zero-cost and explicit-enable gates pass.";
 }
 export default {
  async fetch(request,env){
