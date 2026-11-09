@@ -1,0 +1,148 @@
+name: CloudPilot Production Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: "Type DEPLOY to authorize the production release workflow."
+        required: true
+        type: string
+        default: "STOP"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudpilot-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == 'DEPLOY'
+    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell -ExecutionPolicy Bypass -File {0}
+    env:
+      CLOUDFLARE_STAGING_BASE_URL: ${{ vars.CLOUDFLARE_STAGING_BASE_URL }}
+    steps:
+      - name: Checkout protected main
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run complete CI and security gates
+        run: |
+          pnpm test
+          if ($LASTEXITCODE -ne 0) { throw "Build, typecheck or regression tests failed." }
+          pnpm test:cloudflare-nim
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
+          pnpm audit --audit-level high
+          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
+          node scripts/security-gate.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
+
+      - name: Require successful isolated staging acceptance
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
+            throw "Set CLOUDFLARE_STAGING_BASE_URL in the cloudpilot-production environment."
+          }
+          $uri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
+          if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
+            throw "Staging URL must be HTTPS on workers.dev."
+          }
+          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
+          $health = Invoke-RestMethod -Uri "$base/health" -Method Get -TimeoutSec 25
+          if ($health.ok -ne $true) { throw "Staging health check failed." }
+          $ready = Invoke-RestMethod -Uri "$base/ready" -Method Get -TimeoutSec 25
+          if ($ready.ok -ne $true -or $ready.ready -ne $true) {
+            throw "Staging readiness acceptance failed. Production deployment is blocked."
+          }
+
+  deploy-production:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == 'DEPLOY'
+    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    environment:
+      name: cloudpilot-production
+      url: ${{ vars.CLOUDFLARE_PRODUCTION_BASE_URL }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: powershell -ExecutionPolicy Bypass -File {0}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_PRODUCTION_BASE_URL: ${{ vars.CLOUDFLARE_PRODUCTION_BASE_URL }}
+    steps:
+      - name: Checkout approved main revision
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Require explicit production credentials and resource identity
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
+            throw "Add CLOUDFLARE_API_TOKEN to the protected cloudpilot-production environment."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_PRODUCTION_BASE_URL)) {
+            throw "Set CLOUDFLARE_PRODUCTION_BASE_URL in cloudpilot-production."
+          }
+          $uri = [Uri]$env:CLOUDFLARE_PRODUCTION_BASE_URL
+          if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
+            throw "Production URL must be HTTPS on workers.dev."
+          }
+          $config = Get-Content "infra/cloudflare/wrangler.toml" -Raw
+          if ($config -notmatch 'name\s*=\s*"cloudpilot-edge"' -or
+              $config -notmatch 'database_name\s*=\s*"cloudpilot"' -or
+              $config -notmatch 'database_id\s*=\s*"35047d34-b8f4-4a2a-9321-fb5b5e48e409"' -or
+              $config -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
+            throw "Production resource identity check failed."
+          }
+          if ($config -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+            throw "Staging resource found in production config. Refusing deployment."
+          }
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Apply reviewed migrations to production D1
+        run: |
+          pnpm dlx wrangler@4 d1 migrations apply cloudpilot --remote --config infra/cloudflare/wrangler.toml
+          if ($LASTEXITCODE -ne 0) { throw "Production D1 migration failed; Worker deploy stopped." }
+
+      - name: Deploy production Worker
+        run: |
+          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.toml
+          if ($LASTEXITCODE -ne 0) { throw "Production Worker deployment failed." }
+
+      - name: Verify production health and readiness
+        run: |
+          $base = $env:CLOUDFLARE_PRODUCTION_BASE_URL.TrimEnd('/')
+          $health = Invoke-RestMethod -Uri "$base/health" -Method Get -TimeoutSec 25
+          if ($health.ok -ne $true) { throw "Production health check failed after deployment." }
+          $ready = Invoke-RestMethod -Uri "$base/ready" -Method Get -TimeoutSec 25
+          if ($ready.ok -ne $true -or $ready.ready -ne $true) {
+            throw "Production readiness failed after deployment. Invoke the documented rollback procedure."
+          }
