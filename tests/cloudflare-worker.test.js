@@ -711,3 +711,34 @@ test("owner /nvidia_status reports secret presence without revealing its value o
   assert.match(sent[0].text, /Inference: LOCKED/);
   assert.doesNotMatch(sent[0].text, new RegExp(secret));
 });
+
+
+test("owner /remember accepts Telegram bot-addressed commands", async () => {
+  const { db, statements } = createDb();
+  const queued = queueMessage(telegramUpdate({
+    text: "/remember@CloudPilotBot deployment.region Bengaluru",
+  }));
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 122 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /Saved durable memory: deployment\.region/);
+  assert.match(sent[0].text, /deployment\.region\nStored in CloudPilot D1/);
+  assert.ok(statements.some((item) =>
+    item.sql.includes("INSERT INTO agent_memory")
+    && item.values[1] === OWNER_ID
+    && item.values[2] === "deployment.region"
+    && item.values[3] === "Bengaluru"));
+});
