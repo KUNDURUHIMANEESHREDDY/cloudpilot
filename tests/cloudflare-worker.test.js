@@ -28,6 +28,7 @@ function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount =
         },
         async all() {
           statements.push(entry);
+          if (sql.includes("SELECT id,memory_key,memory_value FROM agent_memory")) return { results: [{ id: "mem-fixture", memory_key: "deployment.region", memory_value: "Bengaluru" }] };
           return { results: [] };
         },
         async first() {
