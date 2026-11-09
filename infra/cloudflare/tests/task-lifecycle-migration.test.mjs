@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const migrationsDir = resolve(here, "../migrations");
+const migrationFiles = [
+  "0001_initial.sql",
+  "0002_telegram_reply_outbox.sql",
+  "0003_task_inbox.sql",
+  "0004_task_run_ledger.sql",
+  "0005_execution_plans_and_inference_quota.sql",
+  "0006_pipeline_bridge.sql",
+  "0007_task_lifecycle_states.sql",
+];
+
+test("task lifecycle migration preserves ledger data, bridge metadata, indexes and foreign keys", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON;");
+    for (const file of migrationFiles.slice(0, 6)) {
+      db.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
+    }
+
+    db.prepare(`INSERT INTO tasks
+      (id,source,source_event_id,owner_id,description,status,created_at,updated_at,
+       pipeline_task_id,approval_id,pipeline_status,pipeline_synced_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        "task-1", "telegram", "event-1", "owner-1", "migration fixture",
+        "awaiting_provider", "2026-01-01", "2026-01-01",
+        "planner-task-1", "approval-1", "pending", "2026-01-01"
+      );
+    db.prepare(`INSERT INTO task_runs
+      (id,task_id,state,attempt_count,max_attempts,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?)`).run(
+        "run-1", "task-1", "queued", 1, 3, "2026-01-01", "2026-01-01"
+      );
+    db.prepare(`INSERT INTO task_events (task_id,event_type,detail,created_at)
+      VALUES (?,?,?,?)`).run("task-1", "received", "persisted", "2026-01-01");
+    db.prepare(`INSERT INTO task_run_events (run_id,event_type,detail,created_at)
+      VALUES (?,?,?,?)`).run("run-1", "queued", "persisted", "2026-01-01");
+
+    db.exec(readFileSync(resolve(migrationsDir, migrationFiles[6]), "utf8"));
+
+    assert.deepEqual(
+      db.prepare("SELECT id,pipeline_task_id,approval_id,pipeline_status,pipeline_synced_at FROM tasks WHERE id='task-1'").get(),
+      {
+        id: "task-1",
+        pipeline_task_id: "planner-task-1",
+        approval_id: "approval-1",
+        pipeline_status: "pending",
+        pipeline_synced_at: "2026-01-01",
+      }
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_runs WHERE id='run-1' AND task_id='task-1' AND state='queued'").get().count, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_events WHERE task_id='task-1' AND event_type='received'").get().count, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM task_run_events WHERE run_id='run-1' AND event_type='queued'").get().count, 1);
+
+    db.prepare("UPDATE tasks SET status=? WHERE id=?").run("waiting_approval", "task-1");
+    db.prepare("UPDATE task_runs SET state=? WHERE id=?").run("awaiting_pipeline", "run-1");
+    assert.equal(db.prepare("SELECT status FROM tasks WHERE id='task-1'").get().status, "waiting_approval");
+    assert.equal(db.prepare("SELECT state FROM task_runs WHERE id='run-1'").get().state, "awaiting_pipeline");
+
+    const indexes = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map(row => row.name));
+    for (const name of [
+      "idx_tasks_status_created",
+      "idx_tasks_pipeline_task_id",
+      "idx_tasks_approval_id",
+      "idx_task_runs_state_updated",
+      "idx_task_events_task_created",
+      "idx_task_events_task_type",
+      "idx_task_run_events_run_created",
+    ]) assert.ok(indexes.has(name), `missing index: ${name}`);
+
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+  }
+});
