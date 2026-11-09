@@ -61,6 +61,6 @@ export async function runAgentWorker(env, step, context) {
       usage: completion.usage,
     };
   } catch (error) {
-    return { status: "retry", error: String(error?.message || "Agent worker failed").slice(0, 400) };
+    return { status: "blocked", error: String(error?.message || "Agent worker failed; automatic replay is disabled to avoid duplicate inference").slice(0, 400) };
   }
 }
