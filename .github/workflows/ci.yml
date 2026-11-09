@@ -3,6 +3,8 @@ name: CloudPilot CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   verify:
     # Use the dedicated repository-scoped runner; do not consume hosted-runner minutes.
-    # This workflow runs only for trusted pushes to main or an explicit manual dispatch.
+    # PR runs validate changes before merge; workflow_dispatch remains available for trusted refs.
     runs-on: [self-hosted, Windows, X64, cloudpilot]
     timeout-minutes: 20
     defaults:
