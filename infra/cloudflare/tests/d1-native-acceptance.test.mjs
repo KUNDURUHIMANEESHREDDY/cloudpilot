@@ -16,7 +16,7 @@ function createD1() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
   const migrations = readdirSync(migrationsDir)
-    .filter((name) => /^\\d{4}_.+\\.sql$/.test(name))
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
     .sort();
   for (const migration of migrations) {
     sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
