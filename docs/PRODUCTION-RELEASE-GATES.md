@@ -17,15 +17,13 @@ The production workflow repeats the build, tests, dependency audit and secret sc
 
 Create/configure these GitHub Environments:
 
-### Repository variable
-- `CLOUDFLARE_STAGING_BASE_URL` (HTTPS base URL for the isolated staging Worker, without a trailing slash). It must be a repository-level variable because both the staging workflow and the production preflight consume it.
-
 ### `cloudpilot-staging`
 - Secret: `CLOUDFLARE_API_TOKEN` (scoped to staging Worker, D1 and queue resources only).
+- Staging URL is fixed to `https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev`.
 
 ### `cloudpilot-production`
 - Secret: `CLOUDFLARE_API_TOKEN` (production-scoped token; do not reuse a broad account token).
-- Variable: `CLOUDFLARE_PRODUCTION_BASE_URL` (HTTPS base URL for the production Worker, without a trailing slash).
+- Production URL is fixed to `https://cloudpilot-edge.himaneeshreddyk.workers.dev`.
 - Configure required reviewers / deployment protection rules. Do not allow self-approval if the GitHub plan/settings support that control.
 - Restrict deployment branches to `main`.
 
@@ -47,7 +45,7 @@ Any failed gate stops the workflow. No production deployment is run by push, PR 
 ## Safety invariants
 
 - Cloudflare Free / ₹0 spend ceiling remains mandatory; no paid service is provisioned by these workflows.
-- NVIDIA inference stays fail-closed. This release pipeline does not enable inference or configure a paid fallback.
+- NVIDIA inference stays fail-closed: `NVIDIA_NIM_EXECUTION_ENABLED=false` and no free-tier verification timestamp is configured. This release pipeline does not enable inference or configure a paid fallback.
 - Production Worker is not touched by CI or staging deployment.
 - A production deploy requires both typed dispatch confirmation and GitHub Environment approval.
 - A post-deploy readiness failure is a release incident; use the existing Cloudflare Worker rollback procedure and investigate before retrying.
