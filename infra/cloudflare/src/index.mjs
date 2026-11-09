@@ -73,11 +73,53 @@ async function pipelineRequest(env,path,method="GET",body,approval=false){
  if(!response.ok||!data||typeof data!=="object")throw new Error("CloudPilot task pipeline returned HTTP "+response.status);
  return data;
 }
+function isD1NativePlanner(env){return env.CLOUDPILOT_PLANNER_MODE==="d1-native";}
+async function createD1NativeTask(update,env,description,taskId,now){
+ const ownerId=String(env.TELEGRAM_OWNER_ID),runId="run-"+taskId,jobId="orch-"+taskId;
+ await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?, 'telegram', ?, ?, ?, 'waiting_approval', ?, ?)").bind(taskId,String(update.update_id),ownerId,description,now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?, 'waiting_approval',0,3,?,?)").bind(runId,taskId,now,now).run();
+ const expiresAt=new Date(Date.now()+86400000).toISOString(),newApprovalId=crypto.randomUUID();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at) VALUES (?,?,?,'pending',?,?)").bind(newApprovalId,taskId,ownerId,now,expiresAt).run();
+ const approval=await env.DB.prepare("SELECT id,status,expires_at FROM task_approvals WHERE task_id=? AND owner_id=?").bind(taskId,ownerId).first();
+ const proposedSteps=description.split(/(?:\r?\n+|(?<=[.!?])\s+|;\s+)/).map(value=>value.trim()).filter(Boolean).slice(0,8);
+ const steps=(proposedSteps.length?proposedSteps:[description]).map((value,index)=>({id:"step-"+(index+1),type:"manual",status:"blocked_pending_approval",description:value.slice(0,500)}));
+ const plan={version:1,planner:"d1-native-deterministic",objective:description,steps,review:{status:"pending",required:true},execution:{enabled:false,reason:"Inference is disabled; approval never starts execution by itself."}};
+ await env.DB.prepare("INSERT OR IGNORE INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,1,'disabled','none','draft',?,?,?)").bind("plan-"+taskId,taskId,JSON.stringify(plan),now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Task persisted by the D1-native planner; awaiting explicit owner approval.",now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(runId,"run.waiting_approval","No queue dispatch or execution is permitted before owner approval and provider verification.",now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,last_error,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?,?)").bind(jobId,taskId,expiresAt,"Awaiting owner approval; inference is disabled.",now,now).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(jobId,taskId,"orchestrator.awaiting_approval","D1-native task and draft plan persisted; no external planner call was made.",now).run();
+ const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(ownerId,now).all();
+ for(const item of (memoryRows?.results||[]))await env.DB.prepare("INSERT OR IGNORE INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)").bind(taskId,item.id,item.memory_key,item.memory_value,now).run();
+ return {approval};
+}
+async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now){
+ const approval=await env.DB.prepare("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
+ if(!approval)return {ok:false,message:"Approval not found for this owner."};
+ if(approval.status!=="pending")return {ok:false,message:"Approval already "+approval.status+"; no state was changed."};
+ if(approval.expires_at<=now)return {ok:false,message:"Approval expired; submit the task again for a fresh review."};
+ const approved=decision==="approved",taskStatus=approved?"awaiting_provider":"cancelled",runState=taskStatus,planStatus=approved?"approved":"rejected",jobStatus=approved?"blocked":"cancelled";
+ const jobReason=approved?"Owner approved; execution remains blocked until a verified zero-cost inference provider is enabled.":"Owner rejected the task.";
+ const guard="EXISTS (SELECT 1 FROM task_approvals WHERE id=? AND status=? AND decision_reason=?)";
+ const statements=[
+  env.DB.prepare("UPDATE task_approvals SET status=?,decision_reason=?,decided_at=? WHERE id=? AND owner_id=? AND status='pending' AND expires_at>?").bind(decision,reason,now,approvalId,ownerId,now),
+  env.DB.prepare("UPDATE tasks SET status=?,updated_at=? WHERE id=? AND "+guard).bind(taskStatus,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id=? AND "+guard).bind(runState,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE execution_plans SET status=?,updated_at=? WHERE task_id=? AND "+guard).bind(planStatus,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE orchestrator_jobs SET status=?,last_error=?,updated_at=? WHERE task_id=? AND "+guard).bind(jobStatus,jobReason,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT ?,?,?,? WHERE "+guard).bind(approval.task_id,"task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId,decision,reason),
+  env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=? AND "+guard).bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approval.task_id,approvalId,decision,reason),
+  env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,?,?,? FROM orchestrator_jobs WHERE task_id=? AND "+guard).bind("orchestrator.approval_"+decision,jobReason,now,approval.task_id,approvalId,decision,reason)
+ ];
+ const result=await env.DB.batch(statements);
+ if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Approval was concurrently changed or expired; no further state changes were applied."};
+ return {ok:true,taskId:approval.task_id};
+}
 async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured.";
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
  if(command==="/nvidia_status"){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
@@ -109,13 +151,22 @@ async function makeReply(update,env){
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
   return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
    "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
-   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; this scheduler only links tasks to the existing planner.";
+   "\nRecovery: scheduled bounded retry with expiring leases\nTask execution: approval-gated; "+(isD1NativePlanner(env)?"D1-native approval ledger; inference disabled and no execution dispatch.":"legacy planner bridge; no task can run before owner approval.")+"";
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
   if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key))return "Usage: /forget <key>";
   const result=await env.DB.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?").bind(String(env.TELEGRAM_OWNER_ID),key.toLowerCase()).run();
   return Number(result?.meta?.changes||0)>0?"Deleted durable memory key: "+key:"No memory found for key: "+key;
+ }
+ if(command==="/task"&&isD1NativePlanner(env)){
+  const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
+  if(!description)return "Usage: /task <description>\n\nThe D1-native planner saves a reviewable draft and waits for your approval. Execution remains disabled."; 
+  if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
+  const taskId="tg-"+String(update.update_id),now=new Date().toISOString();
+  const {approval}=await createD1NativeTask(update,env,description,taskId,now);
+  if(!approval)return "Task saved, but the approval record could not be loaded. No execution was started.";
+  return "Task saved by the D1-native planner\nTask ID: "+taskId+"\nStatus: "+approval.status+"\nApproval ID: "+approval.id+"\nExpires: "+approval.expires_at+"\n\nReview with /approvals. Approve using /approve "+approval.id+" <reason>. Approval does not start execution; inference remains disabled."; 
  }
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
@@ -158,6 +209,14 @@ async function makeReply(update,env){
   const nextStep=approvalStatus==="pending"?"\n\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.":approvalStatus==="approved"?"\n\nThe existing planner has already recorded owner approval.":"\n\nThe task is rejected and will not execute.";
   return "Task submitted to CloudPilot planner\nD1 ID: "+taskId+"\nPlanner ID: "+pipelineTaskId+"\nStatus: "+statusLabel+"\nApproval: "+approvalId+nextStep;
  }
+ if((command==="/approve"||command==="/reject")&&isD1NativePlanner(env)){
+  const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
+  if(!UUID.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
+  const decision=command==="/approve"?"approved":"rejected",now=new Date().toISOString();
+  const result=await decideD1NativeApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,reason,now);
+  if(!result.ok)return result.message;
+  return "Task "+decision+" in the D1-native planner\nTask ID: "+result.taskId+"\nApproval: "+approvalId+"\n"+(decision==="approved"?"Execution remains blocked until inference is independently verified and enabled. No job was dispatched.":"The task is cancelled; no execution was dispatched.");
+ }
  if(command==="/approve"||command==="/reject"){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
@@ -173,6 +232,12 @@ async function makeReply(update,env){
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT id,?,?,? FROM tasks WHERE approval_id=?").bind("task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT r.id,?,?,? FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.approval_id=?").bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
   return "Task execution "+decision+"\nApproval: "+approvalId+"\nPlanner task: "+approval.task_id+"\n"+(decision==="approved"?"The existing task planner may now claim the task.":"The task has been stopped.");
+ }
+ if(command==="/approvals"&&isD1NativePlanner(env)){
+  const result=await env.DB.prepare("SELECT a.id,a.task_id,a.expires_at,t.description FROM task_approvals a JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=? AND a.status='pending' AND a.expires_at>? ORDER BY a.created_at LIMIT 10").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).all();
+  const rows=result?.results||[];
+  if(!rows.length)return "No pending approvals.";
+  return "Pending D1-native approvals\n\n"+rows.map((a,i)=>(i+1)+". "+a.id+"\nTask: "+a.description.slice(0,160)+"\nTask ID: "+a.task_id+"\nExpires: "+a.expires_at).join("\n\n");
  }
  if(command==="/approvals"){
   const result=await pipelineRequest(env,"/v1/approvals?limit=10");
@@ -207,7 +272,7 @@ async function makeReply(update,env){
    env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
   ]);
   const pipelineReady=hasPipelineBindings(env)&&await hasPipelineSchema(env.DB);
-  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask pipeline: "+(pipelineReady?"configured; live readiness not yet verified":"blocked; pipeline credentials or D1 bridge migration missing")+"\nExecution: approval-gated; no task can run before owner approval.";
+  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+(isD1NativePlanner(env)?"D1-native; local approvals; inference disabled":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked"))+"\nExecution: approval-gated; no task can run before owner approval.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  return "Message received and recorded by CloudPilot. Send /task <description> to submit work to the existing planner. Task execution remains locked until you explicitly approve the generated task.";
@@ -217,7 +282,18 @@ export default {
   const url=new URL(request.url);
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
   if(request.method==="GET"&&url.pathname==="/ready"){
-   if(!hasTelegramBindings(env)||!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+   if(isD1NativePlanner(env)){
+    try{
+     const required=[...REQUIRED_D1_TABLES,"execution_plans","task_approvals"];
+     const placeholders=required.map(()=>"?").join(",");
+     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...required).first();
+     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
+     if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
+    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);}
+    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled"});
+   }
+   if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{
     const placeholders=REQUIRED_D1_TABLES.map(()=>"?").join(",");
     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
@@ -265,6 +341,21 @@ export default {
    const now=new Date(controller.scheduledTime).toISOString();
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
+   if(isD1NativePlanner(env)){
+    const expired=await env.DB.prepare("SELECT id,task_id FROM task_approvals WHERE status='pending' AND expires_at<=? LIMIT 25").bind(now).all();
+    for(const item of (expired?.results||[])){
+     const result=await env.DB.prepare("UPDATE task_approvals SET status='expired',decided_at=? WHERE id=? AND status='pending' AND expires_at<=?").bind(now,item.id,now).run();
+     if(Number(result?.meta?.changes||0)!==1)continue;
+     await env.DB.batch([
+      env.DB.prepare("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND status='waiting_approval'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE task_runs SET state='cancelled',updated_at=? WHERE task_id=? AND state='waiting_approval'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE execution_plans SET status='rejected',updated_at=? WHERE task_id=? AND status='draft'").bind(now,item.task_id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='cancelled',last_error='Owner approval expired',updated_at=? WHERE task_id=? AND status='blocked'").bind(now,item.task_id),
+      env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(item.task_id,"task.approval_expired","Owner approval expired; task cancelled without execution.",now)
+     ]);
+    }
+    return;
+   }
    if(!hasPipelineBindings(env)||!(await hasPipelineSchema(env.DB)))return;
    const due=await env.DB.prepare("SELECT j.id,j.task_id,t.source_event_id,t.description FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE ((j.status IN ('pending','retry','blocked') AND j.next_attempt_at<=?) OR (j.status='leased' AND j.lease_until<=?)) AND j.attempt_count<j.max_attempts ORDER BY j.next_attempt_at LIMIT 5").bind(now,now).all();
    for(const job of (due?.results||[])){

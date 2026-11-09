@@ -597,7 +597,7 @@ test("queue consumer reports live event and scheduler state for /status", async 
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Telegram updates stored: 5/);
   assert.match(sent[0].text, /Scheduler heartbeat: 2026-11-09T05:45:29.175Z/);
-  assert.match(sent[0].text, /Task pipeline: configured; live readiness not yet verified/);
+  assert.match(sent[0].text, /Task planner: legacy bridge configured; live readiness not yet verified/);
   assert.match(sent[0].text, /Execution: approval-gated; no task can run before owner approval/);
 });
 
