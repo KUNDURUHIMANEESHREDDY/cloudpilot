@@ -11,9 +11,9 @@
 
 ## Preflight blockers
 
-1. **Owner attestation received (2026-11-09):** the account is on Cloudflare Free with no subscription. The connected API identity still cannot independently read billing state, so this is recorded as owner-confirmed rather than API-verified. Do not enable paid products, accept upgrades or configure billing. Recheck the Dashboard before any action that could incur charges.
+1. **Owner attestation received (2026-11-09):** the account is on Cloudflare Free with no subscription. The connected API identity still cannot independently read billing state, so this is recorded as owner-attested rather than API-verified. Do not enable paid products, accept upgrades or configure billing. Recheck the Dashboard before any action that could incur charges.
 2. Read-only account audit confirms the staging D1 and both staging queues already exist with the expected names and IDs. The staging D1 currently has no application tables, and both queues have no Worker producer/consumer. Do not recreate these resources; initialize only the reviewed staging schema after local/CI migration validation.
-3. `wrangler.staging.toml` already references the live `cloudpilot-staging` D1 ID. The sentinel comment in that file is stale and must be removed. Never copy the production D1 ID into staging.
+3. `wrangler.staging.toml` references only the live `cloudpilot-staging` D1 ID and staging queue names. Its cost-status comment now distinguishes owner attestation from API verification. Never copy the production D1 ID into staging.
 4. Configure staging-only secrets:
    - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated test bot (not the production bot)
    - `CLOUDPILOT_PIPELINE_URL` for the verified existing Node control-plane HTTPS origin
@@ -31,7 +31,10 @@ From the repository root:
 node --check infra/cloudflare/src/index.mjs
 node --test tests/cloudflare-worker.test.js
 pnpm test
+pnpm test:cloudflare-nim
 ```
+
+The dedicated Cloudflare suite runs every `infra/cloudflare/tests/*.test.mjs` file. It includes a staging-configuration regression that asserts the staging Worker, D1 ID, primary queue and dead-letter queue are distinct from production, that staging has no AI binding or committed secrets, and that migrations 0001–0007 are present. This is a static configuration check; it does not apply a remote migration or deploy a Worker.
 
 The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks while rebuilding dependent tables and copying existing IDs/events; its preservation test must pass before it is applied to any remote database. `GET /ready` must also verify the HTTPS control-plane `/health/ready` contract (service `cloudpilot-control-plane`, scope `database-schema`, status `ready`, database `connected`) and fail closed on timeout, HTTP failure or a mismatched response. This health endpoint is public; do not send the API or approval token to it. Tests must verify:
 - owner allowlist and Telegram webhook secret validation;
