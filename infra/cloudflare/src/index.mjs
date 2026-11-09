@@ -18,6 +18,21 @@ function hasTelegramBindings(env) {
 
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
+async function pipelineRequest(env,path,method="GET",body,approval=false){
+ const base=typeof env.CLOUDPILOT_PIPELINE_URL==="string"?env.CLOUDPILOT_PIPELINE_URL.trim():"";
+ const apiToken=typeof env.CLOUDPILOT_PIPELINE_API_TOKEN==="string"?env.CLOUDPILOT_PIPELINE_API_TOKEN:"";
+ const approvalToken=typeof env.CLOUDPILOT_PIPELINE_APPROVAL_TOKEN==="string"?env.CLOUDPILOT_PIPELINE_APPROVAL_TOKEN:"";
+ if(!base||!apiToken||(approval&&!approvalToken))throw new Error("CloudPilot task pipeline is not configured; task remains safely held in D1");
+ let endpoint;try{endpoint=new URL(path,base.endsWith("/")?base:base+"/");}catch{throw new Error("CloudPilot task pipeline URL is invalid");}
+ if(endpoint.protocol!=="https:"&&!(endpoint.protocol==="http:"&&["localhost","127.0.0.1"].includes(endpoint.hostname)))throw new Error("CloudPilot task pipeline requires HTTPS");
+ const headers={"authorization":"Bearer "+apiToken,"accept":"application/json"};
+ if(body!==undefined)headers["content-type"]="application/json";
+ if(approval)headers["x-cloudpilot-approval-token"]=approvalToken;
+ const response=await fetch(endpoint.toString(),{method,headers,...(body!==undefined?{body:JSON.stringify(body)}:{}),redirect:"error",signal:AbortSignal.timeout(10000)});
+ const data=await response.json().catch(()=>null);
+ if(!response.ok||!data||typeof data!=="object")throw new Error("CloudPilot task pipeline returned HTTP "+response.status);
+ return data;
+}
 async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
@@ -35,14 +50,39 @@ async function makeReply(update,env){
   if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
   if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
   const taskId="tg-"+String(update.update_id), now=new Date().toISOString();
-  await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_provider',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
-  await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; execution held because no verified zero-cost inference provider is configured.",now).run();
-  await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind("run-"+taskId,taskId,"awaiting_provider",0,3,now,now).run();
-  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","Execution ledger created; waiting for a verified zero-cost provider.",now).run();
-  return "Task saved\nID: "+taskId+"\nStatus: awaiting_provider\n\nCloudPilot has persisted your task. Execution is paused until a verified zero-cost AI provider is configured. No paid provider or fallback will be used.";
+  await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_pipeline',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; dispatch to the existing CloudPilot planner is pending.",now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind("run-"+taskId,taskId,"awaiting_pipeline",0,3,now,now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","D1 execution ledger created; waiting for idempotent handoff to the existing planner.",now).run();
+  const handoff=await pipelineRequest(env,"/v1/telegram/tasks","POST",{sourceEventId:String(update.update_id),title:description.slice(0,200),objective:description});
+  const pipelineTaskId=handoff?.task?.id, approvalId=handoff?.approval?.id;
+  if(typeof pipelineTaskId!=="string"||typeof approvalId!=="string")throw new Error("CloudPilot planner did not return a task and approval record");
+  await env.DB.prepare("UPDATE tasks SET status='waiting_approval',pipeline_task_id=?,approval_id=?,pipeline_status=?,pipeline_synced_at=?,updated_at=? WHERE id=?").bind(pipelineTaskId,approvalId,handoff.approval.status||"pending",now,now,taskId).run();
+  await env.DB.prepare("UPDATE task_runs SET state='waiting_approval',updated_at=? WHERE task_id=?").bind(now,taskId).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.pipeline_linked","Linked to existing CloudPilot task "+pipelineTaskId+"; execution is held for explicit owner approval "+approvalId+".",now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.waiting_approval","Existing planner task "+pipelineTaskId+" is waiting for owner approval "+approvalId+".",now).run();
+  return "Task submitted to CloudPilot planner\\nD1 ID: "+taskId+"\\nPlanner ID: "+pipelineTaskId+"\\nStatus: waiting_approval\\nApproval: "+approvalId+"\\n\\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.";
+ }
+ if(command==="/approve"||command==="/reject"){
+  const parts=text.split(/\\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(approvalId)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <reason>";
+  const decision=command==="/approve"?"approved":"rejected",now=new Date().toISOString();
+  const result=await pipelineRequest(env,"/v1/approvals/"+approvalId+"/decision","POST",{decision,reason},true);
+  const nextState=decision==="approved"?"queued":"failed";
+  await env.DB.prepare("UPDATE tasks SET status=?,pipeline_status=?,pipeline_synced_at=?,updated_at=? WHERE approval_id=?").bind(nextState,result?.approval?.status||decision,now,now,approvalId).run();
+  await env.DB.prepare("UPDATE task_runs SET state=?,updated_at=? WHERE task_id IN (SELECT id FROM tasks WHERE approval_id=?)").bind(nextState,now,approvalId).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) SELECT id,?,?,? FROM tasks WHERE approval_id=?").bind("task.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) SELECT r.id,?,?,? FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.approval_id=?").bind("run.approval_"+decision,"Owner "+decision+" task execution: "+reason,now,approvalId).run();
+  return "Task execution "+decision+"\\nApproval: "+approvalId+"\\nPlanner task: "+(result?.approval?.task_id||"recorded")+"\\n"+(decision==="approved"?"The existing task planner may now claim the task.":"The task has been stopped.");
+ }
+ if(command==="/approvals"){
+  const result=await pipelineRequest(env,"/v1/approvals?limit=10");
+  const rows=result?.approvals||[];
+  if(!rows.length)return "No pending approvals.";
+  return "Pending approvals\\n\\n"+rows.map((a,i)=>(i+1)+". "+a.id+"\\nTask: "+(a.task_id||"unlinked")+"\\nExpires: "+a.expires_at).join("\\n\\n");
  }
  if(command==="/tasks"){
-  const result=await env.DB.prepare("SELECT t.id,t.description,t.status,t.created_at,r.state AS run_state,r.attempt_count FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id ORDER BY t.created_at DESC LIMIT 10").all();
+  const result=await env.DB.prepare("SELECT t.id,t.description,t.status,t.created_at,t.pipeline_task_id,t.approval_id,r.state AS run_state,r.attempt_count FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id ORDER BY t.created_at DESC LIMIT 10").all();
   const rows=result?.results||[];
   if(!rows.length)return "No tasks saved yet. Send /task <description> to create one.";
   return "Recent CloudPilot tasks\n\n"+rows.map((t,i)=>(i+1)+". ["+(t.run_state||t.status)+"] "+t.description.slice(0,180)+"\nID: "+t.id+"\nAttempts: "+(t.attempt_count??0)).join("\n\n");
@@ -50,7 +90,7 @@ async function makeReply(update,env){
  if(command==="/task-status"){
   const taskId=text.split(/\s+/)[1]||"";
   if(!/^tg-[A-Za-z0-9_-]{1,80}$/.test(taskId))return "Usage: /task-status <task-id>";
-  const run=await env.DB.prepare("SELECT t.id,t.description,t.status,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?").bind(taskId).first();
+  const run=await env.DB.prepare("SELECT t.id,t.description,t.status,t.pipeline_task_id,t.approval_id,r.state,r.attempt_count,r.max_attempts,r.last_error,r.updated_at FROM tasks t LEFT JOIN task_runs r ON r.task_id=t.id WHERE t.id=?").bind(taskId).first();
   if(!run)return "Task not found."; 
   return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+(run.state||run.status)+"\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
  }
