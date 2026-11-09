@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 5, outboxStatus = "pending" } = {}) {
+function createDb({ tableCount = 7, outboxStatus = "pending" } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -129,7 +129,7 @@ test("readiness endpoint requires all runtime tables and configured bindings", a
     ready: true,
   });
 
-  const missingTable = createDb({ tableCount: 4 });
+  const missingTable = createDb({ tableCount: 6 });
   const notReady = await worker.fetch(
     new Request("https://cloudpilot.test/ready"),
     configuredEnv(missingTable.db),
