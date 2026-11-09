@@ -35,7 +35,7 @@ pnpm test
 pnpm test:cloudflare-nim
 ```
 
-The dedicated Cloudflare suite runs every `infra/cloudflare/tests/*.test.mjs` file. It includes a staging-configuration regression that asserts the staging Worker, D1 ID, primary queue and dead-letter queue are distinct from production, that staging has no AI binding or committed secrets, and that migrations 0001–0008 are present. This is a static configuration check; it does not apply a remote migration or deploy a Worker.
+The dedicated Cloudflare suite runs every `infra/cloudflare/tests/*.test.mjs` file. It includes a staging-configuration regression that asserts the staging Worker, D1 ID, primary queue and dead-letter queue are distinct from production, that staging has no AI binding or committed secrets, and that migrations 0001–0010 are present. This is a static configuration check; it does not apply a remote migration or deploy a Worker.
 
 The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks while rebuilding dependent tables and copying existing IDs/events; its preservation test must pass before it is applied to any remote database. `GET /ready` must also verify the HTTPS control-plane `/health/ready` contract (service `cloudpilot-control-plane`, scope `database-schema`, status `ready`, database `connected`) and fail closed on timeout, HTTP failure or a mismatched response. This health endpoint is public; do not send the API or approval token to it. Tests must verify:
 - owner allowlist and Telegram webhook secret validation;
@@ -101,3 +101,14 @@ Before dispatching the workflow:
 After the workflow succeeds, open the staging bot in Telegram. Use `/help`, then `/task <description>`, `/approvals`, `/approve <approval-id> <reason>`, `/reject <approval-id> <reason>`, `/tasks`, and `/orchestrator`. Approval is a recorded human decision only; it does not activate inference or dispatch execution.
 
 The workflow's live synthetic acceptance messages are delivered to the owner in the staging Telegram chat. A successful run is staging evidence, not production authorization. Production still requires the separate release gates in `docs/PRODUCTION-RELEASE-GATES.md`.
+
+
+## Central orchestrator agent runtime (migration 0010)
+
+The D1-native path now includes a durable per-step ledger and a scheduled agent-dispatch controller. The controller only considers tasks with an approved `task_approvals` record and an approved execution plan. It claims jobs with a lease, persists step state, checks dependencies, records progress in task-run/orchestrator events, evaluates worker evidence, and marks completion only after all steps are accepted.
+
+The initial Cloudflare Worker agent runtime intentionally supports cognitive-only `tool=none` steps. Proposed tools such as repository writes, web research, Cloudflare changes, and Telegram notifications remain blocked until separately implemented and authorized adapters exist. The runtime never pretends these tools ran.
+
+Execution requires all of the following explicit Worker flags and the current verified zero-cost NVIDIA entitlement: `CLOUDPILOT_AGENT_EXECUTION_ENABLED=true`, `NVIDIA_NIM_EXECUTION_ENABLED=true`, and the adapter's entitlement verification. These flags remain off in staging. Thus staging deploys and verifies the scheduler/ledger without sending inference or executing tasks. Model planning remains separately gated. Provider failures are bounded; ambiguous inference reservations remain consumed and no provider fallback is used. Any step that cannot be verified is held for owner review.
+
+The 15-minute Cron invokes the dispatcher, but a tick does not imply that a task ran: approval, plan status, execution flags, provider eligibility, dependencies and tool-adapter availability are checked on every dispatch.
