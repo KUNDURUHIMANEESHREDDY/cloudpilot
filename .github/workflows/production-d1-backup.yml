@@ -81,11 +81,19 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $plainHash -notmatch '^[a-f0-9]{64}$') { throw "Could not calculate plaintext SHA-256." }
           $encryptedHash = (node scripts/d1-backup-crypto.mjs sha256 production.sql.enc | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $encryptedHash -notmatch '^[a-f0-9]{64}$') { throw "Could not calculate encrypted SHA-256." }
-          node scripts/d1-backup-crypto.mjs decrypt production.sql.enc backup-verification.sql $plainHash
-          if ($LASTEXITCODE -ne 0) { throw "Encrypted backup round-trip verification failed." }
-          $verifiedHash = (node scripts/d1-backup-crypto.mjs sha256 backup-verification.sql | Out-String).Trim()
-          if ($LASTEXITCODE -ne 0 -or $verifiedHash -ne $plainHash) { throw "Backup round-trip checksum mismatch." }
-          Remove-Item "backup-verification.sql" -Force
+          try {
+            node scripts/d1-backup-crypto.mjs decrypt production.sql.enc backup-verification.sql $plainHash
+            if ($LASTEXITCODE -ne 0) { throw "Encrypted backup round-trip verification failed." }
+            $verifiedHash = (node scripts/d1-backup-crypto.mjs sha256 backup-verification.sql | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $verifiedHash -ne $plainHash) { throw "Backup round-trip checksum mismatch." }
+          }
+          finally {
+            # This workflow runs on a persistent self-hosted Windows runner. Never
+            # leave a decrypted production dump behind when verification fails.
+            if (Test-Path "backup-verification.sql") {
+              Remove-Item "backup-verification.sql" -Force
+            }
+          }
           $manifest = @{
             format = "CLOUDPILOT_D1_BACKUP_V1"
             database = "cloudpilot"
