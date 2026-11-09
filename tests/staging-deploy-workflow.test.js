@@ -30,3 +30,16 @@ test('staging Telegram bot credentials are validated before remote D1 or Worker 
   assert.match(preflight, /result\.id/, 'preflight must verify the expected bot ID');
   assert.match(preflight, /configured dedicated staging bot/);
 });
+
+
+test('staging bot ID runbook uses a hidden prompt and keeps the token out of command arguments', () => {
+  const runbook = readFileSync(resolve(ROOT, 'infra', 'cloudflare', 'STAGING.md'), 'utf8');
+
+  assert.match(runbook, /Read-Host "Dedicated staging bot token" -AsSecureString/);
+  assert.match(runbook, /NetworkCredential/);
+  assert.match(runbook, /TELEGRAM_STAGING_BOT_ID/);
+  assert.match(runbook, /→ Variables/);
+  assert.match(runbook, /TELEGRAM_WEBHOOK_SECRET/);
+  assert.match(runbook, /→ Secrets/);
+  assert.match(runbook, /do not set it to the production bot ID/i);
+});
