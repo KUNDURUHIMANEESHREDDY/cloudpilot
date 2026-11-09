@@ -2,10 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildDockerRunArguments,
+  captureOutput,
   validateSandboxFilePath
 } from "../dist/packages/sandbox/src/docker-runner.js";
 
 const image = "ghcr.io/cloudpilot/sandbox@sha256:" + "a".repeat(64);
+
+test("sandbox stdout and stderr share one aggregate output budget", () => {
+  const stdout = [];
+  const stderr = [];
+  const first = captureOutput(stdout, 0, Buffer.from("123456"), 8);
+  const second = captureOutput(stderr, first.size, Buffer.from("abcd"), 8);
+
+  assert.equal(first.size, 6);
+  assert.equal(second.size, 8);
+  assert.equal(second.truncated, true);
+  assert.equal(Buffer.concat(stdout).toString("utf8"), "123456");
+  assert.equal(Buffer.concat(stderr).toString("utf8"), "78");
+});
 
 test("Docker sandbox disables network and drops ambient privileges", () => {
   const args = buildDockerRunArguments(image,"/tmp/workspace","/tmp/sandbox.cid",["npm","test"]);
