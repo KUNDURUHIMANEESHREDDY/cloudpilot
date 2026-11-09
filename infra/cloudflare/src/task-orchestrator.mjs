@@ -17,6 +17,46 @@ export function isNvidiaNimExecutionReady(env) {
     && env.NVIDIA_NIM_MODEL.trim().length > 0;
 }
 
+function draftPlanReply(taskId, planId, content) {
+  return "Draft plan ready\nTask ID: " + taskId + "\nPlan ID: " + planId
+    + "\n\n" + content
+    + "\n\nApproval required: this is a saved draft only. CloudPilot has not executed any steps.";
+}
+
+/**
+ * Read a previously persisted plan before attempting another provider call.
+ * Telegram queue delivery is at-least-once: a sendMessage failure can replay
+ * the same update after planning already succeeded. Reuse the durable result
+ * instead of replacing it with an "already claimed" response or spending quota.
+ */
+async function readStoredPlan(env, taskId) {
+  const row = await env.DB.prepare(
+    "SELECT id, plan_json FROM execution_plans WHERE task_id = ? ORDER BY plan_version DESC LIMIT 1"
+  ).bind(taskId).first();
+  if (!row) return null;
+
+  let plan;
+  try {
+    plan = typeof row.plan_json === "string" ? JSON.parse(row.plan_json) : row.plan_json;
+  } catch {
+    return {
+      state: "failed",
+      reply: "A stored draft plan exists but could not be read safely. No duplicate inference was sent. Task ID: " + taskId,
+    };
+  }
+  if (!plan || typeof plan.content !== "string" || !plan.content.trim()) {
+    return {
+      state: "failed",
+      reply: "A stored draft plan exists but has no readable content. No duplicate inference was sent. Task ID: " + taskId,
+    };
+  }
+
+  return {
+    state: "succeeded",
+    reply: draftPlanReply(taskId, typeof row.id === "string" ? row.id : "plan-" + taskId, plan.content),
+  };
+}
+
 /**
  * Generate and persist a draft plan only. This module never executes tools,
  * external actions, deployments, or follow-on task steps.
@@ -31,12 +71,41 @@ export async function createTaskPlan(env, { taskId, description }) {
     };
   }
 
+  const storedPlan = await readStoredPlan(env, taskId);
+  if (storedPlan) return storedPlan;
+
   const now = new Date().toISOString();
   const runId = "run-" + taskId;
   const claimed = await env.DB.prepare(
     "UPDATE task_runs SET state='running',attempt_count=attempt_count+1,started_at=?,updated_at=? WHERE id=? AND state='awaiting_provider' AND attempt_count<max_attempts RETURNING id"
   ).bind(now, now, runId).first();
-  if (!claimed) return { state: "already_claimed", reply: "Task " + taskId + " is already being processed or is no longer awaiting a provider. No duplicate inference was sent." };
+  if (!claimed) {
+    // A concurrent attempt may have persisted the plan between the first read
+    // and the atomic claim. Check again before reporting an in-progress state.
+    const completedPlan = await readStoredPlan(env, taskId);
+    if (completedPlan) return completedPlan;
+
+    const existingRun = await env.DB.prepare(
+      "SELECT state, last_error FROM task_runs WHERE id = ?"
+    ).bind(runId).first();
+    if (existingRun?.state === "failed") {
+      const reason = typeof existingRun.last_error === "string" ? existingRun.last_error.slice(0, 300) : "No error detail recorded";
+      return {
+        state: "failed",
+        reply: "Task planning previously failed. No automatic retry or duplicate inference was attempted.\nTask ID: " + taskId + "\nReason: " + reason,
+      };
+    }
+    if (existingRun?.state === "succeeded") {
+      return {
+        state: "failed",
+        reply: "The task run is marked succeeded but its draft plan is unavailable. No duplicate inference was attempted. Task ID: " + taskId,
+      };
+    }
+    return {
+      state: "already_claimed",
+      reply: "Task " + taskId + " is already being processed. No duplicate inference was sent.",
+    };
+  }
 
   try {
     const completion = await completeNvidiaNim(env, {
@@ -68,9 +137,7 @@ export async function createTaskPlan(env, { taskId, description }) {
     ).bind(runId, "plan.drafted", "AI generated a draft plan; no task actions were executed. Explicit owner approval is required.", completedAt).run();
     return {
       state: "succeeded",
-      reply: "Draft plan ready\nTask ID: " + taskId + "\nPlan ID: " + planId
-        + "\n\n" + completion.output
-        + "\n\nApproval required: this is a saved draft only. CloudPilot has not executed any steps.",
+      reply: draftPlanReply(taskId, planId, completion.output),
     };
   } catch (error) {
     const failedAt = new Date().toISOString();
