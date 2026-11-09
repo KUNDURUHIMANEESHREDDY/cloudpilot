@@ -133,7 +133,7 @@ async function main() {
   const health = await fetch(baseUrl + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200, "staging /health must return 200");
   const ready = await fetch(baseUrl + "/ready", { signal: AbortSignal.timeout(10000) });
-  assert.equal(ready.status, 200, "staging /ready must return 200 after migration 0009");
+  assert.equal(ready.status, 200, "staging /ready must return 200 after migration 0010");
   const readiness = await ready.json();
   assert.equal(readiness.ready, true);
   assert.equal(readiness.planner, "d1-native");
@@ -158,6 +158,9 @@ async function main() {
     "approval must be recorded but must not dispatch execution while inference is disabled",
   );
 
+  const stepLedger = await d1("SELECT COUNT(*) AS total FROM orchestrator_step_runs WHERE task_id=?", [duplicateTask.taskId]);
+  assert.equal(Number(stepLedger[0]?.total), 0, "approval must not create or dispatch agent steps while execution gates are disabled");
+
   const rejectedTask = await createTask("staging rejection acceptance");
   await postCommand("/reject " + rejectedTask.approvalId + " staging-acceptance-rejected");
   const rejected = await waitFor("rejected task is cancelled " + rejectedTask.taskId, async () =>
@@ -177,7 +180,7 @@ async function main() {
   );
 
   console.log("STAGING_ACCEPTANCE_OK: health, readiness, task creation, approval, rejection, duplicate-delivery recovery, D1 persistence and execution lock verified.");
-  console.log("Synthetic acceptance messages were delivered to the staging Telegram chat. No inference or production resource was used.");
+  console.log("Synthetic acceptance messages were delivered to the staging Telegram chat. No inference or production resource was used; agent dispatch remained locked.");
 }
 
 main().catch((error) => {
