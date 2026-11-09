@@ -9,14 +9,15 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
     JOIN tasks t ON t.id=j.task_id
     JOIN task_approvals a ON a.task_id=j.task_id
     JOIN execution_plans p ON p.task_id=j.task_id
-    WHERE a.status='approved' AND p.status='approved' AND j.status='blocked'
+    WHERE a.status='approved' AND p.status='approved'
+      AND (j.status='blocked' OR (j.status='leased' AND j.lease_until<=?))
     ORDER BY j.created_at LIMIT 3
-  `).all();
+  `).bind(now).all();
   let dispatched = 0;
   for (const job of due?.results || []) {
     const lease = crypto.randomUUID();
     const leaseUntil = new Date(scheduledTime + 4 * 60 * 1000).toISOString();
-    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND status='blocked' AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(lease,leaseUntil,now,job.id,job.task_id,job.task_id).run();
+    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='blocked' OR (status='leased' AND lease_until<=?)) AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(lease,leaseUntil,now,job.id,now,job.task_id,job.task_id).run();
     if (Number(claimed?.meta?.changes || 0) !== 1) continue;
     try {
       let plan;
@@ -30,6 +31,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
           || !Array.isArray(step.depends_on || [])) throw new Error("Stored plan step "+(i+1)+" failed validation");
         await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,String(step.tool||"none"),JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk||"medium",depends_on:step.depends_on||[]}),now,now).run();
       }
+      await env.DB.prepare("UPDATE orchestrator_step_runs SET status=CASE WHEN attempt_count<2 THEN 'retry' ELSE 'needs_review' END,lease_token=NULL,lease_until=NULL,last_error='Previous agent lease expired',updated_at=? WHERE task_id=? AND status='leased' AND lease_until<=?").bind(now,job.task_id,now).run();
       const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows=ledger?.results||[];
       if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
