@@ -18,6 +18,7 @@
     "start:worker": "npm run build && node dist/apps/worker/src/main.js",
     "verify": "npm test",
     "test:unit": "node --test tests/*.test.js",
+    "test:cloudflare-nim": "node --test infra/cloudflare/tests/*.test.mjs",
     "start:scheduler": "npm run build && node dist/apps/scheduler/src/main.js",
     "start:telegram": "npm run build && node dist/apps/telegram/src/main.js",
     "start:whatsapp": "npm run build && node dist/apps/whatsapp/src/main.js"
