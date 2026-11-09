@@ -42,7 +42,7 @@ jobs:
 
       - name: Validate operational shell scripts
         run: |
-          $bash = 'C:\Program Files\Git\bin\bash.exe'
+          $bash = 'C:\\Program Files\\Git\\bin\\bash.exe'
           if (-not (Test-Path $bash)) {
             throw "Git for Windows bash is required at $bash"
           }
@@ -55,3 +55,6 @@ jobs:
 
       - name: Build, type check and tests
         run: pnpm test
+
+      - name: Cloudflare NVIDIA NIM fail-closed tests
+        run: pnpm test:cloudflare-nim
