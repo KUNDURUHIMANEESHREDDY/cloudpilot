@@ -62,5 +62,6 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0005_execution_plans_and_inference_quota.sql",
     "0006_pipeline_bridge.sql",
     "0007_task_lifecycle_states.sql",
+    "0008_orchestrator_memory_recovery.sql",
   ]);
 });
