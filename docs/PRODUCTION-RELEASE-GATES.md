@@ -26,7 +26,7 @@ The production workflow repeats build, tests, dependency audit and secret scan o
 ### `cloudpilot-staging`
 - Secret: `CLOUDFLARE_API_TOKEN`, scoped to staging Worker, D1 and queue resources only.
 - Staging URL: `https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev`.
-- Secrets: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated staging bot, plus `TELEGRAM_OWNER_ID` in the staging vars.
+- Environment secrets: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated staging bot. The staging workflow installs these as Cloudflare Worker secrets after deploying the Worker; `TELEGRAM_OWNER_ID` is already a non-secret staging var.
 
 ### `cloudpilot-production`
 - Secret: `CLOUDFLARE_API_TOKEN`, production-scoped; do not reuse a broad account token.
