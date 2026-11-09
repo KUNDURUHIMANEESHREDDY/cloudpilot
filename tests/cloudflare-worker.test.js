@@ -393,3 +393,35 @@ test("provider command reports the selected Workers AI model and fail-closed gat
   assert.match(sent[0].text, /Execution gate: locked/);
   assert.match(sent[0].text, /No inference request has been sent/);
 });
+
+
+test("owner /nvidia_status reports secret presence without revealing its value or invoking inference", async () => {
+  const { db } = createDb();
+  const update = telegramUpdate({ text: "/nvidia_status" });
+  const queued = queueMessage(update);
+  const sent = [];
+  const secret = "never-print-this-nvidia-key";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 103 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db, {
+      NVIDIA_NIM_API_KEY: secret,
+      NVIDIA_NIM_MODEL: "test-model",
+    }));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /API key secret: present/);
+  assert.match(sent[0].text, /Model configuration: present/);
+  assert.match(sent[0].text, /Zero-cost eligibility: not verified/);
+  assert.match(sent[0].text, /Inference: LOCKED/);
+  assert.doesNotMatch(sent[0].text, new RegExp(secret));
+});
