@@ -5,8 +5,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile as read, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../", import.meta.url);
 const workflow = await readFile(new URL("../.github/workflows/production-d1-backup.yml", import.meta.url), "utf8");
 
 test("production D1 backup is manual, main-only, and protected by the production environment", () => {
@@ -41,8 +41,8 @@ test("backup encryption utility authenticates ciphertext and detects tampering",
   const decrypted = join(dir, "restored.sql");
   const tampered = join(dir, "tampered.enc");
   const passphrase = "a-long-test-passphrase-that-is-at-least-32-chars";
-  const script = new URL("../scripts/d1-backup-crypto.mjs", import.meta.url);
-  const run = (args, phrase = passphrase) => spawnSync(process.execPath, [script.pathname, ...args], {
+  const script = fileURLToPath(new URL("../scripts/d1-backup-crypto.mjs", import.meta.url));
+  const run = (args, phrase = passphrase) => spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     env: { ...process.env, D1_BACKUP_ENCRYPTION_PASSPHRASE: phrase },
   });
