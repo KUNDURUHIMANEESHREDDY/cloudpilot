@@ -19,7 +19,7 @@ function nativeDb(){
       return insert?{id:insert.values[0],status:"pending",expires_at:insert.values[4]}:null;
      }
      if(sql.includes("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id"))return {id:entry.values[0],task_id:"tg-42",status:"pending",expires_at:"2099-01-01T00:00:00.000Z"};
-     if(sql.includes("sqlite_master"))return {total:13};
+     if(sql.includes("sqlite_master"))return {total:14};
      if(sql.includes("pragma_table_info"))return {total:4};
      if(sql.includes("SELECT chat_id,thread_id,reply_text,status")){
       const insert=statements.findLast(x=>x.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox"));
@@ -47,7 +47,7 @@ test("D1-native task creation persists a draft, owner approval and blocked job w
  try{await worker.queue({messages:[item.message]},env(db));}finally{globalThis.fetch=original;}
  assert.equal(item.acknowledged(),true);assert.match(sent[0].text,/D1-native planner/);assert.match(sent[0].text,/Approval ID:/);
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO task_approvals")));
- assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO execution_plans")&&x.sql.includes("disabled")&&x.sql.includes("none")));
+ assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO execution_plans")&&x.values[2]==="disabled"&&x.values[3]==="none"));
  assert.ok(statements.some(x=>x.sql.includes("INSERT OR IGNORE INTO orchestrator_jobs")&&x.sql.includes("'blocked'")));
  assert.ok(statements.some(x=>x.sql.includes("INSERT INTO task_run_events")&&x.sql.includes("NOT EXISTS")),"duplicate webhook delivery must not duplicate run events");
  assert.ok(statements.some(x=>x.sql.includes("INSERT INTO orchestrator_events")&&x.sql.includes("NOT EXISTS")),"duplicate webhook delivery must not duplicate orchestrator events");
