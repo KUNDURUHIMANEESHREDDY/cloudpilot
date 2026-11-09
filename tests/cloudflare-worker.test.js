@@ -137,7 +137,7 @@ test("readiness endpoint requires D1 schema, configured bindings and live contro
     healthCalls += 1;
     assert.equal(String(url), "https://pipeline.test/health/ready");
     assert.equal(init.method, "GET");
-    assert.equal(init.headers.authorization, "Bearer test-api-token");
+    assert.equal(init.headers.authorization, undefined, "the public health endpoint must not receive API credentials");
     return new Response(JSON.stringify({
       service: "cloudpilot-control-plane",
       scope: "database-schema",

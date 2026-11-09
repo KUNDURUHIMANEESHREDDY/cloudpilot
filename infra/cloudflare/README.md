@@ -5,7 +5,8 @@
 ## What this slice provides
 
 - `GET /health`: non-sensitive liveness response.
-- `GET /ready`: readiness check for required bindings and all seven D1 runtime tables; returns only ready/not-ready without exposing configuration details.\n- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
+- `GET /ready`: fail-closed readiness check for required bindings, all seven D1 runtime tables, bridge-link columns, and the HTTPS control-plane `/health/ready` schema contract; returns only ready/not-ready without exposing configuration details.
+- Owner-only `/task <description>` and `/tasks` Telegram commands: persist task requests and list the latest ten. New tasks are marked `awaiting_provider`; this is durable intake only, not agent execution.
 - `POST /telegram/webhook`: validates Telegram's webhook secret header and refuses ingestion when any owner-reply binding is missing, then queues a validated update.
 - Queue consumer: idempotently stores Telegram updates in D1 and sends owner-verified replies through a D1 outbox. It also persists owner `/task` requests and returns their held status.
 - Cron trigger: writes a scheduler heartbeat only; it does not claim to run autonomous agents.

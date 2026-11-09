@@ -33,7 +33,7 @@ node --test tests/cloudflare-worker.test.js
 pnpm test
 ```
 
-The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks while rebuilding dependent tables and copying existing IDs/events; its preservation test must pass before it is applied to any remote database. `GET /ready` must also verify the HTTPS control-plane `/health/ready` contract (service `cloudpilot-control-plane`, scope `database-schema`, status `ready`, database `connected`) and fail closed on timeout, HTTP failure or a mismatched response. Tests must verify:
+The Worker tests use a mocked D1 store, mocked Telegram sendMessage, and a mocked HTTPS control-plane endpoint. Migration 0007 widens task/run lifecycle checks while rebuilding dependent tables and copying existing IDs/events; its preservation test must pass before it is applied to any remote database. `GET /ready` must also verify the HTTPS control-plane `/health/ready` contract (service `cloudpilot-control-plane`, scope `database-schema`, status `ready`, database `connected`) and fail closed on timeout, HTTP failure or a mismatched response. This health endpoint is public; do not send the API or approval token to it. Tests must verify:
 - owner allowlist and Telegram webhook secret validation;
 - D1 event, task and execution-ledger persistence;
 - idempotent handoff keyed by Telegram `update_id`;
@@ -52,7 +52,7 @@ npx wrangler deploy --config infra/cloudflare/wrangler.staging.toml
 
 Use Wrangler's secure secret prompt for each secret; never place secret values in command arguments, source files, CI logs or chat.
 
-Before Telegram smoke tests, verify the staging Worker `/ready` endpoint returns 200 only when the D1 bridge schema, all required bindings and the control-plane `/health/ready` response are healthy; verify it returns 503 when the control plane is unreachable or its schema is not ready. Register only the dedicated staging bot webhook to the staging Worker. Run a synthetic task, confirm the D1 record and run ledger, confirm the matching PostgreSQL task and pending approval, approve it, and verify the existing worker claims it. Then repeat with rejection and duplicate delivery. Export and compare production D1 counts before/after in read-only mode to prove no production record changed.
+Before Telegram smoke tests, verify the staging Worker `/ready` endpoint returns 200 only when the D1 bridge schema, all required bindings and the control-plane `/health/ready` response are healthy, without transmitting API/approval credentials to that public health route; verify it returns 503 when the control plane is unreachable or its schema is not ready. Register only the dedicated staging bot webhook to the staging Worker. Run a synthetic task, confirm the D1 record and run ledger, confirm the matching PostgreSQL task and pending approval, approve it, and verify the existing worker claims it. Then repeat with rejection and duplicate delivery. Export and compare production D1 counts before/after in read-only mode to prove no production record changed.
 
 ## Production cutover gate
 

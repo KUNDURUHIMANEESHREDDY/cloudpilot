@@ -43,6 +43,15 @@ function taskDisplayState(task) {
 
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
+async function pipelineHealthRequest(env){
+ const base=typeof env.CLOUDPILOT_PIPELINE_URL==="string"?env.CLOUDPILOT_PIPELINE_URL.trim():"";
+ let endpoint;try{endpoint=new URL("/health/ready",base.endsWith("/")?base:base+"/");}catch{throw new Error("CloudPilot task pipeline URL is invalid");}
+ if(endpoint.protocol!=="https:"&&!(endpoint.protocol==="http:"&&["localhost","127.0.0.1"].includes(endpoint.hostname)))throw new Error("CloudPilot task pipeline requires HTTPS");
+ const response=await fetch(endpoint.toString(),{method:"GET",headers:{"accept":"application/json"},redirect:"error",signal:AbortSignal.timeout(10000)});
+ const data=await response.json().catch(()=>null);
+ if(!response.ok||!data||typeof data!=="object")throw new Error("CloudPilot task pipeline readiness is unavailable");
+ return data;
+}
 async function pipelineRequest(env,path,method="GET",body,approval=false){
  const base=typeof env.CLOUDPILOT_PIPELINE_URL==="string"?env.CLOUDPILOT_PIPELINE_URL.trim():"";
  const apiToken=typeof env.CLOUDPILOT_PIPELINE_API_TOKEN==="string"?env.CLOUDPILOT_PIPELINE_API_TOKEN:"";
@@ -166,7 +175,7 @@ export default {
     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
     if(Number(tables?.total)!==REQUIRED_D1_TABLES.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false},503);
-    const pipelineHealth=await pipelineRequest(env,"/health/ready");
+    const pipelineHealth=await pipelineHealthRequest(env);
     if(pipelineHealth.service!=="cloudpilot-control-plane"||pipelineHealth.scope!=="database-schema"||pipelineHealth.status!=="ready"||pipelineHealth.database!=="connected")return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false},503);}
    return json({ok:true,service:"cloudpilot-edge",ready:true});
