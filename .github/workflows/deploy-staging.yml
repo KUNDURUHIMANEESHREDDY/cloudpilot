@@ -139,22 +139,10 @@ jobs:
           $expected = "$base/telegram/webhook"
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
-) {
+          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
             throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
           }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
-) {
+          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
             throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
           }
           $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
