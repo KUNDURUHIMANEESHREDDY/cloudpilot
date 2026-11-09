@@ -1,9 +1,6 @@
 import { isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
 import { createTaskPlan, isNvidiaNimExecutionReady } from "./task-orchestrator.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-const AI_PROVIDER = "cloudflare-workers-ai";
-const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
-const AI_EXECUTION_ENABLED = false;
 const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "execution_plans", "inference_quota_daily"];
 
 function hasTelegramBindings(env) {
@@ -28,18 +25,18 @@ async function makeReply(update,env){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
   const freeVerified=isNvidiaNimFreeEntitlementVerified(env);
-  return "NVIDIA NIM connection status\\nAPI key secret: "+(keyPresent?"present":"missing")+"\\nModel configuration: "+(modelPresent?"present":"missing")+"\\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\\nExplicit execution switch: "+(env.NVIDIA_NIM_EXECUTION_ENABLED==="true"?"enabled":"disabled")+"\\nPlanning gate: "+(isNvidiaNimExecutionReady(env)?"ready":"LOCKED")+"\\n\\nThe API key value is never displayed. This status command never sends inference.";
+  return "NVIDIA NIM connection status\nAPI key secret: "+(keyPresent?"present":"missing")+"\nModel configuration: "+(modelPresent?"present":"missing")+"\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\nExplicit execution switch: "+(env.NVIDIA_NIM_EXECUTION_ENABLED==="true"?"enabled":"disabled")+"\nPlanning gate: "+(isNvidiaNimExecutionReady(env)?"ready":"LOCKED")+"\n\nThe API key value is never displayed. This status command never sends inference.";
  }
- if(command==="/provider")return "CloudPilot inference provider\\nProvider: NVIDIA NIM\\nModel: "+(env.NVIDIA_NIM_MODEL||"not configured")+"\\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"verification marker present":"not verified")+"\\nExecution switch: "+(env.NVIDIA_NIM_EXECUTION_ENABLED==="true"?"enabled":"disabled")+"\\nPlanning gate: "+(isNvidiaNimExecutionReady(env)?"ready":"LOCKED")+"\\nNo paid fallback is configured.";
+ if(command==="/provider")return "CloudPilot inference provider\nProvider: NVIDIA NIM\nModel: "+(env.NVIDIA_NIM_MODEL||"not configured")+"\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"verification marker present":"not verified")+"\nExecution switch: "+(env.NVIDIA_NIM_EXECUTION_ENABLED==="true"?"enabled":"disabled")+"\nPlanning gate: "+(isNvidiaNimExecutionReady(env)?"ready":"LOCKED")+"\nNo paid fallback is configured.";
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
-  if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
+  if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably; AI planning remains paused until current zero-cost entitlement is verified and explicitly enabled.";
   if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
   const taskId="tg-"+String(update.update_id), now=new Date().toISOString();
   await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_provider',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(taskId,"task.accepted","Saved from owner Telegram command; execution held because no verified zero-cost inference provider is configured.",now).run();
   await env.DB.prepare("INSERT OR IGNORE INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?,?,?,?,?,?)").bind("run-"+taskId,taskId,"awaiting_provider",0,3,now,now).run();
-  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","Execution ledger created; waiting for a verified zero-cost provider.",now).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO task_run_events (run_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind("run-"+taskId,"run.created","Task run created; planning remains fail-closed until entitlement and explicit enablement gates pass.",now).run();
   const planned = await createTaskPlan(env, { taskId, description });
   return planned.reply;
  }
@@ -64,7 +61,7 @@ async function makeReply(update,env){
   return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nAI orchestration: connected in draft-planning mode; inference remains gated until zero-cost entitlement is verified and explicitly enabled.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
- return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI orchestration is not yet connected, so I cannot execute tasks or generate an AI answer yet.";
+ return "Message received and recorded by CloudPilot. The Telegram response channel is active. AI task planning is connected but remains paused until the zero-cost and explicit-enable gates pass.";
 }
 export default {
  async fetch(request,env){
