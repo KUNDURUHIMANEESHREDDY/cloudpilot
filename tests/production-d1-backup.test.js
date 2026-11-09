@@ -79,5 +79,5 @@ test("backup verification plaintext is removed even when round-trip verification
   assert.ok(finallyBlock > decrypt, "cleanup must be in finally");
   assert.ok(cleanup > finallyBlock, "finally must remove the decrypted dump");
   assert.ok(manifest > cleanup, "manifest creation and upload preparation must follow cleanup");
-  assert.match(workflow.slice(finallyBlock, manifest), /if \(Test-Path "backup-verification\\.sql"\)/);
+  assert.ok(workflow.slice(finallyBlock, manifest).includes('if (Test-Path "backup-verification.sql")'));
 });
