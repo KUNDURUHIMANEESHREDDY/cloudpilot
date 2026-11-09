@@ -17,6 +17,8 @@ test('staging Telegram bot credentials are validated before remote D1 or Worker 
   assert.ok(preflightEnd > preflightStart, 'credential preflight must precede dependency installation');
   assert.ok(preflightStart < migration, 'Telegram credential validation must precede staging migrations');
   assert.ok(preflightStart < deployment, 'Telegram credential validation must precede Worker deployment');
+  assert.ok(workflow.includes('TELEGRAM_STAGING_BOT_ID: ${{ vars.TELEGRAM_STAGING_BOT_ID }}'), 'the expected bot ID must come from the staging environment');
+  assert.ok(workflow.includes('[long]::TryParse($env:TELEGRAM_STAGING_BOT_ID'), 'the configured bot ID must be validated as a positive integer');
 
   const preflight = workflow.slice(preflightStart, preflightEnd);
   assert.match(preflight, /\/getMe/, 'preflight must verify the token with Telegram');
