@@ -94,6 +94,7 @@ The current manual `CloudPilot Staging Deploy` workflow:
 The live acceptance runner sends signed synthetic Telegram webhook updates to the staging Worker and verifies the resulting D1 records plus actual Telegram reply delivery. It covers duplicate-update recovery/idempotency, task creation, owner approval, rejection, and the invariant that approval leaves the task blocked at `awaiting_provider` while inference is disabled. The local Cloudflare suite additionally exercises transient delivery retry and expired-approval recovery against an in-memory SQLite database built from the real migrations.
 
 Before dispatching the workflow:
+- Set the GitHub Actions environment variable `TELEGRAM_STAGING_BOT_ID` to the numeric ID returned by `getMe` for the dedicated staging bot. The workflow compares the token's live bot identity with this value before migrations or deployment; do not set it to the production bot ID.
 
 - In Telegram, open the **dedicated staging bot** and send `/start` once so it can reply to the owner chat.
 - In GitHub repository Settings → Environments → `cloudpilot-staging`, configure `CLOUDFLARE_API_TOKEN`, `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`. Use a bot created specifically for staging; never reuse the production bot token.
