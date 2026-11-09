@@ -27,8 +27,8 @@ jobs:
         shell: powershell -ExecutionPolicy Bypass -File {0}
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
-      CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-      D1_BACKUP_ENCRYPTION_PASSPHRASE: \${{ secrets.D1_BACKUP_ENCRYPTION_PASSPHRASE }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      D1_BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.D1_BACKUP_ENCRYPTION_PASSPHRASE }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -104,7 +104,7 @@ jobs:
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cloudpilot-production-d1-backup-\${{ github.run_id }}
+          name: cloudpilot-production-d1-backup-${{ github.run_id }}
           path: |
             production.sql.enc
             manifest.json
