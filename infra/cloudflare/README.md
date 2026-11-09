@@ -22,7 +22,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
-- The first two migrations define event, reply-outbox, and heartbeat tables. Migration `0003_task_inbox.sql` adds durable task and task-event tables. All five required tables were confirmed in the live D1 database after applying the additive migration.
+- Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. All seven required tables were confirmed in live D1.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
 ## Local verification and deployment
@@ -46,12 +46,12 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 ## Important limitations
 
-- The new Worker version is deployed at 100% traffic. Its current version ID is `f3ebacba-3389-4972-9d8c-a70a33c63209`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. Telegram `/task` and `/tasks` have been externally smoke-tested. `/ready` has not been externally smoke-tested. Tasks and their run-ledger records remain `awaiting_provider`; this is durable orchestration bookkeeping, not AI execution.
+- The new Worker version is deployed at 100% traffic. Its current version ID is `c2d84019-be5a-4d7c-8353-eb7783438e4b`. The existing D1, queue producer/consumer, dead-letter queue, Telegram secret bindings, and `*/15 * * * *` Cron schedule were confirmed after deployment. Telegram `/task` and `/tasks` have been externally smoke-tested. `/ready` has not been externally smoke-tested. Tasks and their run-ledger records remain `awaiting_provider`; this is durable orchestration bookkeeping, not AI execution.
 - The cron handler writes a scheduler heartbeat only; it is not the 48-hour project cycle. At 2026-11-09 11:17 IST, D1 contained the expected event/outbox/heartbeat tables, 5 inbound Telegram events, 1 sent reply, and a recent scheduler heartbeat. This is aggregate evidence, not a complete external HTTP acceptance test.
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
-- The task inbox and durable task-run ledger are deployed. Telegram `/task` and `/tasks` were externally smoke-tested successfully. The updated Node test suite has not been executed in this environment. Task runs remain `awaiting_provider`; no execution consumer is enabled. Before enabling execution, add bounded orchestration, deduplication, approval checks, usage caps, and dead-letter replay.
+- The task inbox, durable task-run ledger, and Workers AI binding are deployed. Telegram `/task`, `/tasks`, and `/task-status` were externally smoke-tested successfully. The new `/provider` command is ready for a Telegram smoke test. The updated Node test suite has not been executed in this environment. Task runs remain `awaiting_provider`; AI inference is intentionally disabled and no execution consumer is enabled. Before enabling inference, confirm the account is on Workers Free and implement daily usage caps, approval checks, bounded orchestration, and dead-letter replay.
 
 
 ## Inference provider selection (2026-11-09)
