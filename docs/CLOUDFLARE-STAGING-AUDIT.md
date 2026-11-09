@@ -7,7 +7,7 @@
 
 ## Executive result
 
-<badge>Staging is not deployable yet</badge>
+**Result: staging is not deployable yet.**
 
 The repository contains a separate staging configuration, but the live Cloudflare account does not yet contain a deployed staging Worker or an initialized staging D1 schema. Staging queues exist but are not attached to a producer or consumer. The production Worker is the only registered Worker returned by the account API.
 
