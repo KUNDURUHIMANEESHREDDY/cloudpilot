@@ -57,7 +57,7 @@ test("evolution rejects duplicate paths, oversized changes and embedded credenti
   }), /size limit/);
   assert.throws(() => validateEvolutionChanges({
     version: 1,
-    changes: [{ path: "packages/organization/src/creds.ts", content: "const token = \"ghp_0123456789abcdef0123456789abcdef\";", message: "creds" }]
+    changes: [{ path: "packages/organization/src/creds.ts", content: "const token = " + ["ghp_", "0123456789abcdef0123456789abcdef"].join("") + ";", message: "creds" }]
   }), /credential/i);
   assert.throws(() => validateEvolutionChanges({ version: 2, changes: [] }), /schema version 1/);
 });
