@@ -23,7 +23,7 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_STAGING_BASE_URL: ${{ vars.CLOUDFLARE_STAGING_BASE_URL }}
+      CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
             throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
           }
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Set CLOUDFLARE_STAGING_BASE_URL in the cloudpilot-staging GitHub environment variables."
+            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
           }
           $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
           if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
