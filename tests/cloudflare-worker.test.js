@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 3, outboxStatus = "pending" } = {}) {
+function createDb({ tableCount = 5, outboxStatus = "pending" } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -129,7 +129,7 @@ test("readiness endpoint requires all runtime tables and configured bindings", a
     ready: true,
   });
 
-  const missingTable = createDb({ tableCount: 2 });
+  const missingTable = createDb({ tableCount: 4 });
   const notReady = await worker.fetch(
     new Request("https://cloudpilot.test/ready"),
     configuredEnv(missingTable.db),
@@ -257,6 +257,37 @@ test("queue consumer persists an owner update and sends a threaded reply through
     item.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox")));
   assert.ok(statements.some((item) =>
     item.sql.includes("UPDATE telegram_reply_outbox SET status='sent'")));
+});
+
+
+test("owner /task command persists a task but does not claim execution", async () => {
+  const { db, statements } = createDb();
+  const update = telegramUpdate({ text: "/task Build a secure task scheduler" });
+  const queued = queueMessage(update);
+  const sent = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 101 } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await worker.queue({ messages: [queued.message] }, configuredEnv(db));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(queued.acknowledged(), true);
+  assert.match(sent[0].text, /Task saved/);
+  assert.match(sent[0].text, /awaiting_provider/);
+  assert.match(sent[0].text, /Execution is paused/);
+  assert.ok(statements.some((item) =>
+    item.sql.includes("INSERT OR IGNORE INTO tasks") &&
+    item.values[4] === "Build a secure task scheduler"));
+  assert.ok(statements.some((item) =>
+    item.sql.includes("INSERT INTO task_events") &&
+    item.values[1] === "task.accepted"));
 });
 
 test("queue consumer reports live event and scheduler state for /status", async () => {
