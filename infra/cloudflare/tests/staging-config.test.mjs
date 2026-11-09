@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cloudflareDir = resolve(here, "..");
+const migrationsDir = resolve(cloudflareDir, "migrations");
+const staging = readFileSync(resolve(cloudflareDir, "wrangler.staging.toml"), "utf8");
+const production = readFileSync(resolve(cloudflareDir, "wrangler.toml"), "utf8");
+
+function scalar(config, key) {
+  const match = config.match(new RegExp("^" + key + "\\s*=\\s*\\"([^\\"]+)\\"\\s*$", "m"));
+  assert.ok(match, `missing TOML scalar: ${key}`);
+  return match[1];
+}
+
+test("staging Worker is isolated from production D1 and queues", () => {
+  assert.equal(scalar(staging, "name"), "cloudpilot-edge-staging");
+  assert.equal(scalar(staging, "main"), "src/index.mjs");
+  assert.equal(scalar(staging, "database_name"), "cloudpilot-staging");
+  assert.equal(scalar(staging, "database_id"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
+  assert.equal(scalar(staging, "migrations_dir"), "migrations");
+  assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
+
+  const queueNames = [...staging.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
+  assert.deepEqual(queueNames, ["cloudpilot-events-staging", "cloudpilot-events-dlq-staging"]);
+  assert.ok(!staging.includes("35047d34-b8f4-4a2a-9321-fb5b5e48e409"), "staging must not bind the production D1 database");
+  assert.ok(!staging.includes('queue = "cloudpilot-events"'), "staging must not publish to the production queue");
+  assert.ok(!staging.includes('queue = "cloudpilot-events-dlq"'), "staging must not use the production dead-letter queue");
+  assert.doesNotMatch(staging, /^\\s*\\[ai\\]\\s*$/m, "staging must not configure an inference binding");
+  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\\s*=/, "staging secrets must be supplied out of band");
+  assert.match(staging, /Cloudflare Free.*owner-attested|owner-attested.*Cloudflare Free/i);
+  assert.match(staging, /billing.*not.*API-verified|API-verified.*billing/i);
+});
+
+test("production Worker remains bound only to its production D1 and queues", () => {
+  assert.equal(scalar(production, "name"), "cloudpilot-edge");
+  assert.equal(scalar(production, "database_name"), "cloudpilot");
+  assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
+  const queueNames = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
+  assert.deepEqual(queueNames, ["cloudpilot-events", "cloudpilot-events-dlq"]);
+  assert.doesNotMatch(production, /cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e/);
+});
+
+test("staging migration directory contains the complete reviewed sequence", () => {
+  const files = readdirSync(migrationsDir).filter((name) => /^\\d{4}_.+\\.sql$/.test(name)).sort();
+  assert.deepEqual(files, [
+    "0001_initial.sql",
+    "0002_telegram_reply_outbox.sql",
+    "0003_task_inbox.sql",
+    "0004_task_run_ledger.sql",
+    "0005_execution_plans_and_inference_quota.sql",
+    "0006_pipeline_bridge.sql",
+    "0007_task_lifecycle_states.sql",
+  ]);
+});
