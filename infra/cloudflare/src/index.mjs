@@ -1,10 +1,11 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
+import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 const AI_EXECUTION_ENABLED = false;
-const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events"];
+const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -380,7 +381,9 @@ export default {
       env.DB.prepare("INSERT OR IGNORE INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)").bind(item.task_id,"task.approval_expired","Owner approval expired; task cancelled without execution.",now)
      ]);
     }
-    return;
+    
+    await processD1NativeApprovedJobs(env,controller.scheduledTime,now);
+   return;
    }
    if(!hasPipelineBindings(env)||!(await hasPipelineSchema(env.DB)))return;
    const due=await env.DB.prepare("SELECT j.id,j.task_id,t.source_event_id,t.description FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE ((j.status IN ('pending','retry','blocked') AND j.next_attempt_at<=?) OR (j.status='leased' AND j.lease_until<=?)) AND j.attempt_count<j.max_attempts ORDER BY j.next_attempt_at LIMIT 5").bind(now,now).all();
