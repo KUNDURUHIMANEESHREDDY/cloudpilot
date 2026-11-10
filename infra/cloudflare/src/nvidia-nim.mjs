@@ -210,6 +210,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
       } finally {
         clearTimeout(timer);
       }
+      const responseReceivedAt = Date.now();
 
       if (response.status === 429 && retry429) {
         // HTTP 429 is an explicit rejection. Release the unused token reservation,
@@ -250,7 +251,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
         output,
         provider: PROVIDER,
         model: returnedModel,
-        latencyMs: Date.now() - requestStartedAt,
+        latencyMs: responseReceivedAt - requestStartedAt,
         usage: { inputTokens: promptTokens, outputTokens: completionTokens }
       };
     }
