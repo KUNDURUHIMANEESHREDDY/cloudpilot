@@ -332,7 +332,7 @@ test("queue consumer persists an owner update and sends a threaded reply through
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat_id, OWNER_ID);
   assert.equal(sent[0].message_thread_id, 7);
-  assert.match(sent[0].text, /paused by the zero-cost safety gate/);
+  assert.match(sent[0].text, /chat is paused by its service, entitlement, or execution gate/);
   assert.match(sent[0].text, /No model request was sent and no paid fallback is configured/);
   assert.ok(statements.some((item) =>
     item.sql.includes("INSERT OR IGNORE INTO inbound_events") && item.values[1] === "42"));
@@ -696,9 +696,9 @@ test("owner /nvidia_status reports secret presence without revealing its value o
   assert.equal(queued.acknowledged(), true);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /API key secret: present/);
-  assert.match(sent[0].text, /Model configuration: present/);
+  assert.match(sent[0].text, /Model: configured/);
   assert.match(sent[0].text, /Production entitlement: missing or expired/);
-  assert.match(sent[0].text, /Inference: LOCKED/);
+  assert.match(sent[0].text, /Service: OFF \(default; fail-closed\)/);
   assert.doesNotMatch(sent[0].text, new RegExp(secret));
 });
 
