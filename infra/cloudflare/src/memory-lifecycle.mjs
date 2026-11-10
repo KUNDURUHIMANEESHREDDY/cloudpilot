@@ -120,7 +120,7 @@ export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date(
 
 async function buildSummary(db, ownerId, now) {
   const since = "1970-01-01T00:00:00.000Z";
-  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskStatusCounts, taskEventCounts, orchestratorEventCounts] = await Promise.all([
+  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskStatusCounts, taskEventCounts, orchestratorEventCounts, taskApprovals, stepApprovals] = await Promise.all([
     db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
     db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
@@ -129,7 +129,9 @@ async function buildSummary(db, ownerId, now) {
     db.prepare("SELECT j.task_id,j.status,j.attempt_count,j.max_attempts,j.last_error,j.updated_at FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? ORDER BY j.updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT status,COUNT(*) AS total FROM tasks WHERE owner_id=? GROUP BY status ORDER BY status").bind(String(ownerId)).all(),
     db.prepare("SELECT e.event_type,COUNT(*) AS total FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all(),
-    db.prepare("SELECT e.event_type,COUNT(*) AS total FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all()
+    db.prepare("SELECT e.event_type,COUNT(*) AS total FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all(),
+    db.prepare("SELECT a.task_id,a.status,a.decision_reason,a.created_at,a.expires_at,a.decided_at FROM task_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? ORDER BY a.created_at DESC LIMIT 100").bind(String(ownerId)).all(),
+    db.prepare("SELECT a.task_id,a.step_id,a.status,a.action_hash,a.decision_reason,a.created_at,a.expires_at,a.decided_at FROM orchestrator_step_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? ORDER BY a.created_at DESC LIMIT 100").bind(String(ownerId)).all()
   ]);
   const lines = [
     "# CloudPilot compacted operational memory",
@@ -145,6 +147,10 @@ async function buildSummary(db, ownerId, now) {
   for (const row of orchestratorEventCounts.results || []) lines.push("- Orchestrator events " + row.event_type + ": " + row.total);
   lines.push("", "## Task outcomes");
   for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
+  lines.push("", "## Task approval history");
+  for (const row of taskApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; reason: " + String(row.decision_reason || "not decided").slice(0, 250) + "; expires " + row.expires_at);
+  lines.push("", "## Per-step approval history");
+  for (const row of stepApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + " step " + row.step_id + "; action hash " + row.action_hash + "; reason: " + String(row.decision_reason || "not decided").slice(0, 200));
   lines.push("", "## Agent step results");
   for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_text || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
   lines.push("", "## Recovery and orchestration state");
@@ -164,6 +170,8 @@ async function buildSummary(db, ownerId, now) {
       tasks: (taskStatusCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
       task_events: (taskEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
       orchestrator_events: (orchestratorEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      approvals: taskApprovals.results?.length || 0,
+      step_approvals: stepApprovals.results?.length || 0,
       steps: steps.results?.length || 0,
       jobs: jobs.results?.length || 0
     }
