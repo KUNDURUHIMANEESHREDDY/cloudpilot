@@ -157,7 +157,7 @@ Production remains locked. Do not run the new production release until its CI, W
 ## Memory/database completion slice (source committed; not deployed)
 
 - Added additive D1 migration 0013_memory_lifecycle.sql: monthly Mem0 usage counters, owner compaction state, immutable summary archives and a retryable memory-sync outbox.
-- Added infra/cloudflare/src/memory-lifecycle.mjs: Mem0 V3 scoped search/add adapter, local quota accounting, 70% threshold detection, deterministic D1 operational compaction, generation-scoped retrieval, D1 fallback and bounded outbox retry/dead-letter handling.
+- Added infra/cloudflare/src/memory-lifecycle.mjs: Mem0 V3 scoped search/add adapter, atomic local quota reservations, 70% threshold detection, deterministic D1 operational compaction, generation-scoped retrieval, D1 fallback, asynchronous Mem0 event polling and bounded outbox retry/dead-letter handling.
 - Integrated /remember with the D1-first sync outbox, Cloudflare Queue memory.sync dispatch, Mem0 retrieval during D1-native planning, 15-minute Cron quota checks/retries, and /memory-status Telegram diagnostics.
 - Added default quota variables (10,000 additions/month, 1,000 retrievals/month, 70% compaction trigger) to production and staging Wrangler configs. MEM0_ENABLED defaults to false in both environments; both that explicit opt-in and the out-of-band MEM0_API_KEY Worker secret are required before API calls. No secret value was added to source.
 - Added migration/compaction tests and included the new tables in readiness and isolated D1 restore-drill inventories.
