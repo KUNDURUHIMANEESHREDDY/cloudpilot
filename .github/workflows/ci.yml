@@ -20,7 +20,7 @@ jobs:
     # The self-hosted runner is used only for branches in this private repository.
     # Fork PRs are deliberately excluded to avoid running untrusted code on it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 30
     defaults:
       run:
