@@ -15,7 +15,9 @@ Official references:
 - [Mistral Large 4 model endpoint](https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b)
 - [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
 
-## Provider policy: NVIDIA only
+## Provider policy: NVIDIA only (current production adapter)
+
+The quota ledger is provider-keyed so additional providers can receive independent usage accounting when separately integrated and configured. Removing CloudPilot's daily caps does not grant provider access or create a free entitlement. The current production inference adapter remains NVIDIA NIM only; other providers and models are not enabled by this change.
 
 NVIDIA NIM is the only configured inference provider. No secondary provider, paid fallback, automatic provider switching, or cross-provider retry is permitted. The owner may decide on a secondary provider separately in the future.
 
@@ -35,7 +37,7 @@ Configure only after verification:
 - `NVIDIA_NIM_BASE_URL`: optional HTTPS override; default is `https://integrate.api.nvidia.com`.
 - `NVIDIA_NIM_TIMEOUT_MS`: request timeout from 1,000 to 30,000 ms.
 
-The Cloudflare adapter enforces a hard local daily cap of 10 requests and 10,000 conservative quota units (input bytes plus the requested output-token ceiling), an 8,000-byte input limit, and at most 1,000 output tokens per request. It reserves quota in D1 before contacting NVIDIA and settles only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. The local cost ledger must remain at exactly INR 0. These controls are conservative application guards, not a guarantee that NVIDIA will never bill; account terms and provider-side limits must also be checked.
+The Cloudflare adapter no longer imposes an arbitrary daily request or token cap. D1 still tracks and reserves usage per provider for accounting, while NVIDIA account-level rate limits, model availability, and any free-tier limits remain authoritative. Per-request safeguards remain: 8,000-byte input limit and at most 1,000 output tokens. Usage is reserved in D1 before contacting NVIDIA and settled only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. Paid dispatch remains blocked by the INR 0 local cost gate; this does not guarantee that NVIDIA usage is free. Verify provider terms and account limits before relying on no-cost access.
 
 ## Telegram integration
 
