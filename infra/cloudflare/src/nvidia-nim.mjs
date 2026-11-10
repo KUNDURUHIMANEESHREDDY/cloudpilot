@@ -16,37 +16,45 @@ function isFreshAttestation(raw, now = Date.now()) {
     && now - verifiedAt <= VERIFICATION_MAX_AGE_MS;
 }
 
-export function isNvidiaNimProductionEntitlementConfirmed(env, now = Date.now()) {
-  // Require an operator-verified NVIDIA AI Enterprise entitlement. A free Developer
-  // Program/API trial marker is deliberately not accepted for production inference.
-  return typeof env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_ID === "string"
-    && Boolean(env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_ID.trim())
-    && isFreshAttestation(env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_VERIFIED_AT, now);
+export function isNvidiaNimDeveloperAccessConfirmed(env, now = Date.now()) {
+  // CloudPilot is a private development/testing project. NVIDIA Developer Program
+  // access is sufficient here; this is not a production/customer entitlement.
+  return isFreshAttestation(env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT, now);
+}
+
+const VERIFIED_FREE_MODELS = Object.freeze([
+  "z-ai/glm-5-3-flash",
+  "nvidia/nemotron-3.5-super-vl-120b-a12b"
+]);
+
+export function getNvidiaNimModels(env) {
+  const primary = typeof env.NVIDIA_NIM_MODEL === "string" ? env.NVIDIA_NIM_MODEL.trim() : "";
+  const fallback = typeof env.NVIDIA_NIM_FALLBACK_MODELS === "string"
+    ? env.NVIDIA_NIM_FALLBACK_MODELS.split(",").map(value => value.trim()).filter(Boolean)
+    : [];
+  const models = [primary, ...fallback];
+  if (!primary || models.length > 3 || new Set(models).size !== models.length
+      || models.some(model => !VERIFIED_FREE_MODELS.includes(model))) {
+    throw new Error("NVIDIA NIM model pool must contain 1-3 unique, catalog-verified free chat models");
+  }
+  return models;
 }
 
 export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
-  // Fail closed unless the account's zero-cash-cost terms have been independently checked.
-  return env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0"
+  return isNvidiaNimDeveloperAccessConfirmed(env, now)
+    && env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0"
     && isFreshAttestation(env.NVIDIA_NIM_ZERO_COST_VERIFIED_AT, now);
 }
 
-export function isNvidiaNimBillingReconciled(env, now = Date.now()) {
-  // The inference response exposes token usage, not a billable monetary amount.
-  // Require a recent manual reconciliation against NVIDIA's account billing/credit ledger.
-  return isFreshAttestation(env.NVIDIA_NIM_BILLING_RECONCILED_AT, now);
-}
-
 export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
-  const entitlement = isNvidiaNimProductionEntitlementConfirmed(env, now);
+  const developerAccess = isNvidiaNimDeveloperAccessConfirmed(env, now);
   const zeroCost = isNvidiaNimZeroCostConfirmed(env, now);
-  const billingReconciled = isNvidiaNimBillingReconciled(env, now);
   const configured = isNvidiaNimConfigured(env, now);
   const flagsEnabled = env.NVIDIA_NIM_EXECUTION_ENABLED === "true"
     || env.NVIDIA_NIM_PLANNING_ENABLED === "true";
   let reason = null;
-  if (!entitlement) reason = "production_entitlement_unverified";
-  else if (!zeroCost) reason = "zero_cost_terms_unverified";
-  else if (!billingReconciled) reason = "billing_reconciliation_unverified";
+  if (!developerAccess) reason = "developer_access_unverified";
+  else if (!zeroCost) reason = "free_endpoint_terms_unverified";
   else if (!configured) reason = "provider_configuration_incomplete";
   else if (!flagsEnabled) reason = "feature_flags_disabled";
   else if (!runtimeEnabled) reason = "runtime_disabled";
@@ -54,23 +62,22 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
     status: reason ? "disabled" : "ready",
     configured,
     runtime_enabled: Boolean(runtimeEnabled),
-    production_entitlement_verified: entitlement,
+    developer_access_verified: developerAccess,
     zero_cost_verified: zeroCost,
-    billing_reconciled: billingReconciled,
+    billing_mode: "nvidia_developer_program_free_endpoint",
+    models: configured ? getNvidiaNimModels(env) : [],
     reason
   };
 }
 
 function validateConfig(env, now = Date.now()) {
-  if (!isNvidiaNimProductionEntitlementConfirmed(env, now)) {
-    throw new Error("NVIDIA NIM disabled: NVIDIA AI Enterprise production entitlement is missing or unverified");
+  if (!isNvidiaNimDeveloperAccessConfirmed(env, now)) {
+    throw new Error("NVIDIA NIM disabled: fresh NVIDIA Developer Program access verification is required");
   }
   if (!isNvidiaNimZeroCostConfirmed(env, now)) {
     throw new Error("NVIDIA NIM disabled: zero-cost account terms are missing or unverified");
   }
-  if (!isNvidiaNimBillingReconciled(env, now)) {
-    throw new Error("NVIDIA NIM disabled: latest NVIDIA billing/credit reconciliation is missing or stale");
-  }
+  
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
     throw new Error("NVIDIA NIM disabled: Worker secret NVIDIA_NIM_API_KEY is missing");
   }
@@ -85,7 +92,7 @@ function validateConfig(env, now = Date.now()) {
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > MAX_TIMEOUT_MS) {
     throw new Error("NVIDIA NIM timeout must be between 1000 and 30000 ms");
   }
-  return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), base, timeout };
+  return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), models: getNvidiaNimModels(env), base, timeout };
 }
 
 export function isNvidiaNimConfigured(env, now = Date.now()) {
@@ -93,7 +100,7 @@ export function isNvidiaNimConfigured(env, now = Date.now()) {
   catch { return false; }
 }
 
-async function reserveDailyQuota(db, tokens, now = new Date()) {
+async function reserveDailyQuota(db, provider, tokens, now = new Date()) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
   if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > MAX_TOKENS_PER_DAY) {
     throw new Error("NVIDIA NIM token reservation exceeds the safe accounting range");
@@ -116,12 +123,12 @@ async function reserveDailyQuota(db, tokens, now = new Date()) {
       AND inference_quota_daily.requests_reserved + inference_quota_daily.requests_used < inference_quota_daily.max_requests
       AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= inference_quota_daily.max_tokens
     RETURNING quota_date, provider, requests_reserved, tokens_reserved
-  `).bind(day, PROVIDER, tokens, MAX_REQUESTS_PER_DAY, MAX_TOKENS_PER_DAY, updatedAt).first();
+  `).bind(day, provider, tokens, MAX_REQUESTS_PER_DAY, MAX_TOKENS_PER_DAY, updatedAt).first();
   if (!result) throw new Error("NVIDIA NIM zero-cost quota is paused or unavailable; inference blocked");
   return { day, tokens };
 }
 
-async function settleReservation(db, reservation, actualTokens, now = new Date()) {
+async function settleReservation(db, provider, reservation, actualTokens, now = new Date()) {
   if (!Number.isSafeInteger(actualTokens) || actualTokens < 0 || actualTokens > reservation.tokens) {
     // Keep the reservation consumed if provider usage is missing or exceeds the reservation.
     throw new Error("NVIDIA NIM usage exceeded its reservation; quota remains conservatively reserved");
@@ -137,7 +144,7 @@ async function settleReservation(db, reservation, actualTokens, now = new Date()
       AND requests_reserved >= 1 AND tokens_reserved >= ?
       AND cost_microunits = 0 AND max_cost_microunits = 0
     RETURNING requests_used, tokens_used
-  `).bind(reservation.tokens, actualTokens, now.toISOString(), reservation.day, PROVIDER, reservation.tokens).first();
+  `).bind(reservation.tokens, actualTokens, now.toISOString(), reservation.day, provider, reservation.tokens).first();
   if (!result) throw new Error("NVIDIA NIM quota settlement failed; reservation remains conservative");
 }
 
@@ -162,59 +169,86 @@ export async function completeNvidiaNim(env, request, options = {}) {
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > MAX_OUTPUT_TOKENS) {
     throw new Error("NVIDIA NIM maxOutputTokens must be between 1 and 1000");
   }
-  const reservation = await reserveDailyQuota(env.DB, inputBytes + outputTokens, new Date(now));
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
-  let response;
-  try {
-    response = await fetch(new URL("/v1/chat/completions", config.base), {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + config.apiKey,
-        "content-type": "application/json",
-        accept: "application/json"
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [
-          ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
-          { role: "user", content: request.input }
-        ],
-        max_tokens: outputTokens,
-        temperature: 0.2,
-        stream: false
-      }),
-      signal: controller.signal
-    });
-  } catch {
-    // Reservation deliberately remains consumed: timeout/network failure may
-    // occur after the provider accepted the request.
-    throw new Error("NVIDIA NIM request failed or timed out; reservation retained and automatic retry disabled");
-  } finally {
-    clearTimeout(timer);
+
+  const failures = [];
+  for (const model of config.models) {
+    const provider = PROVIDER + ":" + model;
+    let retry429 = true;
+    while (true) {
+      const reservation = await reserveDailyQuota(env.DB, provider, inputBytes + outputTokens, new Date(now));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
+      let response;
+      try {
+        response = await fetch(new URL("/v1/chat/completions", config.base), {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + config.apiKey,
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              ...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []),
+              { role: "user", content: request.input }
+            ],
+            max_tokens: outputTokens,
+            temperature: 0.2,
+            stream: false
+          }),
+          signal: controller.signal
+        });
+      } catch {
+        // A network error/timeout can happen after NVIDIA accepted the request.
+        // Retain its reservation and stop: never replay an ambiguous dispatch.
+        throw new Error("NVIDIA NIM request failed or timed out; reservation retained and replay blocked");
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (response.status === 429 && retry429) {
+        // HTTP 429 is an explicit rejection. Release the unused token reservation,
+        // wait briefly, and retry this model once before moving to the next NIM model.
+        await settleReservation(env.DB, provider, reservation, 0, new Date());
+        retry429 = false;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        continue;
+      }
+      if (response.status === 404 || response.status === 410 || response.status === 429) {
+        // These statuses indicate the model/endpoint rejected the request before
+        // inference. It is safe to try the next explicitly free NIM model.
+        await settleReservation(env.DB, provider, reservation, 0, new Date());
+        failures.push(model + ": HTTP " + response.status);
+        break;
+      }
+      if (!response.ok) {
+        // Treat all other failures, especially 5xx, as ambiguous and do not fail over.
+        throw new Error("NVIDIA NIM inference failed with HTTP " + response.status + "; reservation retained, replay blocked");
+      }
+
+      let payload;
+      try { payload = await response.json(); }
+      catch { throw new Error("NVIDIA NIM returned invalid JSON; reservation retained"); }
+      const output = payload?.choices?.[0]?.message?.content;
+      if (typeof output !== "string") throw new Error("NVIDIA NIM returned no text completion; reservation retained");
+      const promptTokens = payload?.usage?.prompt_tokens;
+      const completionTokens = payload?.usage?.completion_tokens;
+      if (!Number.isSafeInteger(promptTokens) || promptTokens < 0
+          || !Number.isSafeInteger(completionTokens) || completionTokens < 0) {
+        throw new Error("NVIDIA NIM did not return verifiable token usage; reservation retained");
+      }
+      await settleReservation(env.DB, provider, reservation, promptTokens + completionTokens, new Date());
+      return {
+        output,
+        provider: PROVIDER,
+        model,
+        usage: { inputTokens: promptTokens, outputTokens: completionTokens }
+      };
+    }
   }
-  if (!response.ok) {
-    // Retain reservation on every non-2xx response; no fallback is attempted.
-    throw new Error("NVIDIA NIM inference failed with HTTP " + response.status + "; reservation retained");
-  }
-  let payload;
-  try { payload = await response.json(); }
-  catch { throw new Error("NVIDIA NIM returned invalid JSON; reservation retained"); }
-  const output = payload?.choices?.[0]?.message?.content;
-  if (typeof output !== "string") throw new Error("NVIDIA NIM returned no text completion; reservation retained");
-  const promptTokens = payload?.usage?.prompt_tokens;
-  const completionTokens = payload?.usage?.completion_tokens;
-  if (!Number.isSafeInteger(promptTokens) || promptTokens < 0
-      || !Number.isSafeInteger(completionTokens) || completionTokens < 0) {
-    throw new Error("NVIDIA NIM did not return verifiable token usage; reservation retained");
-  }
-  await settleReservation(env.DB, reservation, promptTokens + completionTokens, new Date());
-  return {
-    output,
-    provider: PROVIDER,
-    model: config.model,
-    usage: { inputTokens: promptTokens, outputTokens: completionTokens }
-  };
+  throw new AggregateError(failures.map(message => new Error(message)),
+    "All configured free NVIDIA NIM endpoints rejected the request; no external provider or paid fallback was attempted");
 }
 
 export const NVIDIA_NIM_LIMITS = Object.freeze({
