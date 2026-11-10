@@ -179,3 +179,18 @@ test("repository write rejects stale approved file SHAs without issuing a PUT", 
     assert.equal(calls[0].options.method, "GET");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("repository read reports a missing path without attempting a write", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("not found", { status: 404 });
+  try {
+    const result = await executeToolAdapter(env, "repository_read", { path: "packages/new-file.ts" });
+    assert.equal(result.status, "not_found");
+    assert.deepEqual(JSON.parse(result.output), {
+      repository: "KUNDURUHIMANEESHREDDY/cloudpilot",
+      path: "packages/new-file.ts",
+      exists: false,
+      expected_sha: null,
+    });
+  } finally { globalThis.fetch = originalFetch; }
+});
