@@ -360,6 +360,15 @@ export async function makeReply(update,env){
   return "NVIDIA NIM could not complete this reply. The request was not routed to another provider. Check /nvidia_status and try again later. ("+String(error instanceof Error?error.message:"provider error").slice(0,180)+")";
  }
 }
+async function resolveTelegramThreadId(env,update,chatId,updateId){
+ const message=update?.message;
+ if(Number.isInteger(message?.message_thread_id))return message.message_thread_id;
+ const text=typeof message?.text==="string"?message.text.trim():"";
+ if(!text)return null;
+ const cutoff=new Date(Date.now()-30000).toISOString();
+ const topic=await env.DB.prepare("SELECT CAST(json_extract(payload_json,'$.message.message_thread_id') AS INTEGER) AS thread_id FROM inbound_events WHERE source='telegram' AND CAST(source_event_id AS INTEGER)<CAST(? AS INTEGER) AND json_extract(payload_json,'$.message.chat.id')=? AND (json_extract(payload_json,'$.message.forum_topic_created.name')=? OR (length(json_extract(payload_json,'$.message.forum_topic_created.name'))=128 AND substr(?,1,128)=json_extract(payload_json,'$.message.forum_topic_created.name'))) AND received_at>=? ORDER BY received_at DESC LIMIT 1").bind(String(updateId),String(chatId),text,text,cutoff).first();
+ return Number.isInteger(topic?.thread_id)?topic.thread_id:null;
+}
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -406,7 +415,7 @@ export default {
    await env.DB.prepare("INSERT OR IGNORE INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?)").bind("telegram",String(event.updateId),event.type,JSON.stringify(event.payload),event.receivedAt).run();
    const update=event.payload, reply=await makeReply(update,env), m=update?.message;
    if(!reply||!m?.chat?.id){message.ack();continue;}
-   const updateId=String(event.updateId), chatId=String(m.chat.id), threadId=Number.isInteger(m.message_thread_id)?m.message_thread_id:null;
+   const updateId=String(event.updateId), chatId=String(m.chat.id), threadId=await resolveTelegramThreadId(env,update,chatId,updateId);
    await env.DB.prepare("INSERT OR IGNORE INTO telegram_reply_outbox (update_id,chat_id,thread_id,reply_text,status,created_at) VALUES (?,?, ?,?,'pending',?)").bind(updateId,chatId,threadId,reply,new Date().toISOString()).run();
    const outbox=await env.DB.prepare("SELECT chat_id,thread_id,reply_text,status FROM telegram_reply_outbox WHERE update_id=?").bind(updateId).first();
    if(outbox?.status!=="sent"){
