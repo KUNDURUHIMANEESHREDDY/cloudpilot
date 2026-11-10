@@ -1,4 +1,4 @@
-import { completeNvidiaNim, isNvidiaNimProductionEntitlementConfirmed, isNvidiaNimConfigured } from "./nvidia-nim.mjs";
+import { completeNvidiaNim, isNvidiaNimProductionEntitlementConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
@@ -491,7 +491,9 @@ export default {
     const checkedAt=mem0Health?.scheduled_at||null;
     const checkedMs=checkedAt?Date.parse(checkedAt):0;
     const mem0Fresh=Number.isFinite(checkedMs)&&checkedMs>0&&Date.now()>=checkedMs&&Date.now()-checkedMs<=30*60*1000;
-    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled",memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
+    const runtime=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
+    const inference=getNvidiaNimReadiness(env,runtime);
+    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference,memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
    }
    if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{
