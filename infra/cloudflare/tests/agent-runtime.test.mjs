@@ -46,7 +46,7 @@ test("side-effect tools are blocked without a separate owner approval", async ()
       id: "step-1", agent: "builder", tool: "repository_write",
       description: "edit a file", acceptance_criteria: "file is updated",
       risk: "high",
-      tool_input: { path: "packages/example.ts", content: "export const x = 1;", message: "Update example" },
+      tool_input: { path: "packages/example.ts", content: "export const x = 1;", message: "Update example", expected_sha: null },
     }, { objective: "test" });
     assert.equal(result.status, "blocked");
     assert.match(result.error, /separate owner approval/);
