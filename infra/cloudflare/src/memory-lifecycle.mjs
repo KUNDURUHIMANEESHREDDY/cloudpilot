@@ -139,6 +139,10 @@ async function buildSummary(db, ownerId, now) {
     "## Durable owner facts"
   ];
   for (const row of memories.results || []) lines.push("- " + row.memory_key + ": " + String(row.memory_value).replace(/\s+/g, " ").slice(0, 700));
+  lines.push("", "## Complete history counts");
+  for (const row of taskStatusCounts.results || []) lines.push("- Tasks " + row.status + ": " + row.total);
+  for (const row of taskEventCounts.results || []) lines.push("- Task events " + row.event_type + ": " + row.total);
+  for (const row of orchestratorEventCounts.results || []) lines.push("- Orchestrator events " + row.event_type + ": " + row.total);
   lines.push("", "## Task outcomes");
   for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
   lines.push("", "## Agent step results");
