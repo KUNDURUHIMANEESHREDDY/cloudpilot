@@ -44,6 +44,29 @@ Create/use the GitHub Actions environment named `cloudpilot-staging`.
 
 Do not use a Global GitHub token, organization-wide token, Cloudflare Global API Key or production Telegram credentials. The staging workflow installs the three Worker secrets from the GitHub environment; secret values are never committed to TOML or source files.
 
+## Configure the staging Telegram bot securely
+
+In GitHub, open **Settings → Environments → cloudpilot-staging**.
+
+- Under **Variables**, add `TELEGRAM_STAGING_BOT_ID` with the numeric ID returned by Telegram `getMe`. Do not set it to the production bot ID.
+- Under **Secrets**, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`. Keep the token in the GitHub secret store; never paste it into a workflow command, source file, TOML file or shell command argument.
+- Also add `CLOUDFLARE_API_TOKEN` and `CLOUDPILOT_GITHUB_TOKEN` as described above.
+
+If you must manually inspect a dedicated staging bot token in a local PowerShell session, use a hidden prompt and pass it through standard input, never a command-line argument:
+
+```powershell
+$secureToken = Read-Host "Dedicated staging bot token" -AsSecureString
+$token = [System.Net.NetworkCredential]::new("", $secureToken).Password
+try {
+  $token | pnpm dlx wrangler@4 secret put TELEGRAM_BOT_TOKEN --config infra/cloudflare/wrangler.staging.toml
+} finally {
+  $token = $null
+  $secureToken.Dispose()
+}
+```
+
+The normal staging workflow provisions Worker secrets from GitHub environment secrets, so this manual command is not needed during routine deployments.
+
 ## Local CI runner
 
 Keep the local Windows runner process active in its PowerShell window:
