@@ -224,16 +224,22 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
   const built = await buildSummary(db, ownerId, now);
   // Reuse an existing archive if a prior attempt failed partway through compaction.
   const existingArchive = await db.prepare(
-    "SELECT id,summary,summary_hash,source_counts_json FROM memory_archives WHERE owner_id=? AND generation=?"
+    "SELECT id FROM memory_archives WHERE owner_id=? AND generation=?"
   ).bind(String(ownerId), nextGeneration).first();
-  const summary = existingArchive?.summary || built.summary;
-  const digest = existingArchive?.summary_hash || hashText(summary);
-  const archiveId = existingArchive?.id || ("marchive-" + crypto.randomUUID());
   if (!existingArchive) {
     await db.prepare(
-      "INSERT INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)"
-    ).bind(archiveId, String(ownerId), nextGeneration, summary, digest, JSON.stringify(built.counts), now).run();
+      "INSERT OR IGNORE INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)"
+    ).bind("marchive-" + crypto.randomUUID(), String(ownerId), nextGeneration, built.summary, hashText(built.summary), JSON.stringify(built.counts), now).run();
   }
+  // Re-read after INSERT OR IGNORE so concurrent Cron/Queue compactions use
+  // the one canonical archive row selected by the owner/generation constraint.
+  const archive = await db.prepare(
+    "SELECT id,summary,summary_hash,source_counts_json FROM memory_archives WHERE owner_id=? AND generation=?"
+  ).bind(String(ownerId), nextGeneration).first();
+  if (!archive) throw new Error("Memory compaction archive could not be committed");
+  const summary = archive.summary;
+  const digest = archive.summary_hash;
+  const archiveId = archive.id;
   await db.prepare(
     "INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) " +
     "ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at"
