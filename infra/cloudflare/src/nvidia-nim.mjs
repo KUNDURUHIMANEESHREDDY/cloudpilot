@@ -1,5 +1,5 @@
 const PROVIDER = "nvidia-nim";
-// No arbitrary CloudPilot daily cap; provider/account limits remain authoritative.
+// Conservative CloudPilot daily ceilings; provider/account limits remain authoritative.
 const MAX_REQUESTS_PER_DAY = 10;
 const MAX_TOKENS_PER_DAY = 10000;
 const MAX_INPUT_BYTES = 8000;
