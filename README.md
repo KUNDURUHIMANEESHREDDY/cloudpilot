@@ -56,7 +56,7 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 3. Apply the schema: `npm run db:migrate`.
 4. Set `CLOUDPILOT_OWNER_SUBJECT` and optionally `CLOUDPILOT_OWNER_DISPLAY_NAME`, then run `npm run db:bootstrap-owner`. Copy the emitted UUID into `CLOUDPILOT_OWNER_ID`.
 5. Generate independent random values for `CONTROL_PLANE_API_TOKEN` and `CONTROL_PLANE_APPROVAL_TOKEN`.
-6. Verify NVIDIA NIM's current no-cost entitlement and quotas before configuring its environment variables. Without that verification, the worker refuses to start.
+6. Verify NVIDIA NIM's current no-cost entitlement and quotas before configuring its environment variables. Partial NIM configuration makes the worker refuse to start; with no provider configured it starts only the provider-free departments and every inference request fails closed with a "no verified no-cost provider" error instead of falling back to a paid one.
 7. Configure a GitHub App installation and repository allowlist to enable engineering agents. Without it, engineering tasks remain queued; the worker does not simulate GitHub actions.
 8. For research, create a Tavily free Researcher key, verify Pay As You Go is disabled, then set `TAVILY_PAYG_DISABLED_CONFIRMED=true`. The worker enforces an 800-credit monthly hard stop.
 9. For private project creation, supply a GitHub App user access token with `Repository creation: write`, set `GITHUB_REPOSITORY_OWNER`, and ensure the App installation can access newly created repositories.
