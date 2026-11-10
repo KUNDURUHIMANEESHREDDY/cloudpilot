@@ -242,6 +242,11 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
       "SELECT id,memory_key,memory_value,attempt_count FROM memory_sync_outbox WHERE owner_id=? AND status IN ('pending','retry') AND next_attempt_at<=? ORDER BY created_at LIMIT 5"
     ).bind(owner.owner_id, now).all();
     for (const row of rows.results || []) {
+      const currentUsage = await readUsage(db, owner.owner_id, now);
+      if (isOverThreshold(currentUsage, env)) {
+        await compactOwnerMemory(db, env, owner.owner_id, now, true);
+        break;
+      }
       const lease = crypto.randomUUID();
       const claimed = await db.prepare(
         "UPDATE memory_sync_outbox SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE id=? AND status IN ('pending','retry')"
