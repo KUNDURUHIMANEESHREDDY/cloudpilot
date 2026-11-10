@@ -110,8 +110,8 @@ test("unique NVIDIA live-check command confirms returned model, latency, and D1 
       DB: fakeDb()
     });
     assert.match(reply, /Result: NIM_OK/);
-    assert.match(reply, /Returned model: stepfun-ai\\/step-5-preview/);
-    assert.match(reply, /Latency: \\d+ ms/);
+    assert.match(reply, /Returned model: stepfun-ai\/step-5-preview/);
+    assert.match(reply, /Latency: \d+ ms/);
     assert.match(reply, /D1 quota settlement: CONFIRMED/);
     assert.equal(requestBody.max_tokens, 128);
   } finally {
