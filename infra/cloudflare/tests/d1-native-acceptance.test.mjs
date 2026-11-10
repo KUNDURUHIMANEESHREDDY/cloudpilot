@@ -101,7 +101,7 @@ function queueMessage(text, updateId, extraMessage = {}) {
           message: {
             text,
             from: { id: OWNER },
-            chat: { id: OWNER },
+            chat: { id: OWNER, type: "private" },
             ...extraMessage,
           },
         },
@@ -188,7 +188,7 @@ test("Telegram Business updates preserve the connection ID for replies", async (
       business_message: {
         text: "/help",
         from: { id: OWNER },
-        chat: { id: OWNER },
+        chat: { id: OWNER, type: "private" },
         business_connection_id: businessConnectionId,
       },
     };
@@ -400,6 +400,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
       ready: true,
       planner: "d1-native",
       inference: "disabled",
+      memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
   } finally {
     close();
