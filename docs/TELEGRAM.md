@@ -15,6 +15,13 @@ the owner reply through the Telegram Bot API.
   `deleteWebhook` for the production bot.
 - Do not run the legacy `npm run start:telegram` long-polling transport. It is disabled
   and exits without calling Telegram.
+- On an already-provisioned VM, stop and permanently disable the installed unit:
+
+  ```bash
+  sudo systemctl disable --now cloudpilot-telegram.service
+  sudo systemctl mask cloudpilot-telegram.service
+  sudo systemctl daemon-reload
+  ```
 - The staging deployment workflow may configure only its separate staging bot. It must
   never receive the production bot token.
 
