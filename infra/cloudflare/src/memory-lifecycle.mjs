@@ -179,7 +179,7 @@ async function buildSummary(db, ownerId, now) {
   lines.push("", "## Recent task events");
   for (const row of taskEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + safeText(row.detail, 250));
   lines.push("", "## Recent orchestrator events");
-  for (const row of orchestratorEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
+  for (const row of orchestratorEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + safeText(row.detail, 250));
   const fullSummary = lines.join("\n");
   const summary = fullSummary.length > MAX_SUMMARY_CHARS
     ? fullSummary.slice(0, MAX_SUMMARY_CHARS - 100) + "\n\nNOTE: digest truncated for Mem0 limits; complete source records and event history remain preserved in D1."
