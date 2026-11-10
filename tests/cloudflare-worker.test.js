@@ -89,7 +89,7 @@ function telegramUpdate({
     message: {
       text,
       from: { id: senderId },
-      chat: { id: chatId },
+      chat: { id: chatId, type: "private" },
       message_thread_id: threadId,
     },
   };
@@ -153,6 +153,7 @@ test("D1-native readiness requires the complete local schema and configured bind
       ready: true,
       planner: "d1-native",
       inference: "disabled",
+      memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
 
     const missingTable = createDb({ tableCount: 18 });
@@ -664,9 +665,9 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   assert.match(sent[0].text, /Provider: NVIDIA NIM/);
   assert.match(sent[0].text, /API key secret: missing/);
   assert.match(sent[0].text, /Model configured: no/);
-  assert.match(sent[0].text, /Zero-cost verification: not verified/);
-  assert.match(sent[0].text, /Execution gate: locked/);
-  assert.match(sent[0].text, /No paid fallback is configured/);
+  assert.match(sent[0].text, /Zero-cost eligibility: not confirmed/);
+  assert.match(sent[0].text, /Inference: LOCKED by a missing configuration or runtime gate/);
+  assert.match(sent[0].text, /Paid fallback: none/);
 });
 
 
@@ -696,7 +697,7 @@ test("owner /nvidia_status reports secret presence without revealing its value o
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /API key secret: present/);
   assert.match(sent[0].text, /Model configuration: present/);
-  assert.match(sent[0].text, /Zero-cost eligibility: not verified/);
+  assert.match(sent[0].text, /Production entitlement: missing or expired/);
   assert.match(sent[0].text, /Inference: LOCKED/);
   assert.doesNotMatch(sent[0].text, new RegExp(secret));
 });
