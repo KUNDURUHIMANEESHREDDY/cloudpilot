@@ -15,29 +15,38 @@ Official references:
 - [Mistral Large 4 model endpoint](https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b)
 - [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
 
-## Provider policy: NVIDIA only (current production adapter)
+## Provider policy: private NVIDIA NIM development
 
-The quota ledger is provider-keyed so additional providers can receive independent usage accounting when separately integrated and configured. Removing CloudPilot's daily caps does not grant provider access or create a free entitlement. The current production inference adapter remains NVIDIA NIM only; other providers and models are not enabled by this change.
+CloudPilot is currently unpublished and used only by its owner for personal development and testing. It is not serving public customers. NVIDIA Developer Program hosted endpoints are therefore used only within their prototyping, research, development and testing terms; this configuration must not be reused to serve real end users or commercial production traffic. A future public release must use each individual's own provider credentials (BYOK) and must independently satisfy the provider's terms.
 
-NVIDIA NIM is the only configured inference provider. No secondary provider, paid fallback, automatic provider switching, or cross-provider retry is permitted. The owner may decide on a secondary provider separately in the future.
+The Cloudflare Worker uses NVIDIA NIM only. The configured free-endpoint pool is:
+- Primary: `z-ai/glm-5-3-flash`
+- Fallback: `nvidia/nemotron-3.5-super-vl-120b-a12b`
 
-A failed or ambiguous NIM request is not automatically retried because the provider may already have accepted it. The conservative quota reservation remains consumed. Tasks must remain queued or blocked for owner-visible recovery; do not silently submit the same request again.
+Both are currently labelled **Free Endpoint** in NVIDIA's official model catalog. Catalog labels and availability can change; refresh the allowlist and account review before changing models. No other provider, paid model, or cross-provider fallback is configured.
 
-## Zero-spend and entitlement gate
+Retry/fallback safety:
+- Retry one time on HTTP 429 only; this is an explicit rate-limit rejection.
+- Move to the next allowlisted NIM model only after HTTP 404, 410, or a second HTTP 429.
+- Do not retry or fail over on network errors, timeouts, HTTP 5xx, malformed responses, or missing usage. NVIDIA may have accepted such a request; its D1 reservation is retained to avoid duplicate inference.
+- Each model has its own D1 quota ledger key. Positive estimated cost is rejected before dispatch.
 
-NVIDIA's model catalog currently marks the selected Mistral Large 4 endpoint as having a free endpoint. NVIDIA's Developer Program FAQ describes hosted NIM API access as free for prototyping. A model's free-endpoint label and possession of an API key do not prove that this account's entitlement, request quota, token quota, or production use is free.
-
-Before a live staging inference test, independently verify the signed-in NVIDIA account's Developer Program membership, endpoint access, applicable usage limits, and any terms governing the intended workload. Production remains gated: prototype access must not be treated as production entitlement.
-
-Configure only after verification:
+## Private development access and zero-spend guard
 
 - `NVIDIA_NIM_API_KEY`: Cloudflare Worker secret; never commit or log.
-- `NVIDIA_NIM_MODEL`: exact model ID available to the account.
-- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`: UTC ISO timestamp of the latest manual entitlement and quota review; expires after 30 days.
-- `NVIDIA_NIM_BASE_URL`: optional HTTPS override; default is `https://integrate.api.nvidia.com`.
+- `NVIDIA_NIM_MODEL`: primary allowlisted free model.
+- `NVIDIA_NIM_FALLBACK_MODELS`: comma-separated allowlisted free NIM models.
+- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`: UTC ISO timestamp of the owner's NVIDIA Developer Program access review; expires after 30 days.
+- `NVIDIA_NIM_ZERO_COST_LIMIT_INR`: must be exactly `0` for CloudPilot's local dispatch policy.
 - `NVIDIA_NIM_TIMEOUT_MS`: request timeout from 1,000 to 30,000 ms.
 
-The Cloudflare adapter no longer imposes an arbitrary daily request or token cap. D1 still tracks and reserves usage per provider for accounting, while NVIDIA account-level rate limits, model availability, and any free-tier limits remain authoritative. Per-request safeguards remain: 8,000-byte input limit and at most 1,000 output tokens. Usage is reserved in D1 before contacting NVIDIA and settled only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. Paid dispatch remains blocked by the INR 0 local cost gate; this does not guarantee that NVIDIA usage is free. Verify provider terms and account limits before relying on no-cost access.
+NVIDIA documents Developer Program access to hosted NIM API endpoints as free for prototyping, with account-level limits and applicable terms. This is not unlimited usage or a guarantee that every endpoint/account remains free. CloudPilot's local INR 0 policy is a dispatch guard, not a provider invoice or billing guarantee. Check NVIDIA's current account limits and model labels regularly. The adapter records reservations and observed token usage in D1; it does not claim to reconcile provider monetary billing.
+
+Official references:
+- [NVIDIA Developer Program and NIM access FAQ](https://docs.api.nvidia.com/nim/docs/product)
+- [NVIDIA model catalog — Free Endpoint filter](https://build.nvidia.com/models?label=Chat)
+- [Z.ai GLM 5.3 Flash free endpoint](https://build.nvidia.com/z-ai/glm-5-3-flash)
+- [NVIDIA Nemotron 3.5 Super VL free endpoint](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b)
 
 ## Telegram integration
 
