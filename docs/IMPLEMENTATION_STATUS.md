@@ -169,6 +169,7 @@ Production remains locked. Do not run the new production release until its CI, W
 
 - Added migration `0015_orchestrator_step_evidence.sql` to persist evaluator decisions on each agent-step ledger row.
 - Task completion now requires every planned step to be `succeeded`, have non-empty result text, and have persisted evaluator evidence with `decision=accepted`, `accepted=true`, and a non-empty rationale. Missing evidence emits `orchestrator.completion_evidence_missing` and leaves the task blocked.
+- Added a separate scheduled evidence-backed finalizer that runs even while agent execution is locked. It uses a conditional job lease, validates the approved plan and complete step ledger, and only then marks the plan/task/run complete. Duplicate finalizer invocations cannot claim the same job concurrently.
 - Staging workflow dispatch is now distinguished from deployment completion. The adapter returns `dispatched`; the agent runtime does not treat a GitHub Actions 204 dispatch acknowledgement as completed side-effect evidence. Only the successful staging workflow records the step as succeeded with accepted evidence after its checks pass.
 - Added regression coverage for evidence-gated completion, the staging dispatch/completion boundary, the migration sequence and production execution locks. Updated migration fixtures to include migrations 0014 and 0015.
 - Production `CLOUDPILOT_AGENT_EXECUTION_ENABLED` and `NVIDIA_NIM_EXECUTION_ENABLED` remain false.
