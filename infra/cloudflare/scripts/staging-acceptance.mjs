@@ -176,11 +176,28 @@ async function main() {
   const health = await fetch(baseUrl + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200, "staging /health must return 200");
   const ready = await fetch(baseUrl + "/ready", { signal: AbortSignal.timeout(10000) });
-  assert.equal(ready.status, 200, "staging /ready must return 200 after migration 0011");
+  assert.equal(ready.status, 200, "staging /ready must return 200 after migrations 0001–0013");
   const readiness = await ready.json();
   assert.equal(readiness.ready, true);
   assert.equal(readiness.planner, "d1-native");
   assert.equal(readiness.inference, "disabled");
+
+  const memoryTables = await d1("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('memory_usage_monthly','memory_compaction_state','memory_archives','memory_sync_outbox') ORDER BY name");
+  assert.deepEqual(memoryTables.map((row) => row.name), ["memory_archives", "memory_compaction_state", "memory_sync_outbox", "memory_usage_monthly"], "memory lifecycle migration 0013 must be applied");
+
+  const memoryKey = "staging.acceptance." + randomUUID().replaceAll("-", "").slice(0, 12);
+  const rememberUpdate = await postCommand("/remember " + memoryKey + " Staging memory lifecycle acceptance fixture");
+  const savedMemory = await waitFor("D1 owner memory write " + memoryKey, async () =>
+    d1("SELECT memory_key,memory_value FROM agent_memory WHERE owner_id=? AND memory_key=?", [String(ownerId), memoryKey]),
+    (rows) => rows.length === 1 && rows[0].memory_value === "Staging memory lifecycle acceptance fixture");
+  assert.equal(savedMemory[0].memory_key, memoryKey);
+  const syncRows = await d1("SELECT status FROM memory_sync_outbox WHERE owner_id=? AND memory_key=? ORDER BY created_at DESC LIMIT 1", [String(ownerId), memoryKey]);
+  assert.equal(syncRows.length, 1, "D1 memory writes must create a durable Mem0 sync outbox row");
+  const memoryStatusUpdate = await postCommand("/memory-status");
+  const memoryStatusReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(memoryStatusUpdate)]);
+  assert.equal(memoryStatusReply.length, 1);
+  assert.match(memoryStatusReply[0].reply_text, /D1 remains canonical/);
+  assert.ok(rememberUpdate > 0);
 
   const duplicateTask = await createTask("staging duplicate-delivery recovery acceptance", true);
   await postCommand("/approve " + duplicateTask.approvalId + " staging-acceptance-approved");
