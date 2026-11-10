@@ -1,7 +1,7 @@
 const PROVIDER = "nvidia-nim";
-// Conservative CloudPilot daily ceilings; provider/account limits remain authoritative.
-const MAX_REQUESTS_PER_DAY = 10;
-const MAX_TOKENS_PER_DAY = 10000;
+// No CloudPilot-imposed daily request or token ceiling. NVIDIA account limits and billing terms remain authoritative.
+const MAX_REQUESTS_PER_DAY = Number.MAX_SAFE_INTEGER;
+const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
 const MAX_INPUT_BYTES = 8000;
 const MAX_OUTPUT_TOKENS = 1000;
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -100,7 +100,7 @@ async function reserveDailyQuota(db, tokens, now = new Date()) {
   }
   const day = now.toISOString().slice(0, 10);
   const updatedAt = now.toISOString();
-  // Single conditional UPSERT is atomic and enforces finite daily request/token ceilings.
+  // Single conditional UPSERT is atomic; daily counters remain observable without imposing a practical CloudPilot ceiling.
   const result = await db.prepare(`
     INSERT INTO inference_quota_daily
       (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
@@ -117,7 +117,7 @@ async function reserveDailyQuota(db, tokens, now = new Date()) {
       AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= inference_quota_daily.max_tokens
     RETURNING quota_date, provider, requests_reserved, tokens_reserved
   `).bind(day, PROVIDER, tokens, MAX_REQUESTS_PER_DAY, MAX_TOKENS_PER_DAY, updatedAt).first();
-  if (!result) throw new Error("NVIDIA NIM daily zero-cost quota exhausted or paused; inference blocked");
+  if (!result) throw new Error("NVIDIA NIM zero-cost quota is paused or unavailable; inference blocked");
   return { day, tokens };
 }
 
