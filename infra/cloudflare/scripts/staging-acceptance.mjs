@@ -222,7 +222,7 @@ async function main() {
 
   const approveStepUpdate = await postCommand("/approve-step " + stepOne.approvalId + " " + stepOne.actionHash.slice(0, 16) + " staging-step-approved");
   const approveStepReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(approveStepUpdate)]);
-  assert.match(String(approveStepReply[0]?.reply_text || ""), /Step approved/);
+  assert.match(String(approveStepReply[0]?.reply_text || ""), /exact approved action is queued/);
   await waitFor("per-step owner approval and resume state", async () =>
     d1("SELECT a.status,s.status AS step_status,j.status AS job_status FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN orchestrator_jobs j ON j.task_id=a.task_id WHERE a.id=?", [stepOne.approvalId]),
     (rows) => rows.length === 1 && rows[0].status === "approved" && rows[0].step_status === "retry" && rows[0].job_status === "blocked");
