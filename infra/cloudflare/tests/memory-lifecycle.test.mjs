@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compactOwnerMemory, getMemoryStatus } from "../src/memory-lifecycle.mjs";
+import { compactOwnerMemory, getMemoryStatus, enqueueMem0Memory, processMemorySyncOutbox } from "../src/memory-lifecycle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
@@ -101,6 +101,42 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.equal(status.activeGeneration, 2);
     assert.equal(status.archives, 1);
   } finally {
+    database.close();
+  }
+});
+
+test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  const now = "2026-11-09T12:00:00.000Z";
+  try {
+    const first = await enqueueMem0Memory(db, "owner-1", "project.preference", "Keep D1 canonical", now, "telegram:42");
+    const duplicate = await enqueueMem0Memory(db, "owner-1", "project.preference", "Keep D1 canonical", now, "telegram:42");
+    assert.equal(first, duplicate);
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM memory_sync_outbox WHERE owner_id='owner-1'").get().total, 1);
+
+    database.prepare("UPDATE memory_sync_outbox SET status='leased',lease_token='stale',lease_until=? WHERE id=?")
+      .run("2026-11-09T11:00:00.000Z", first);
+    let requestCount = 0;
+    globalThis.fetch = async (url, init) => {
+      requestCount += 1;
+      assert.equal(String(url), "https://api.mem0.ai/v3/memories/add/");
+      assert.equal(init.headers.authorization, "Token m0-test-key");
+      const body = JSON.parse(init.body);
+      assert.equal(body.user_id, "cloudpilot-owner-owner-1");
+      assert.equal(body.agent_id, "cloudpilot-memory-g1");
+      return new Response(JSON.stringify({ event_id: "event-1", status: "PENDING" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const result = await processMemorySyncOutbox(db, { MEM0_API_KEY: "m0-test-key" }, now, 5);
+    assert.equal(result.processed, 1);
+    assert.equal(requestCount, 1);
+    assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE id=?").get(first).status, "done");
+    assert.equal(database.prepare("SELECT additions FROM memory_usage_monthly WHERE owner_id='owner-1' AND month_key='2026-11'").get().additions, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
     database.close();
   }
 });
