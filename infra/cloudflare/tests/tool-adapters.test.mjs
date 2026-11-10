@@ -14,12 +14,12 @@ test("tool input validation restricts repository paths and deployment targets", 
   assert.deepEqual(validateToolInput("repository_read", { path: "packages/agents/src/workforce.ts" }), { path: "packages/agents/src/workforce.ts" });
   assert.throws(() => validateToolInput("repository_read", { path: "../../.env" }), /approved source-file scope/);
   assert.throws(() => validateToolInput("repository_read", { path: "infra/cloudflare/wrangler.toml" }), /approved source-file scope/);
-  assert.throws(() => validateToolInput("repository_write", { path: "packages/a.ts", content: "x", message: "change", branch: "production" }), /restricted to main/);
+  assert.throws(() => validateToolInput("repository_write", { path: "packages/a.ts", content: "x", message: "change", expected_sha: null, branch: "production" }), /restricted to main/);
   assert.throws(() => validateToolInput("cloudflare_staging", { environment: "production" }), /Only the isolated staging/);
 });
 
 test("approval action hashes are deterministic and bind tool plus exact input", async () => {
-  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null } };
+  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null, expected_sha: null } };
   const action = buildToolAction(step);
   assert.equal(action.version, 1);
   assert.equal(action.tool, "repository_write");
