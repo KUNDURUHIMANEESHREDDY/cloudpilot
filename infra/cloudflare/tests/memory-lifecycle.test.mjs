@@ -148,6 +148,37 @@ test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases"
   }
 });
 
+test("Mem0 batch stops at the compaction threshold without sending the next queued write", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  const now = "2026-11-09T12:00:00.000Z";
+  try {
+    database.prepare("INSERT INTO memory_usage_monthly (owner_id,month_key,additions,retrievals) VALUES (?,?,?,?)")
+      .run("owner-1", "2026-11", 6999, 0);
+    await enqueueMem0Memory(db, "owner-1", "fact.one", "first", now, "event-one");
+    await enqueueMem0Memory(db, "owner-1", "fact.two", "second", now, "event-two");
+    let requestCount = 0;
+    globalThis.fetch = async () => {
+      requestCount += 1;
+      return new Response(JSON.stringify({ event_id: "event-" + requestCount }), { status: 200 });
+    };
+    const result = await processMemorySyncOutbox(db, {
+      MEM0_API_KEY: "m0-test-key",
+      MEM0_MONTHLY_ADDITION_LIMIT: "10000",
+      MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
+      MEM0_COMPACTION_THRESHOLD_PERCENT: "70",
+    }, now, 5);
+    assert.equal(result.processed, 1);
+    assert.equal(requestCount, 1);
+    assert.equal(database.prepare("SELECT additions FROM memory_usage_monthly WHERE owner_id=? AND month_key=?").get("owner-1", "2026-11").additions, 7000);
+    assert.equal(database.prepare("SELECT active_generation,mem0_paused_month FROM memory_compaction_state WHERE owner_id=?").get("owner-1").active_generation, 2);
+    assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE memory_key=?").get("fact.two").status, "done");
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+});
+
 test("Mem0 API requests use scoped Token authentication and retrieval stays generation-scoped", () => {
   const source = readFileSync(resolve(here, "../src/memory-lifecycle.mjs"), "utf8");
   assert.match(source, /"authorization": "Token " \+ key/);
