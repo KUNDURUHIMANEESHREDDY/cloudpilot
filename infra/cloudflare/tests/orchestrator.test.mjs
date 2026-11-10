@@ -50,7 +50,7 @@ test("exposes bounded agent and tool routing policy with approval required", () 
   assert.equal(ORCHESTRATOR_POLICY.executionRequiresApproval, true);
   assert.equal(ORCHESTRATOR_POLICY.modelPlanningRequiresVerifiedFreeEntitlement, true);
   assert.ok(ORCHESTRATOR_POLICY.allowedAgents.includes("verifier"));
-  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));
+  assert.ok(!ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));\n  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_read"));\n  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_write"));
 });
 
 test("result evaluation fails closed to human review while model planning is locked", async () => {
