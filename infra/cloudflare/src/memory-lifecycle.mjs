@@ -139,7 +139,7 @@ async function buildSummary(db, ownerId, now) {
   lines.push("", "## Task outcomes");
   for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
   lines.push("", "## Agent step results");
-  for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent_role + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_summary || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
+  for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_text || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
   lines.push("", "## Recovery and orchestration state");
   for (const row of jobs.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + String(row.last_error).slice(0, 250) : ""));
   lines.push("", "## Recent task events");
