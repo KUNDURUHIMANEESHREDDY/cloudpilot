@@ -230,10 +230,11 @@ jobs:
           $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
           $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           $resultText = @{ environment = "staging"; workflow_run_url = $runUrl; commit = $env:GITHUB_SHA; acceptance = "passed"; verified_at = $now } | ConvertTo-Json -Compress -Depth 8
+          $evaluationJson = @{ decision = "accepted"; accepted = $true; rationale = "The staging deployment workflow completed its health, readiness, migration and acceptance checks; the workflow run URL and commit are persisted as evidence."; evidence_required = @() } | ConvertTo-Json -Compress -Depth 8
           $headers = @{ Authorization = "Bearer " + $env:CLOUDFLARE_API_TOKEN }
           $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
-          $sql = "UPDATE orchestrator_step_runs SET status='succeeded',lease_token=NULL,lease_until=NULL,result_text=?,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=? AND step_id=? AND tool='cloudflare_staging' AND status IN ('queued','retry','leased','needs_review')"
-          $body = @{ sql = $sql; params = @($resultText,$now,$now,$taskId,$stepId) } | ConvertTo-Json -Compress -Depth 8
+          $sql = "UPDATE orchestrator_step_runs SET status='succeeded',lease_token=NULL,lease_until=NULL,result_text=?,evaluation_json=?,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=? AND step_id=? AND tool='cloudflare_staging' AND status IN ('queued','retry','leased','needs_review')"
+          $body = @{ sql = $sql; params = @($resultText,$evaluationJson,$now,$now,$taskId,$stepId) } | ConvertTo-Json -Compress -Depth 8
           $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $body -TimeoutSec 25
           if ($response.success -ne $true) { throw "Could not persist the verified staging deployment result to D1." }
           $jobBody = @{ sql = "UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE task_id=?"; params = @($now,$taskId) } | ConvertTo-Json -Compress
