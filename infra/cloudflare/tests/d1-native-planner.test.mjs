@@ -36,11 +36,11 @@ function nativeDb(){
  return {db,statements};
 }
 function env(db){return {DB:db,EVENTS:{send:async()=>{}},TELEGRAM_BOT_TOKEN:BOT,TELEGRAM_OWNER_ID:OWNER,TELEGRAM_WEBHOOK_SECRET:SECRET,CLOUDPILOT_PLANNER_MODE:"d1-native"};}
-function queued(text,updateId=42){let ack=false;return {message:{body:{type:"telegram.update",updateId,receivedAt:new Date().toISOString(),payload:{update_id:updateId,message:{text,from:{id:OWNER},chat:{id:OWNER}}}},ack(){ack=true;}},acknowledged:()=>ack};}
+function queued(text,updateId=42){let ack=false;return {message:{body:{type:"telegram.update",updateId,receivedAt:new Date().toISOString(),payload:{update_id:updateId,message:{text,from:{id:OWNER},chat:{id:OWNER,type:"private"}}}},ack(){ack=true;}},acknowledged:()=>ack};}
 
 test("D1-native readiness checks local schema and does not call external planner",async()=>{
  const {db}=nativeDb();let externalCalls=0;const original=globalThis.fetch;globalThis.fetch=async()=>{externalCalls++;throw new Error("external planner must not be called");};
- try{const response=await worker.fetch(new Request("https://edge.test/ready"),env(db));assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled"});assert.equal(externalCalls,0);}finally{globalThis.fetch=original;}
+ try{const response=await worker.fetch(new Request("https://edge.test/ready"),env(db));assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled",memory:{provider:"d1-fallback",mem0:"stale",checked_at:null}});assert.equal(externalCalls,0);}finally{globalThis.fetch=original;}
 });
 
 test("D1-native task creation persists a draft, owner approval and blocked job without external planner or inference",async()=>{
