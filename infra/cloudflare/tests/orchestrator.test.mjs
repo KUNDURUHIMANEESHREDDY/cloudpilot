@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOrchestratorPlan, evaluateOrchestratorStep, replanOrchestratorFailure, ORCHESTRATOR_POLICY } from "../src/orchestrator.mjs";
+import { createOrchestratorPlan, evaluateOrchestratorStep, replanOrchestratorFailure, ORCHESTRATOR_POLICY, validateApprovedExecutionPlan, requiresOwnerStepApproval } from "../src/orchestrator.mjs";
 
 test("creates a deterministic, approval-gated fallback when model planning is disabled", async () => {
   const plan = await createOrchestratorPlan({}, {}, "Prepare a release checklist");
@@ -72,4 +72,46 @@ test("failure replanning creates a new review-gated proposal without dispatch", 
   assert.equal(plan.review.required, true);
   assert.equal(plan.execution.enabled, false);
   assert.match(plan.objective, /Health check timed out/);
+});
+
+
+test("dispatch-time plan validation rejects unsafe tools and invalid dependency graphs", () => {
+  const valid = {
+    version: 2,
+    steps: [
+      { id: "step-1", agent: "researcher", tool: "none", description: "Research", acceptance_criteria: "Evidence exists", risk: "low", depends_on: [] },
+      { id: "step-2", agent: "analyst", tool: "none", description: "Analyze", acceptance_criteria: "Analysis cites evidence", risk: "medium", depends_on: [1] },
+    ],
+  };
+  assert.equal(validateApprovedExecutionPlan(valid).steps.length, 2);
+  assert.throws(() => validateApprovedExecutionPlan({
+    ...valid, steps: [{ ...valid.steps[0], tool: "shell_exec" }],
+  }), /failed agent, tool, dependency, or safety validation/);
+  assert.throws(() => validateApprovedExecutionPlan({
+    ...valid, steps: [{ ...valid.steps[0] }, { ...valid.steps[1], depends_on: [1, 1] }],
+  }), /failed agent, tool, dependency, or safety validation/);
+  assert.throws(() => validateApprovedExecutionPlan({
+    ...valid, steps: [{ ...valid.steps[0] }, { ...valid.steps[1], depends_on: [2] }],
+  }), /failed agent, tool, dependency, or safety validation/);
+});
+
+test("high-risk and side-effect steps always require separate owner approval", () => {
+  assert.equal(requiresOwnerStepApproval({ risk: "high", tool: "none" }), true);
+  assert.equal(requiresOwnerStepApproval({ risk: "low", tool: "repository_write" }), true);
+  assert.equal(requiresOwnerStepApproval({ risk: "medium", tool: "none" }), false);
+});
+
+test("model evaluator cannot approve a high-risk step even when inference is enabled", async () => {
+  const result = await evaluateOrchestratorStep({
+    CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+  }, {}, {
+    objective: "Deploy a production release",
+    step: { risk: "high", tool: "none", acceptance_criteria: "Release is healthy" },
+    result: "Release is healthy",
+  });
+  assert.equal(result.decision, "human_review");
+  assert.equal(result.accepted, false);
+  assert.match(result.rationale, /separate explicit owner approval/);
 });
