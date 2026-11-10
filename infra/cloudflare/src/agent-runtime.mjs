@@ -1,6 +1,32 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
+const READ_ONLY_ADAPTERS = new Set(["data_analysis"]);
+
+function executeReadOnlyAdapter(tool, context) {
+  if (tool === "none") return { tool: "none", status: "not_requested", output: "" };
+  if (tool !== "data_analysis" || !READ_ONLY_ADAPTERS.has(tool)) {
+    throw new Error("No authorized adapter is registered for tool: " + String(tool));
+  }
+  const rows = (Array.isArray(context.priorResults) ? context.priorResults : []).slice(0, 6);
+  const normalized = rows.map((item) => ({
+    step_id: String(item.step_id || "").slice(0, 80),
+    result: String(item.result_text || "").slice(0, 700),
+  }));
+  const nonEmpty = normalized.filter((item) => item.result.trim());
+  const output = {
+    evidence_items: normalized.length,
+    non_empty_results: nonEmpty.length,
+    total_characters: normalized.reduce((sum, item) => sum + item.result.length, 0),
+    completed_step_ids: nonEmpty.map((item) => item.step_id),
+    evidence_excerpt: nonEmpty.map((item) => ({
+      step_id: item.step_id,
+      excerpt: item.result.slice(0, 240),
+    })),
+    limitation: "Read-only deterministic analysis of supplied prior-step text only; no external data source was accessed.",
+  };
+  return { tool, status: "completed", output: JSON.stringify(output) };
+}
 
 export function isAgentExecutionEnabled(env) {
   return env.CLOUDPILOT_AGENT_EXECUTION_ENABLED === "true"
