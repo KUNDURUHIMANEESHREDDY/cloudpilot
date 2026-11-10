@@ -35,7 +35,7 @@ Configure only after verification:
 - `NVIDIA_NIM_BASE_URL`: optional HTTPS override; default is `https://integrate.api.nvidia.com`.
 - `NVIDIA_NIM_TIMEOUT_MS`: request timeout from 1,000 to 30,000 ms.
 
-The Cloudflare adapter enforces a hard local daily cap of 10 requests and 10,000 reserved tokens, an 8,000-byte input limit, and at most 1,000 output tokens per request. It reserves quota in D1 before contacting NVIDIA and settles only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. The local cost ledger must remain at exactly INR 0. These controls are conservative application guards, not a guarantee that NVIDIA will never bill; account terms and provider-side limits must also be checked.
+The Cloudflare adapter enforces a hard local daily cap of 10 requests and 10,000 conservative quota units (input bytes plus the requested output-token ceiling), an 8,000-byte input limit, and at most 1,000 output tokens per request. It reserves quota in D1 before contacting NVIDIA and settles only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. The local cost ledger must remain at exactly INR 0. These controls are conservative application guards, not a guarantee that NVIDIA will never bill; account terms and provider-side limits must also be checked.
 
 ## Telegram integration
 
