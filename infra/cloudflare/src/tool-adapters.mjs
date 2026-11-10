@@ -218,6 +218,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
     let sha;
     const existing = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + "/contents/" + encodedPath + "?ref=main", {
+      method: "GET",
       headers: { authorization: "Bearer " + githubRepository(env).token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
       redirect: "error", signal: AbortSignal.timeout(15000),
     });
