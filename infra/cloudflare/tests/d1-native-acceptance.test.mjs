@@ -316,3 +316,85 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
     close();
   }
 });
+
+function createStepApprovalFixture(sqlite, approvalId, taskId) {
+  const now = new Date().toISOString();
+  const action = {
+    version: 1, step_id: "step-1", agent: "builder",
+    description: "Write an approved source file",
+    acceptance_criteria: "The exact file content is committed",
+    risk: "high", tool: "repository_write",
+    input: { path: "packages/example.ts", content: "export const value = 1;", message: "Add example", branch: "main" },
+  };
+  const actionJson = JSON.stringify(action);
+  const actionHash = "a".repeat(64);
+  sqlite.prepare(`INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,'running',?,?)`).run(taskId,"telegram","step-"+taskId,OWNER,"Step approval acceptance fixture",now,now);
+  sqlite.prepare(`INSERT INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at)
+    VALUES (?,?, 'running',0,3,?,?)`).run("run-"+taskId,taskId,now,now);
+  sqlite.prepare(`INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at)
+    VALUES (?,?, 'blocked',0,5,?,?,?)`).run("orch-"+taskId,taskId,now,now,now);
+  sqlite.prepare(`INSERT INTO orchestrator_step_runs
+    (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at)
+    VALUES (?,?, 'step-1',1,'builder','repository_write','needs_review',0,?,?,?)`).run(taskId+":step-1",taskId,JSON.stringify({tool_input:action.input}),now,now);
+  sqlite.prepare(`INSERT INTO orchestrator_step_approvals
+    (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at)
+    VALUES (?,?,'step-1',?,'pending',?,?,?,?)`).run(approvalId,taskId,OWNER,actionHash,actionJson,now,"2099-01-01T00:00:00.000Z");
+  return { actionHash, actionJson };
+}
+
+test("step approval inspection returns the exact immutable action and its hash", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const approvalId = "81111111-1111-4111-8111-111111111111";
+    const taskId = "tg-step-inspect";
+    const { actionJson, actionHash } = createStepApprovalFixture(sqlite,approvalId,taskId);
+    const sent = [];
+    const item = await processTelegram(DB,"/step-approval "+approvalId,801,telegramOk(sent));
+    assert.equal(item.acknowledged(),true);
+    assert.match(sent.at(-1).text,/Exact immutable action:/);
+    assert.match(sent.at(-1).text,new RegExp(actionHash));
+    assert.match(sent.at(-1).text,/packages\\/example\\.ts/);
+    assert.match(sent.at(-1).text,new RegExp(actionJson.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\$&")));
+  } finally { close(); }
+});
+
+test("step approval acceptance: hash-bound owner approval resumes only the reviewed step", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const approvalId = "82222222-2222-4222-8222-222222222222";
+    const taskId = "tg-step-approved";
+    const { actionHash } = createStepApprovalFixture(sqlite,approvalId,taskId);
+    const sent = [];
+    const item = await processTelegram(DB,"/approve-step "+approvalId+" "+actionHash.slice(0,16)+" reviewed-exact-file-write",802,telegramOk(sent));
+    assert.equal(item.acknowledged(),true);
+    assert.match(sent.at(-1).text,/Step approved/);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status,"approved");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-1'").get(taskId).status,"retry");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status,"blocked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_approved'").get(taskId).total,1);
+  } finally { close(); }
+});
+
+test("step approval acceptance: wrong hash cannot approve and rejection cancels remaining execution", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const approvalId = "83333333-3333-4333-8333-333333333333";
+    const taskId = "tg-step-rejected";
+    const { actionHash } = createStepApprovalFixture(sqlite,approvalId,taskId);
+    const sent = [];
+    const wrong = await processTelegram(DB,"/approve-step "+approvalId+" "+"b".repeat(16)+" wrong-hash",803,telegramOk(sent));
+    assert.equal(wrong.acknowledged(),true);
+    assert.match(sent.at(-1).text,/Action hash does not match/);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status,"pending");
+
+    const rejected = await processTelegram(DB,"/reject-step "+approvalId+" "+actionHash.slice(0,16)+" owner-rejected",804,telegramOk(sent));
+    assert.equal(rejected.acknowledged(),true);
+    assert.match(sent.at(-1).text,/remaining task execution are cancelled/);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status,"rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-1'").get(taskId).status,"failed");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status,"cancelled");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state,"cancelled");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status,"cancelled");
+  } finally { close(); }
+});
