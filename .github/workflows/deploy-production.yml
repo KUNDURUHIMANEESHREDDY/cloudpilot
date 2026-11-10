@@ -109,7 +109,7 @@ jobs:
             throw "Add CLOUDFLARE_API_TOKEN with D1 migration permissions to the protected cloudpilot-production environment."
           }
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_WORKERS_DEPLOY_TOKEN)) {
-            throw "Add CLOUDFLARE_WORKERS_DEPLOY_TOKEN with Editor access to the cloudpilot-edge Worker in the protected cloudpilot-production environment."
+            throw "Add CLOUDFLARE_WORKERS_DEPLOY_TOKEN to the protected cloudpilot-production environment. This is a separate secret from CLOUDFLARE_API_TOKEN and must use a Cloudflare API token with Account > Workers Scripts > Edit permission, scoped to the CloudPilot production account."
           }
           $uri = [Uri]$env:CLOUDFLARE_PRODUCTION_BASE_URL
           if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
