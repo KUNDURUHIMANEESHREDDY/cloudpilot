@@ -58,3 +58,20 @@ On 2026-11-09:
 - The audit used SELECT/PRAGMA only; no rows or schema were changed.
 
 See STAGE-1-ARCHITECTURE-BASELINE.md for the resource inventory and staging boundary.
+
+
+## Implemented Cloudflare memory lifecycle (migration 0013)
+
+CloudPilot's active edge memory uses D1 as the canonical store and Mem0 Platform as an optional semantic index:
+
+- agent_memory holds owner-scoped durable facts; task_memory captures immutable per-task context snapshots.
+- memory_usage_monthly records successful Mem0 add/search calls by owner and calendar month. Defaults are 10,000 additions and 1,000 retrievals; limits are configurable and must be checked against the account's current Mem0 plan.
+- memory_compaction_state stores the active generation, last compaction and the month in which Mem0 calls are paused.
+- memory_archives stores immutable compacted summaries and source counts. Compaction writes the archive before updating the active cloudpilot.compacted_summary key.
+- memory_sync_outbox stores retryable D1-to-Mem0 writes. Cloudflare Queues dispatch sync work; the 15-minute Cron retries durable pending work and triggers quota checks.
+- At 70% of either configured monthly Mem0 allowance, CloudPilot creates a structured operational digest from owner memories, tasks, task events, orchestrator events, step results and recovery state. It then switches the active Mem0 agent scope to a new generation and pauses further Mem0 calls for the rest of the month. D1 retrieval remains available.
+- Historical D1 records and archives are never deleted by compaction. Older Mem0 generations are no longer queried; they are not automatically deleted because Mem0 deletion is asynchronous and must not risk losing the replacement summary.
+- The summary is a deterministic, evidence-backed digest, not an LLM-generated narrative. This avoids consuming a separate model quota or accidentally invoking paid inference.
+- MEM0_API_KEY is a Cloudflare Worker secret only. Never commit it, print it, or include it in memory. Without the secret, D1-only mode remains fully functional.
+
+Migration 0013 is additive. Apply it to staging first, verify /ready, memory commands, Mem0 sync and compaction, then consider production only after explicit approval.
