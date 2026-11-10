@@ -54,6 +54,47 @@ function buildPlannerObjective(description,memoryRows){
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
 function telegramMessage(update){return update?.business_message||update?.message||null;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
+async function recordTelegramWebhookDiagnostic(env,now,diagnostic){
+ await env.DB.prepare("INSERT INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?) ON CONFLICT(source,source_event_id) DO UPDATE SET event_type=excluded.event_type,payload_json=excluded.payload_json,received_at=excluded.received_at").bind("telegram_admin","webhook-info","telegram.webhook_info",JSON.stringify(diagnostic),now).run();
+}
+async function ensureTelegramWebhook(env,now){
+ if(!hasTelegramBindings(env))return;
+ const webhookUrl="https://cloudpilot-edge.himaneeshreddyk.workers.dev/telegram/webhook";
+ try{
+  if(!/^[A-Za-z0-9_-]{1,256}$/.test(env.TELEGRAM_WEBHOOK_SECRET))throw new Error("TELEGRAM_WEBHOOK_SECRET has an invalid format");
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(env.TELEGRAM_WEBHOOK_SECRET));
+  const fingerprint=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,"0")).join("").slice(0,24);
+  const registrationKey="telegram-webhook-registration-v1:"+fingerprint;
+  const current=await telegram(env,"getWebhookInfo",{});
+  const registration=await env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id=?").bind(registrationKey).first();
+  if(!registration||current?.url!==webhookUrl){
+   const registered=await telegram(env,"setWebhook",{
+    url:webhookUrl,
+    secret_token:env.TELEGRAM_WEBHOOK_SECRET,
+    allowed_updates:["message","business_message"],
+    drop_pending_updates:false
+   });
+   if(registered!==true)throw new Error("Telegram did not confirm webhook registration");
+   await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind(registrationKey,now).run();
+  }
+  const verified=await telegram(env,"getWebhookInfo",{});
+  const diagnostic={
+   status:verified?.url===webhookUrl?"registered":"mismatch",
+   url:typeof verified?.url==="string"?verified.url:"",
+   pending_update_count:Number(verified?.pending_update_count||0),
+   last_error_date:Number.isFinite(Number(verified?.last_error_date))?Number(verified.last_error_date):null,
+   last_error_message:typeof verified?.last_error_message==="string"?verified.last_error_message.slice(0,400):null,
+   allowed_updates:Array.isArray(verified?.allowed_updates)?verified.allowed_updates:[],
+   checked_at:now
+  };
+  await recordTelegramWebhookDiagnostic(env,now,diagnostic);
+  console.log(JSON.stringify({event:"telegram_webhook_verified",status:diagnostic.status,pending_update_count:diagnostic.pending_update_count}));
+ }catch(error){
+  const message=String(error?.message||error).slice(0,400);
+  try{await recordTelegramWebhookDiagnostic(env,now,{status:"error",error:message,checked_at:now});}catch{}
+  console.warn(JSON.stringify({event:"telegram_webhook_registration_failed",error:message}));
+ }
+}
 async function pipelineHealthRequest(env){
  const base=typeof env.CLOUDPILOT_PIPELINE_URL==="string"?env.CLOUDPILOT_PIPELINE_URL.trim():"";
  let endpoint;try{endpoint=new URL("/health/ready",base.endsWith("/")?base:base+"/");}catch{throw new Error("CloudPilot task pipeline URL is invalid");}
@@ -471,7 +512,7 @@ export default {
    let update;try{update=await request.json()}catch{return json({error:"invalid_json"},400)}
    if(!update||!Number.isSafeInteger(update.update_id))return json({error:"invalid_update"},400);
    await env.EVENTS.send({type:"telegram.update",updateId:update.update_id,receivedAt:new Date().toISOString(),payload:update});
-   return json({ok:true},202);
+   return json({ok:true},200);
   }
   return json({error:"not_found"},404);
  },
@@ -515,6 +556,7 @@ export default {
   ctx.waitUntil((async()=>{
    const now=new Date(controller.scheduledTime).toISOString();
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
+   await ensureTelegramWebhook(env,now);
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
    if(env.TELEGRAM_OWNER_ID){
     const memoryStatus=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID),now);
