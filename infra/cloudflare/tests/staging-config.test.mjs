@@ -43,7 +43,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.ok(!staging.includes('queue = "cloudpilot-events"'), "staging must not publish to the production queue");
   assert.ok(!staging.includes('queue = "cloudpilot-events-dlq"'), "staging must not use the production dead-letter queue");
   assert.doesNotMatch(staging, /^\s*\[ai\]\s*$/m, "staging must not configure an inference binding");
-  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");
+  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_GITHUB_TOKEN|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");
   assert.match(staging, /Cloudflare Free.*owner-attested|owner-attested.*Cloudflare Free/i);
   assert.match(staging, /billing.*not.*API-verified|API-verified.*billing/i);
 });
