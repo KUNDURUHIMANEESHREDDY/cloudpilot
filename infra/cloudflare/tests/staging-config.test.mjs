@@ -24,11 +24,13 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "migrations_dir"), "migrations");
   assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
   assert.equal(scalar(staging, "CLOUDPILOT_PLANNER_MODE"), "d1-native");
-  assert.equal(scalar(staging, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "true");
-  assert.equal(scalar(staging, "NVIDIA_NIM_PLANNING_ENABLED"), "true");
-  assert.equal(scalar(staging, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "true");
-  assert.equal(scalar(staging, "NVIDIA_NIM_EXECUTION_ENABLED"), "true");
-  assert.match(staging, /^NVIDIA_NIM_FREE_TIER_VERIFIED_AT = \"[^\"]+\"$/m);
+  assert.equal(scalar(staging, "CLOUDPILOT_D1_DATABASE_ID"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
+  assert.equal(scalar(staging, "CLOUDPILOT_STAGING_BASE_URL"), "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev");
+  assert.equal(scalar(staging, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "false");
+  assert.equal(scalar(staging, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
+  assert.equal(scalar(staging, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false");
+  assert.equal(scalar(staging, "NVIDIA_NIM_EXECUTION_ENABLED"), "false");
+  assert.doesNotMatch(staging, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT/);
 
   const queueNames = [
     ...staging.matchAll(/^queue = "([^"]+)"$/gm),
