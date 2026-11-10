@@ -66,6 +66,14 @@ test("readiness remains disabled until the runtime switch is enabled", () => {
   assert.equal(readiness.reason, "runtime_disabled");
 });
 
+test("reports ready only when entitlement, zero-cost terms, configuration, flags and runtime are all verified", () => {
+  const readiness = getNvidiaNimReadiness(validEnv, true, now);
+  assert.equal(readiness.status, "ready");
+  assert.equal(readiness.reason, null);
+  assert.equal(readiness.production_entitlement_verified, true);
+  assert.equal(readiness.zero_cost_verified, true);
+});
+
 test("enforces finite daily limits and per-request safety bounds", () => {
   assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
   assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 10000);
