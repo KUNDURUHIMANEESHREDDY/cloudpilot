@@ -5,6 +5,7 @@ import { buildToolAction, executeToolAdapter, hashToolAction, isSideEffectStep, 
 const env = {
   CLOUDPILOT_GITHUB_TOKEN: "test-token",
   CLOUDPILOT_GITHUB_REPOSITORY: "KUNDURUHIMANEESHREDDY/cloudpilot",
+  CLOUDPILOT_D1_DATABASE_ID: "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e",
   TELEGRAM_BOT_TOKEN: "test-telegram-token",
   TELEGRAM_OWNER_ID: "8593447241",
 };
