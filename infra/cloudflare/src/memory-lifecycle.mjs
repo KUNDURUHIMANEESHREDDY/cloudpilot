@@ -1,0 +1,278 @@
+const DEFAULT_ADDITION_LIMIT = 10000;
+const DEFAULT_RETRIEVAL_LIMIT = 1000;
+const DEFAULT_THRESHOLD_PERCENT = 70;
+const MAX_SUMMARY_CHARS = 12000;
+
+function monthKey(value) {
+  return String(value).slice(0, 7);
+}
+function positiveInt(value, fallback, max = 1000000) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && n <= max ? n : fallback;
+}
+function scopeId(ownerId) {
+  return "cloudpilot-owner-" + String(ownerId).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+}
+function agentId(generation) {
+  return "cloudpilot-memory-g" + String(generation);
+}
+function hashText(value) {
+  let h1 = 0xdeadbeef ^ value.length, h2 = 0x41c6ce57 ^ value.length;
+  for (let i = 0, ch; i < value.length; i++) {
+    ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+}
+async function ensureState(db, ownerId, now) {
+  await db.prepare(
+    "INSERT OR IGNORE INTO memory_compaction_state (owner_id,active_generation,updated_at) VALUES (?,1,?)"
+  ).bind(String(ownerId), now).run();
+  return db.prepare("SELECT * FROM memory_compaction_state WHERE owner_id=?").bind(String(ownerId)).first();
+}
+async function readUsage(db, ownerId, now) {
+  const key = monthKey(now);
+  const row = await db.prepare(
+    "SELECT additions,retrievals FROM memory_usage_monthly WHERE owner_id=? AND month_key=?"
+  ).bind(String(ownerId), key).first();
+  return { month: key, additions: Number(row?.additions || 0), retrievals: Number(row?.retrievals || 0) };
+}
+async function incrementUsage(db, ownerId, kind, now) {
+  const key = monthKey(now);
+  const column = kind === "addition" ? "additions" : "retrievals";
+  const timeColumn = kind === "addition" ? "last_add_at" : "last_retrieval_at";
+  await db.prepare(
+    "INSERT INTO memory_usage_monthly (owner_id,month_key," + column + "," + timeColumn + ") VALUES (?,?,1,?) " +
+    "ON CONFLICT(owner_id,month_key) DO UPDATE SET " + column + "=" + column + "+1," + timeColumn + "=excluded." + timeColumn
+  ).bind(String(ownerId), key, now).run();
+}
+function limits(env) {
+  return {
+    additions: positiveInt(env.MEM0_MONTHLY_ADDITION_LIMIT, DEFAULT_ADDITION_LIMIT),
+    retrievals: positiveInt(env.MEM0_MONTHLY_RETRIEVAL_LIMIT, DEFAULT_RETRIEVAL_LIMIT),
+    threshold: Math.min(90, Math.max(50, positiveInt(env.MEM0_COMPACTION_THRESHOLD_PERCENT, DEFAULT_THRESHOLD_PERCENT, 90)))
+  };
+}
+function isOverThreshold(usage, env) {
+  const cap = limits(env);
+  return usage.additions >= Math.ceil(cap.additions * cap.threshold / 100)
+    || usage.retrievals >= Math.ceil(cap.retrievals * cap.threshold / 100);
+}
+async function mem0Request(env, path, method, body) {
+  const key = typeof env.MEM0_API_KEY === "string" ? env.MEM0_API_KEY.trim() : "";
+  if (!key) throw new Error("MEM0_NOT_CONFIGURED");
+  const response = await fetch("https://api.mem0.ai" + path, {
+    method,
+    headers: { "authorization": "Token " + key, "content-type": "application/json", "accept": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    redirect: "error",
+    signal: AbortSignal.timeout(12000)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error("Mem0 request failed with HTTP " + response.status);
+    error.status = response.status;
+    throw error;
+  }
+  return data || {};
+}
+
+export async function searchMem0Memory(db, env, ownerId, query, now = new Date().toISOString()) {
+  const state = await ensureState(db, ownerId, now);
+  const usage = await readUsage(db, ownerId, now);
+  if (!env.MEM0_API_KEY || state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
+    return { memories: [], source: "d1", reason: state.mem0_paused_month === usage.month ? "monthly_threshold_reached" : "mem0_unavailable_or_threshold" };
+  }
+  try {
+    const data = await mem0Request(env, "/v3/memories/search/", "POST", {
+      query: String(query).slice(0, 1000),
+      filters: { user_id: scopeId(ownerId), agent_id: agentId(state.active_generation) },
+      top_k: 8
+    });
+    await incrementUsage(db, ownerId, "retrieval", now);
+    const rows = Array.isArray(data.results) ? data.results : [];
+    return {
+      memories: rows.slice(0, 8).map((item) => ({
+        memory: String(item.memory || item.text || "").slice(0, 1200),
+        score: Number(item.score || 0)
+      })).filter((item) => item.memory),
+      source: "mem0"
+    };
+  } catch (error) {
+    if (error?.status === 402 || error?.status === 429) {
+      await db.prepare("UPDATE memory_compaction_state SET mem0_paused_month=?,updated_at=? WHERE owner_id=?")
+        .bind(usage.month, now, String(ownerId)).run();
+    }
+    return { memories: [], source: "d1", reason: error?.message || "mem0_error" };
+  }
+}
+
+export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date().toISOString()) {
+  const id = "msync-" + crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO memory_sync_outbox (id,owner_id,memory_key,memory_value,agent_scope,status,attempt_count,next_attempt_at,created_at,updated_at) VALUES (?,?,?,?,?,'pending',0,?,?,?)"
+  ).bind(id, String(ownerId), String(key).slice(0, 80), String(value).slice(0, 4000), "cloudpilot", now, now, now).run();
+  return id;
+}
+
+async function buildSummary(db, ownerId, now) {
+  const since = "1970-01-01T00:00:00.000Z";
+  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs] = await Promise.all([
+    db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
+    db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
+    db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
+    db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
+    db.prepare("SELECT s.task_id,s.step_id,s.agent_role,s.status,s.result_summary,s.last_error,s.updated_at FROM orchestrator_step_runs s JOIN tasks t ON t.id=s.task_id WHERE t.owner_id=? ORDER BY s.updated_at DESC LIMIT 100").bind(String(ownerId)).all().catch(() => ({ results: [] })),
+    db.prepare("SELECT j.task_id,j.status,j.attempt_count,j.max_attempts,j.last_error,j.updated_at FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? ORDER BY j.updated_at DESC LIMIT 100").bind(String(ownerId)).all()
+  ]);
+  const lines = [
+    "# CloudPilot compacted operational memory",
+    "Generated: " + now,
+    "Owner scope: " + String(ownerId),
+    "",
+    "## Durable owner facts"
+  ];
+  for (const row of memories.results || []) lines.push("- " + row.memory_key + ": " + String(row.memory_value).replace(/\s+/g, " ").slice(0, 700));
+  lines.push("", "## Task outcomes");
+  for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
+  lines.push("", "## Agent step results");
+  for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent_role + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_summary || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
+  lines.push("", "## Recovery and orchestration state");
+  for (const row of jobs.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + String(row.last_error).slice(0, 250) : ""));
+  lines.push("", "## Recent task events");
+  for (const row of taskEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
+  lines.push("", "## Recent orchestrator events");
+  for (const row of orchestratorEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
+  const summary = lines.join("\n").slice(0, MAX_SUMMARY_CHARS);
+  return {
+    summary,
+    counts: {
+      memories: memories.results?.length || 0,
+      tasks: tasks.results?.length || 0,
+      task_events: taskEvents.results?.length || 0,
+      orchestrator_events: orchestratorEvents.results?.length || 0,
+      steps: steps.results?.length || 0,
+      jobs: jobs.results?.length || 0
+    }
+  };
+}
+
+export async function compactOwnerMemory(db, env, ownerId, now = new Date().toISOString(), force = false) {
+  const state = await ensureState(db, ownerId, now);
+  const usage = await readUsage(db, ownerId, now);
+  if (!force && !isOverThreshold(usage, env)) return { compacted: false, reason: "below_threshold", usage };
+  if (state.last_compacted_month === usage.month) return { compacted: false, reason: "already_compacted_this_month", usage };
+  const nextGeneration = Number(state.active_generation || 1) + 1;
+  const built = await buildSummary(db, ownerId, now);
+  const digest = hashText(built.summary);
+  const archiveId = "marchive-" + crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)"
+  ).bind(archiveId, String(ownerId), nextGeneration, built.summary, digest, JSON.stringify(built.counts), now).run();
+  await db.prepare(
+    "INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) " +
+    "ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at"
+  ).bind("mem-summary-" + nextGeneration, String(ownerId), "cloudpilot.compacted_summary", built.summary, "automatic_compaction", now, now).run();
+  await db.prepare(
+    "UPDATE memory_compaction_state SET active_generation=?,last_compacted_at=?,last_compacted_month=?,last_summary_hash=?,mem0_paused_month=?,updated_at=? WHERE owner_id=?"
+  ).bind(nextGeneration, now, usage.month, digest, usage.month, now, String(ownerId)).run();
+
+  // The archive and D1 snapshot are authoritative. Mem0 is best-effort and is
+  // paused for the rest of this month to prevent accidental quota exhaustion.
+  // The next month's first sync can seed the new generation without deleting
+  // any older Mem0 records; old generations are no longer queried.
+  let mem0Seed = "deferred";
+  if (env.MEM0_API_KEY && usage.additions < limits(env).additions) {
+    try {
+      await mem0Request(env, "/v3/memories/add/", "POST", {
+        messages: [{ role: "assistant", content: built.summary }],
+        user_id: scopeId(ownerId),
+        agent_id: agentId(nextGeneration),
+        metadata: { app: "cloudpilot", generation: nextGeneration, summary_hash: digest, source: "d1_compaction" },
+        infer: false
+      });
+      await incrementUsage(db, ownerId, "addition", now);
+      mem0Seed = "submitted";
+    } catch (error) {
+      mem0Seed = "queued";
+      await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now);
+    }
+  }
+  return { compacted: true, archiveId, generation: nextGeneration, summaryHash: digest, counts: built.counts, mem0Seed };
+}
+
+export async function processMemorySyncOutbox(db, env, now = new Date().toISOString(), batchSize = 5) {
+  if (!env.MEM0_API_KEY) return { processed: 0, reason: "mem0_not_configured" };
+  const ownerRows = await db.prepare(
+    "SELECT DISTINCT owner_id FROM memory_sync_outbox WHERE status IN ('pending','retry') AND next_attempt_at<=? ORDER BY owner_id LIMIT ?"
+  ).bind(now, batchSize).all();
+  let processed = 0;
+  for (const owner of ownerRows.results || []) {
+    const state = await ensureState(db, owner.owner_id, now);
+    const usage = await readUsage(db, owner.owner_id, now);
+    if (state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
+      await compactOwnerMemory(db, env, owner.owner_id, now, true);
+      continue;
+    }
+    const rows = await db.prepare(
+      "SELECT id,memory_key,memory_value,attempt_count FROM memory_sync_outbox WHERE owner_id=? AND status IN ('pending','retry') AND next_attempt_at<=? ORDER BY created_at LIMIT 5"
+    ).bind(owner.owner_id, now).all();
+    for (const row of rows.results || []) {
+      const lease = crypto.randomUUID();
+      const claimed = await db.prepare(
+        "UPDATE memory_sync_outbox SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE id=? AND status IN ('pending','retry')"
+      ).bind(lease, new Date(Date.parse(now) + 60000).toISOString(), now, row.id).run();
+      if (Number(claimed?.meta?.changes || 0) !== 1) continue;
+      try {
+        await mem0Request(env, "/v3/memories/add/", "POST", {
+          messages: [{ role: "assistant", content: row.memory_value }],
+          user_id: scopeId(owner.owner_id),
+          agent_id: agentId(state.active_generation),
+          metadata: { app: "cloudpilot", memory_key: row.memory_key, source: "cloudpilot_d1_outbox" },
+          infer: false
+        });
+        await incrementUsage(db, owner.owner_id, "addition", now);
+        await db.prepare("UPDATE memory_sync_outbox SET status='done',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_token=?")
+          .bind(now, row.id, lease).run();
+        processed++;
+      } catch (error) {
+        const attempts = Number(row.attempt_count || 0) + 1;
+        const dead = attempts >= 5 || error?.status === 402 || error?.status === 429;
+        const next = new Date(Date.parse(now) + Math.min(360, 5 * 2 ** Math.max(0, attempts - 1)) * 60000).toISOString();
+        await db.prepare("UPDATE memory_sync_outbox SET status=?,lease_token=NULL,lease_until=NULL,last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND lease_token=?")
+          .bind(dead ? "dead_letter" : "retry", String(error?.message || "Mem0 sync failed").slice(0, 300), next, now, row.id, lease).run();
+        if (error?.status === 402 || error?.status === 429) {
+          await db.prepare("UPDATE memory_compaction_state SET mem0_paused_month=?,updated_at=? WHERE owner_id=?")
+            .bind(usage.month, now, String(owner.owner_id)).run();
+        }
+      }
+    }
+  }
+  return { processed };
+}
+
+export async function getMemoryStatus(db, env, ownerId, now = new Date().toISOString()) {
+  const state = await ensureState(db, ownerId, now);
+  const usage = await readUsage(db, ownerId, now);
+  const cap = limits(env);
+  const [archives, outbox] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS total FROM memory_archives WHERE owner_id=?").bind(String(ownerId)).first(),
+    db.prepare("SELECT status,COUNT(*) AS total FROM memory_sync_outbox WHERE owner_id=? GROUP BY status").bind(String(ownerId)).all()
+  ]);
+  return {
+    usage,
+    limits: cap,
+    additionsPercent: Math.round(usage.additions / cap.additions * 100),
+    retrievalsPercent: Math.round(usage.retrievals / cap.retrievals * 100),
+    thresholdReached: isOverThreshold(usage, env),
+    mem0Configured: Boolean(env.MEM0_API_KEY),
+    mem0Paused: state.mem0_paused_month === usage.month,
+    activeGeneration: Number(state.active_generation || 1),
+    lastCompactedAt: state.last_compacted_at || null,
+    archives: Number(archives?.total || 0),
+    outbox: outbox.results || []
+  };
+}
