@@ -110,10 +110,10 @@ export async function searchMem0Memory(db, env, ownerId, query, now = new Date()
   }
 }
 
-export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date().toISOString()) {
-  const id = "msync-" + crypto.randomUUID();
+export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date().toISOString(), sourceEventId = crypto.randomUUID()) {
+  const id = "msync-" + hashText(String(ownerId) + ":" + String(sourceEventId));
   await db.prepare(
-    "INSERT INTO memory_sync_outbox (id,owner_id,memory_key,memory_value,agent_scope,status,attempt_count,next_attempt_at,created_at,updated_at) VALUES (?,?,?,?,?,'pending',0,?,?,?)"
+    "INSERT OR IGNORE INTO memory_sync_outbox (id,owner_id,memory_key,memory_value,agent_scope,status,attempt_count,next_attempt_at,created_at,updated_at) VALUES (?,?,?,?,?, 'pending',0,?,?,?)"
   ).bind(id, String(ownerId), String(key).slice(0, 80), String(value).slice(0, 4000), "cloudpilot", now, now, now).run();
   return id;
 }
@@ -199,7 +199,7 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
       mem0Seed = "submitted";
     } catch (error) {
       mem0Seed = "queued";
-      await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now);
+      await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now, "compaction:" + nextGeneration);
     }
   } else {
     mem0Seed = "queued";
@@ -210,6 +210,7 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
 
 export async function processMemorySyncOutbox(db, env, now = new Date().toISOString(), batchSize = 5) {
   if (!env.MEM0_API_KEY) return { processed: 0, reason: "mem0_not_configured" };
+  await db.prepare("UPDATE memory_sync_outbox SET status='retry',lease_token=NULL,lease_until=NULL,next_attempt_at=?,last_error=COALESCE(last_error,'Expired memory sync lease reclaimed'),updated_at=? WHERE status='leased' AND lease_until<=?").bind(now,now,now).run();
   const ownerRows = await db.prepare(
     "SELECT DISTINCT owner_id FROM memory_sync_outbox WHERE status IN ('pending','retry') AND next_attempt_at<=? ORDER BY owner_id LIMIT ?"
   ).bind(now, batchSize).all();
