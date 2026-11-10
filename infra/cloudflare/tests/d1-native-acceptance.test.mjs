@@ -212,6 +212,36 @@ test("Telegram Business updates preserve the connection ID for replies", async (
   }
 });
 
+test("status distinguishes stale Telegram ingress from configured NVIDIA planning and locked execution", async () => {
+  const { DB, close } = createD1();
+  try {
+    const env = makeEnv(DB);
+    env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true";
+    env.NVIDIA_NIM_PLANNING_ENABLED = "true";
+    env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT = new Date().toISOString();
+    env.NVIDIA_NIM_API_KEY = "test-key";
+    env.NVIDIA_NIM_MODEL = "test-model";
+    env.NVIDIA_NIM_EXECUTION_ENABLED = "false";
+    env.CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false";
+    const item = queueMessage("/status", 710);
+    item.message.body.receivedAt = "2000-01-01T00:00:00.000Z";
+    const sent = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = telegramOk(sent);
+    try {
+      await worker.queue({ messages: [item.message] }, env);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal(item.acknowledged(), true);
+    assert.match(sent[0].text, /Webhook: stale/);
+    assert.match(sent[0].text, /NVIDIA planning: configured; live inference not yet proven/);
+    assert.match(sent[0].text, /Agent execution: LOCKED/);
+  } finally {
+    close();
+  }
+});
+
 test("live-path contract: duplicate Telegram delivery creates one task, approval, run, plan and orchestrator job", async () => {
   const { DB, sqlite, close } = createD1();
   try {
