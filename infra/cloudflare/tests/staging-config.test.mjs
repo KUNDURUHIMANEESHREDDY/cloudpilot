@@ -57,7 +57,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
 
 test("production Worker remains bound only to its production D1 and queues", () => {
   assert.equal(scalar(production, "name"), "cloudpilot-edge");
-  assert.equal(scalar(production, "MEM0_ENABLED"), "false");
+  assert.equal(scalar(production, "MEM0_ENABLED"), "true", "production Mem0 synchronization is intentionally enabled after the live outbox-to-provider acceptance test");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
