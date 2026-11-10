@@ -24,8 +24,6 @@ jobs:
     defaults:
       run:
         shell: powershell -ExecutionPolicy Bypass -File {0}
-    env:
-      CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
     steps:
       - name: Checkout protected main
         uses: actions/checkout@v4
@@ -55,18 +53,23 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
 
-      - name: Require successful isolated staging acceptance
+      - name: Enforce production-only, inference-locked release configuration
         run: |
-          $uri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
-            throw "Staging URL must be HTTPS on workers.dev."
+          $config = Get-Content "infra/cloudflare/wrangler.toml" -Raw
+          foreach ($required in @(
+            'name\s*=\s*"cloudpilot-edge"',
+            'database_name\s*=\s*"cloudpilot"',
+            'database_id\s*=\s*"35047d34-b8f4-4a2a-9321-fb5b5e48e409"',
+            'CLOUDPILOT_ENV\s*=\s*"production"',
+            'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"',
+            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"'
+          )) {
+            if ($config -notmatch $required) { throw "Production safety gate failed: $required" }
           }
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          $health = Invoke-RestMethod -Uri "$base/health" -Method Get -TimeoutSec 25
-          if ($health.ok -ne $true) { throw "Staging health check failed." }
-          $ready = Invoke-RestMethod -Uri "$base/ready" -Method Get -TimeoutSec 25
-          if ($ready.ok -ne $true -or $ready.ready -ne $true) {
-            throw "Staging readiness acceptance failed. Production deployment is blocked."
+          if ($config -match 'NVIDIA_NIM_FREE_TIER_VERIFIED_AT|cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+            throw "Unverified entitlement marker or non-production resource found. Refusing release."
           }
 
   deploy-production:
