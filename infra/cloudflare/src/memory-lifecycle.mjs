@@ -268,7 +268,7 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
   if (!mem0Enabled(env)) return { processed: 0, reason: "mem0_disabled_or_not_configured" };
   await db.prepare("UPDATE memory_sync_outbox SET status='retry',lease_token=NULL,lease_until=NULL,next_attempt_at=?,last_error=COALESCE(last_error,'Expired memory sync lease reclaimed'),updated_at=? WHERE status='leased' AND lease_until<=?").bind(now,now,now).run();
   const ownerRows = await db.prepare(
-    "SELECT DISTINCT owner_id FROM memory_sync_outbox WHERE status IN ('pending','retry') AND next_attempt_at<=? ORDER BY owner_id LIMIT ?"
+    "SELECT DISTINCT owner_id FROM memory_sync_outbox WHERE status IN ('pending','retry','processing') AND next_attempt_at<=? ORDER BY owner_id LIMIT ?"
   ).bind(now, batchSize).all();
   let processed = 0;
   for (const owner of ownerRows.results || []) {
