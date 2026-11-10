@@ -24,6 +24,7 @@ max_retries = 2
 dead_letter_queue = "cloudpilot-events-dlq-staging"
 
 [vars]
+MEM0_ENABLED = "false"
 MEM0_MONTHLY_ADDITION_LIMIT = "10000"
 MEM0_MONTHLY_RETRIEVAL_LIMIT = "1000"
 MEM0_COMPACTION_THRESHOLD_PERCENT = "70"
