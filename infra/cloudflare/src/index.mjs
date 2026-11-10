@@ -5,7 +5,7 @@ const json=(value,status=200)=>new Response(JSON.stringify(value),{status,header
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 const AI_EXECUTION_ENABLED = false;
-const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs"];
+const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -117,11 +117,34 @@ async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now
  if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Approval was concurrently changed or expired; no further state changes were applied."};
  return {ok:true,taskId:approval.task_id};
 }
+async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPrefix,reason,now){
+ const approval=await env.DB.prepare("SELECT id,task_id,step_id,status,action_hash,expires_at FROM orchestrator_step_approvals WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
+ if(!approval)return {ok:false,message:"Step approval not found for this owner."};
+ if(approval.status!=="pending")return {ok:false,message:"Step approval already "+approval.status+"; no state was changed."};
+ if(approval.expires_at<=now)return {ok:false,message:"Step approval expired; submit a new task for a fresh review."};
+ if(!/^[0-9a-f]{16,64}$/i.test(hashPrefix)||!approval.action_hash.toLowerCase().startsWith(hashPrefix.toLowerCase()))return {ok:false,message:"Action hash does not match. Inspect /step-approval "+approvalId+" and retry with its exact hash prefix."};
+ const approved=decision==="approved";
+ const guard="EXISTS (SELECT 1 FROM orchestrator_step_approvals WHERE id=? AND status=? AND decision_reason=?)";
+ const statements=[
+  env.DB.prepare("UPDATE orchestrator_step_approvals SET status=?,decision_reason=?,decided_at=? WHERE id=? AND owner_id=? AND status='pending' AND expires_at>? AND action_hash LIKE ?").bind(decision,reason,now,approvalId,ownerId,now,hashPrefix+"%"),
+  env.DB.prepare("UPDATE orchestrator_step_runs SET status=?,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND status='needs_review' AND "+guard).bind(approved?"retry":"failed",approved?null:"Owner rejected this exact step action: "+reason,now,approval.task_id,approval.step_id,approvalId,decision,reason),
+  env.DB.prepare("UPDATE orchestrator_jobs SET status=?,last_error=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE task_id=? AND "+guard).bind(approved?"blocked":"cancelled",approved?null:"Owner rejected step "+approval.step_id+": "+reason,now,approval.task_id,approvalId,decision,reason),
+  ...(approved?[]:[
+   env.DB.prepare("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND status IN ('awaiting_provider','running') AND "+guard).bind(now,approval.task_id,approvalId,decision,reason),
+   env.DB.prepare("UPDATE task_runs SET state='cancelled',updated_at=? WHERE task_id=? AND state IN ('awaiting_provider','running','queued') AND "+guard).bind(now,approval.task_id,approvalId,decision,reason),
+   env.DB.prepare("UPDATE execution_plans SET status='rejected',updated_at=? WHERE task_id=? AND status='approved' AND "+guard).bind(now,approval.task_id,approvalId,decision,reason),
+  ]),
+  env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT j.id,j.task_id,?,?,? FROM orchestrator_jobs j WHERE j.task_id=? AND "+guard).bind("orchestrator.step_"+decision,JSON.stringify({step_id:approval.step_id,approval_id:approvalId,action_hash:approval.action_hash,reason}),now,approval.task_id,approvalId,decision,reason)
+ ];
+ const result=await env.DB.batch(statements);
+ if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Step approval was concurrently changed or expired; no state changes were applied."};
+ return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
+}
 export async function makeReply(update,env){
  const m=update.message;if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
  if(command==="/nvidia_status"){
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
@@ -217,6 +240,28 @@ export async function makeReply(update,env){
   const statusLabel=approvalStatus==="pending"?"waiting_approval":approvalStatus;
   const nextStep=approvalStatus==="pending"?"\n\nNo task execution will begin until you explicitly approve it with /approve "+approvalId+" <reason>. Use /reject "+approvalId+" <reason> to decline.":approvalStatus==="approved"?"\n\nThe existing planner has already recorded owner approval.":"\n\nThe task is rejected and will not execute.";
   return "Task submitted to CloudPilot planner\nD1 ID: "+taskId+"\nPlanner ID: "+pipelineTaskId+"\nStatus: "+statusLabel+"\nApproval: "+approvalId+nextStep;
+ }
+ if(command==="/step-approvals"&&isD1NativePlanner(env)){
+  const result=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.expires_at,s.agent,s.tool,s.input_json,t.description FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=? AND a.status IN ('pending','approved') ORDER BY a.created_at LIMIT 10").bind(String(env.TELEGRAM_OWNER_ID)).all();
+  const rows=result?.results||[];
+  if(!rows.length)return "No pending or approved step actions.";
+  return "CloudPilot per-step approvals\\n\\n"+rows.map((a,i)=>(i+1)+". "+a.status.toUpperCase()+"\\nApproval: "+a.id+"\\nTask: "+a.task_id+"\\nStep: "+a.step_id+" ("+a.agent+")\\nTool: "+a.tool+"\\nAction hash: "+a.action_hash+"\\nExpires: "+a.expires_at+"\\nInspect: /step-approval "+a.id).join("\\n\\n");
+ }
+ if(command==="/step-approval"&&isD1NativePlanner(env)){
+  const approvalId=text.split(/\\s+/)[1]||"";
+  if(!UUID.test(approvalId))return "Usage: /step-approval <approval-id>";
+  const approval=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.action_json,a.expires_at,a.decision_reason,s.agent,s.tool,s.status AS step_status,t.description AS task_description FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN tasks t ON t.id=a.task_id WHERE a.id=? AND a.owner_id=?").bind(approvalId,String(env.TELEGRAM_OWNER_ID)).first();
+  if(!approval)return "Step approval not found for this owner.";
+  const detail="CloudPilot step approval\\nStatus: "+approval.status+"\\nApproval: "+approval.id+"\\nTask: "+approval.task_id+"\\nTask objective: "+approval.task_description.slice(0,300)+"\\nStep: "+approval.step_id+" ("+approval.agent+")\\nStep status: "+approval.step_status+"\\nTool: "+approval.tool+"\\nAction SHA-256: "+approval.action_hash+"\\nExpires: "+approval.expires_at+"\\nExact immutable action:\\n"+approval.action_json;
+  return detail.length<=3900?detail:detail.slice(0,3800)+"\\n[Truncated; approval remains bound to the full stored action hash.]";
+ }
+ if((command==="/approve-step"||command==="/reject-step")&&isD1NativePlanner(env)){
+  const parts=text.split(/\\s+/),approvalId=parts[1]||"",hashPrefix=parts[2]||"",reason=parts.slice(3).join(" ").trim();
+  if(!UUID.test(approvalId)||! /^[0-9a-f]{16,64}$/i.test(hashPrefix)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <hash-prefix> <reason>";
+  const decision=command==="/approve-step"?"approved":"rejected",now=new Date().toISOString();
+  const result=await decideD1NativeStepApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,hashPrefix,reason,now);
+  if(!result.ok)return result.message;
+  return "Step "+decision+"\\nTask: "+result.taskId+"\\nStep: "+result.stepId+"\\nApproval: "+approvalId+"\\nAction hash: "+result.actionHash+"\\n"+(decision==="approved"?"The exact approved action is queued for the next 15-minute dispatcher cycle. The approval is single-use.":"The step and remaining task execution are cancelled.");
  }
  if((command==="/approve"||command==="/reject")&&isD1NativePlanner(env)){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
