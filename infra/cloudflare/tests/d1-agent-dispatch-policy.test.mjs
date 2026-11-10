@@ -10,7 +10,7 @@ function enabledEnv(ownerId) {
     NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
     NVIDIA_NIM_API_KEY: "test-key",
-    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
   };
 }
 

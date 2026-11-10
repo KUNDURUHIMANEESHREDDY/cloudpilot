@@ -22,22 +22,17 @@ export function isNvidiaNimDeveloperAccessConfirmed(env, now = Date.now()) {
   return isFreshAttestation(env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT, now);
 }
 
-const VERIFIED_FREE_MODELS = Object.freeze([
-  "z-ai/glm-5-3-flash",
-  "nvidia/nemotron-3.5-super-vl-120b-a12b"
-]);
+const VERIFIED_FREE_MODELS = Object.freeze(["stepfun-ai/step-5-preview"]);
 
 export function getNvidiaNimModels(env) {
   const primary = typeof env.NVIDIA_NIM_MODEL === "string" ? env.NVIDIA_NIM_MODEL.trim() : "";
   const fallback = typeof env.NVIDIA_NIM_FALLBACK_MODELS === "string"
     ? env.NVIDIA_NIM_FALLBACK_MODELS.split(",").map(value => value.trim()).filter(Boolean)
     : [];
-  const models = [primary, ...fallback];
-  if (!primary || models.length > 3 || new Set(models).size !== models.length
-      || models.some(model => !VERIFIED_FREE_MODELS.includes(model))) {
-    throw new Error("NVIDIA NIM model pool must contain 1-3 unique, catalog-verified free chat models");
+  if (primary !== "stepfun-ai/step-5-preview" || !VERIFIED_FREE_MODELS.includes(primary) || fallback.length > 0) {
+    throw new Error("CloudPilot is locked to NVIDIA NIM stepfun-ai/step-5-preview; alternate models and fallbacks are disabled");
   }
-  return models;
+  return [primary];
 }
 
 export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
@@ -149,9 +144,9 @@ async function settleReservation(db, provider, reservation, actualTokens, now = 
 
 /**
  * Cloudflare Workers-native NVIDIA NIM adapter.
- * Retries only explicit HTTP 429 rejections and fails over only between the
- * allowlisted free NIM models on explicit model/endpoint rejection. Ambiguous
- * requests retain their reservation and are never replayed.
+ * Always uses the single approved Step 5 Preview model. Retries only an
+ * explicit HTTP 429 rejection once; all other failures retain their reservation
+ * and are never replayed. No model failover or provider fallback is permitted.
  */
 export async function completeNvidiaNim(env, request, options = {}) {
   const now = options.now ?? Date.now();
@@ -216,8 +211,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
         continue;
       }
       if (response.status === 404 || response.status === 410 || response.status === 429) {
-        // These statuses indicate the model/endpoint rejected the request before
-        // inference. It is safe to try the next explicitly free NIM model.
+        // These statuses indicate explicit rejection. There is no alternate model; stop here.
         await settleReservation(env.DB, provider, reservation, 0, new Date());
         failures.push(model + ": HTTP " + response.status);
         break;
@@ -248,7 +242,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
     }
   }
   throw new AggregateError(failures.map(message => new Error(message)),
-    "All configured free NVIDIA NIM endpoints rejected the request; no external provider or paid fallback was attempted");
+    "The configured NVIDIA NIM Step 5 Preview endpoint rejected the request; no model or provider fallback was attempted");
 }
 
 export const NVIDIA_NIM_LIMITS = Object.freeze({

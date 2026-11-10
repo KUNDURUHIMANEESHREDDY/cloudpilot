@@ -21,7 +21,7 @@ test("does not call inference when explicit model flags are absent", async () =>
     const plan = await createOrchestratorPlan({
       NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test",
-      NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     }, {}, "Analyze this project");
     assert.equal(plan.mode, "deterministic_fallback");
     assert.equal(calls, 0);

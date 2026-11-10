@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   completeNvidiaNim,
+  getNvidiaNimModels,
   getNvidiaNimReadiness,
   isNvidiaNimDeveloperAccessConfirmed,
   isNvidiaNimZeroCostConfirmed,
@@ -12,15 +13,21 @@ const now = Date.parse("2026-11-10T12:00:00.000Z");
 const validEnv = {
   NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
-  NVIDIA_NIM_FALLBACK_MODELS: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  NVIDIA_NIM_FALLBACK_MODELS: "",
   NVIDIA_NIM_API_KEY: "test",
-  NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+  NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
   NVIDIA_NIM_EXECUTION_ENABLED: "true",
   TELEGRAM_OWNER_ID: "owner",
   DB: { prepare() { throw new Error("must not reach D1 in blocked tests"); } }
 };
 
 const request = { input: "hello", maxOutputTokens: 100, estimatedCostInr: 0 };
+
+test("pins every inference to Step 5 Preview and rejects alternate models or fallbacks", () => {
+  assert.deepEqual(getNvidiaNimModels(validEnv), ["stepfun-ai/step-5-preview"]);
+  assert.throws(() => getNvidiaNimModels({ ...validEnv, NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash" }), /locked to NVIDIA NIM stepfun-ai\/step-5-preview/);
+  assert.throws(() => getNvidiaNimModels({ ...validEnv, NVIDIA_NIM_FALLBACK_MODELS: "nvidia/nemotron-3.5-super-vl-120b-a12b" }), /alternate models and fallbacks are disabled/);
+});
 
 test("accepts a fresh Developer Program marker for private development access", () => {
   assert.equal(isNvidiaNimDeveloperAccessConfirmed(validEnv, now), true);
@@ -46,7 +53,7 @@ test("requires independently verified zero-cost account terms and a zero INR cei
 test("readiness reports the exact blocking reason and never infers readiness from a secret alone", () => {
   const readiness = getNvidiaNimReadiness({
     NVIDIA_NIM_API_KEY: "present",
-    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     NVIDIA_NIM_EXECUTION_ENABLED: "true"
   }, true, now);
   assert.equal(readiness.status, "disabled");
@@ -106,7 +113,7 @@ test("blocks inference before network access when production entitlement is abse
     await assert.rejects(
       completeNvidiaNim({
         NVIDIA_NIM_API_KEY: "test",
-        NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+        NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
         TELEGRAM_OWNER_ID: "owner",
         DB: {}
       }, request),

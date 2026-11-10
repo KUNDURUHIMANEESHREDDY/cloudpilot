@@ -12,6 +12,8 @@ test("production config enables NVIDIA planning and agent execution with owner a
   assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"/);
   assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"/);
   assert.match(config, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT\s*=\s*"[^"]+"/);
+  assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
+  assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
 });
 
 test("production release gate is independent of staging and enforces enabled planning and execution", () => {

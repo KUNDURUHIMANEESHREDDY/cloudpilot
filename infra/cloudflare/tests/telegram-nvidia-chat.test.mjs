@@ -56,14 +56,14 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
       NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
       NVIDIA_NIM_API_KEY: "test-key",
-      NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       DB: fakeDb()
     });
 
     assert.equal(reply, "Hello from NVIDIA NIM");
     assert.match(requestUrl, /\/v1\/chat\/completions$/);
     assert.match(requestBody.messages.at(-1).content, /What can you do\?/);
-    assert.equal(requestBody.model, "z-ai/glm-5-3-flash");
+    assert.equal(requestBody.model, "stepfun-ai/step-5-preview");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -97,7 +97,7 @@ test("owner-only NVIDIA command toggles runtime control without sending inferenc
     NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
     NVIDIA_NIM_API_KEY: "test-key",
-    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     DB: db
   };
   try {
