@@ -1,5 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
-import { validateToolInput } from "./tool-adapters.mjs";
+import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
 const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "cloudflare_staging", "telegram_notify", "none"]);
@@ -50,7 +50,7 @@ export function validateApprovedExecutionPlan(plan) {
 
 /** High-risk and side-effect steps always need a separate owner decision. */
 export function requiresOwnerStepApproval(step) {
-  return step?.risk === "high" || SIDE_EFFECT_TOOLS.has(step?.tool);
+  return step?.risk === "high" || isSideEffectStep(step);
 }
 
 const SYSTEM_PROMPT = [
@@ -171,11 +171,27 @@ export async function evaluateOrchestratorStep(env, db, input) {
     step: input?.step || {},
     result: String(input?.result || "").slice(0, 3000),
   };
-  if (requiresOwnerStepApproval(input?.step)) {
+  if (requiresOwnerStepApproval(input?.step) && input?.stepApprovalVerified !== true) {
     return {
       decision: "human_review", accepted: false,
       rationale: "High-risk or side-effect steps require a separate explicit owner approval; task-level approval is not sufficient.",
       evidence_required: ["separate owner approval for this step", "step acceptance criteria", "verifiable result or artifact"],
+    };
+  }
+  if (requiresOwnerStepApproval(input?.step) && input?.stepApprovalVerified === true) {
+    let adapterEvidence;
+    try { adapterEvidence = JSON.parse(String(input?.result || "")); } catch { adapterEvidence = null; }
+    if (adapterEvidence?.tool === input.step.tool && adapterEvidence?.adapter_status === "completed") {
+      return {
+        decision: "accepted", accepted: true,
+        rationale: "The exact owner-approved tool action completed and returned a verifiable adapter response.",
+        evidence_required: [],
+      };
+    }
+    return {
+      decision: "human_review", accepted: false,
+      rationale: "Owner-approved action did not return a verifiable completed adapter response.",
+      evidence_required: ["manual verification of the external side effect", "result artifact or provider confirmation"],
     };
   }
   if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"
