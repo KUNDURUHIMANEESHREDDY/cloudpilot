@@ -18,7 +18,7 @@ test("production config keeps agent execution locked while NVIDIA planning remai
 
 test("production release gate is independent of staging and enforces planning with execution locked", () => {
   assert.doesNotMatch(release, /CLOUDFLARE_STAGING_BASE_URL|Require successful isolated staging acceptance|cloudpilot-edge-staging/);
-  assert.match(release, /Enforce production-only, NVIDIA planning and execution release configuration/);
+  assert.match(release, /Enforce production-only, NVIDIA planning and locked execution release configuration/);
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
