@@ -55,16 +55,6 @@ async function readUsage(db, ownerId, now) {
   ).bind(String(ownerId), key).first();
   return { month: key, additions: Number(row?.additions || 0), retrievals: Number(row?.retrievals || 0) };
 }
-async function incrementUsage(db, ownerId, kind, now) {
-  const key = monthKey(now);
-  const column = kind === "addition" ? "additions" : "retrievals";
-  const timeColumn = kind === "addition" ? "last_add_at" : "last_retrieval_at";
-  await db.prepare(
-    "INSERT INTO memory_usage_monthly (owner_id,month_key," + column + "," + timeColumn + ") VALUES (?,?,1,?) " +
-    "ON CONFLICT(owner_id,month_key) DO UPDATE SET " + column + "=" + column + "+1," + timeColumn + "=excluded." + timeColumn
-  ).bind(String(ownerId), key, now).run();
-}
-
 async function reserveUsage(db, ownerId, kind, now, env) {
   const key = monthKey(now);
   const cap = limits(env);
