@@ -48,6 +48,9 @@ Do not use a Global GitHub token, organization-wide token, Cloudflare Global API
 
 In GitHub, open **Settings → Environments → cloudpilot-staging**.
 
+- **Settings → Environments → cloudpilot-staging → Variables**: add the staging bot ID.
+- **Settings → Environments → cloudpilot-staging → Secrets**: add the bot token and webhook secret.
+
 - Under **Variables**, add `TELEGRAM_STAGING_BOT_ID` with the numeric ID returned by Telegram `getMe`. Do not set it to the production bot ID.
 - Under **Secrets**, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`. Keep the token in the GitHub secret store; never paste it into a workflow command, source file, TOML file or shell command argument.
 - Also add `CLOUDFLARE_API_TOKEN` and `CLOUDPILOT_GITHUB_TOKEN` as described above.
