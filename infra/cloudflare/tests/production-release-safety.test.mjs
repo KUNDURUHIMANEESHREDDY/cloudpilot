@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const release = readFileSync(new URL("../../../.github/workflows/deploy-production.yml", import.meta.url), "utf8");
 
-test("production config enables NVIDIA planning and agent execution with owner approval gates", () => {
+test("production config keeps agent execution locked while NVIDIA planning remains configured", () => {
   assert.match(config, /CLOUDPILOT_ENV\s*=\s*"production"/);
   assert.match(config, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"/);
   assert.match(config, /NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"/);
@@ -16,7 +16,7 @@ test("production config enables NVIDIA planning and agent execution with owner a
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
 });
 
-test("production release gate is independent of staging and enforces enabled planning and execution", () => {
+test("production release gate is independent of staging and enforces planning with execution locked", () => {
   assert.doesNotMatch(release, /CLOUDFLARE_STAGING_BASE_URL|Require successful isolated staging acceptance|cloudpilot-edge-staging/);
   assert.match(release, /Enforce production-only, NVIDIA planning and execution release configuration/);
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
