@@ -2,7 +2,7 @@ import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-
 import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
-const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "cloudflare_staging", "telegram_notify", "none"]);
+const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "telegram_notify", "none"]);
 const MAX_STEPS = 8;
 const MAX_DESCRIPTION = 4000;
 
@@ -56,13 +56,13 @@ const SYSTEM_PROMPT = [
   "You are CloudPilot's task-planning controller. Return only a JSON object, no markdown.",
   "Convert the owner's objective into a safe, executable, ordered plan.",
   "Use only agent values researcher, analyst, builder, operator, verifier.",
-  "Use only tool values web_research, data_analysis, repository_read, repository_write, cloudflare_staging, telegram_notify, none.",
+  "Use only tool values web_research, data_analysis, repository_read, repository_write, telegram_notify, none.",
   "Do not claim tools or agents have executed. This is a proposal only.",
   "Every step must have a measurable acceptance_criteria string.",
   "Never include secrets, credentials, or instructions to bypass approvals, safety gates, budgets, or access controls.",
-  "External side effects, repository writes, staging deployments, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
-  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, cloudflare_staging {environment:'staging',operation:'deploy'|'verify'}, telegram_notify {message}, data_analysis {} or none {}.",
-  "Never target production, never write secrets/configuration files, and never put credentials in tool_input.",
+  "External side effects, repository writes, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
+  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, telegram_notify {message}, data_analysis {} or none {}.",
+  "Never target staging or production infrastructure, never write secrets/configuration files, and never put credentials in tool_input.",
   "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,tool_input:object,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
 ].join(" ");
 
