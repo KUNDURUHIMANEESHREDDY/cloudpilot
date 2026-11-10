@@ -29,8 +29,8 @@ CLOUDPILOT_ENV = "production"
 CLOUDPILOT_D1_DATABASE_ID = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
 CLOUDPILOT_PLANNER_MODE = "d1-native"
 CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false"
-CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "false"
-NVIDIA_NIM_PLANNING_ENABLED = "false"
+CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"
+NVIDIA_NIM_PLANNING_ENABLED = "true"
 TELEGRAM_OWNER_ID = "8593447241"
 # NVIDIA inference remains locked until zero-cost eligibility is independently verified.
 # The API key remains a Worker secret and is never committed.
