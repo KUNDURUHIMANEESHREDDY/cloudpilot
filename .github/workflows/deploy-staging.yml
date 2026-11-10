@@ -116,7 +116,7 @@ jobs:
           if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}$' -or $stepId -notmatch '^step-[1-8]$' -or
               $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' -or
               $actionHash -notmatch '^[0-9a-fA-F]{64}$' -or
-              $databaseId -ne "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+              $databaseId -ne "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e") {
             throw "Approved staging dispatch metadata failed validation."
           }
           $sql = "SELECT id,task_id,step_id,owner_id,status,action_hash,action_json,expires_at,consumed_at FROM orchestrator_step_approvals WHERE id = ?"
@@ -142,7 +142,7 @@ jobs:
           try { $computedHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$row.action_json))).ToLowerInvariant() }
           finally { $sha.Dispose() }
           if ($computedHash -ne $actionHash.ToLowerInvariant()) { throw "The D1 action JSON does not match its approved SHA-256 hash." }
-          "verified=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "verified=true" -Encoding ASCII
           Write-Host "Verified the consumed owner-approved staging action in the isolated staging D1 database."
 
       - name: Validate dedicated staging Telegram bot credential
