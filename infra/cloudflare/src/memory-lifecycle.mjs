@@ -22,9 +22,9 @@ function safeText(value, maxLength = 700) {
     .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED_SECRET]")
     .replace(/xox[baprs]-[A-Za-z0-9-]{20,}/g, "[REDACTED_SECRET]")
     .replace(/[0-9]{8,12}:[A-Za-z0-9_-]{30,}/g, "[REDACTED_SECRET]")
-    .replace(/Bearer\\s+[A-Za-z0-9._~-]{16,}/gi, "Bearer [REDACTED_SECRET]")
-    .replace(/(api[_-]?key|token|password|secret)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[REDACTED_SECRET]")
-    .replace(/\\s+/g, " ")
+    .replace(/Bearer\s+[A-Za-z0-9._~-]{16,}/gi, "Bearer [REDACTED_SECRET]")
+    .replace(/(api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED_SECRET]")
+    .replace(/\s+/g, " ")
     .slice(0, maxLength);
 }
 function hashText(value) {
