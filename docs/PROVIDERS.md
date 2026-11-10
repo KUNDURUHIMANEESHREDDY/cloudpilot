@@ -2,49 +2,57 @@
 
 ## API integration
 
-CloudPilot uses NVIDIA's OpenAI-compatible chat completion endpoint:
+CloudPilot uses NVIDIA's OpenAI-compatible hosted API:
 
-- Hosted API base URL: `https://integrate.api.nvidia.com`
-- Model discovery: `GET /v1/models`
+- Base URL: `https://integrate.api.nvidia.com`
+- Model catalog: `GET /v1/models`
 - Chat inference: `POST /v1/chat/completions`
 - Authentication: bearer API key
+- Selected model: `mistralai/mistral-large-4-1t-a52b`
 
 Official references:
 - [NVIDIA NIM LLM API reference](https://docs.api.nvidia.com/nim/reference/llm-apis)
-- [NVIDIA NIM self-hosted API reference](https://docs.nvidia.com/nim/large-language-models/latest/reference/api-reference.html)
+- [Mistral Large 4 model endpoint](https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b)
 - [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
 
-## Zero-spend gate
+## Provider policy: NVIDIA only
 
-NVIDIA describes Developer Program access to hosted NIM endpoints for prototyping within documented free limits. Usage beyond applicable free limits follows standard pricing. A working API key does **not** prove that every model, request, or usage level is free.
+NVIDIA NIM is the only configured inference provider. No secondary provider, paid fallback, automatic provider switching, or cross-provider retry is permitted. The owner may decide on a secondary provider separately in the future.
 
-Before enabling the provider, the owner must verify in the NVIDIA account/API catalog that the selected endpoint and model are marked free for the account and record the applicable request/token quotas. Configure:
+A failed or ambiguous NIM request is not automatically retried because the provider may already have accepted it. The conservative quota reservation remains consumed. Tasks must remain queued or blocked for owner-visible recovery; do not silently submit the same request again.
 
-- `NVIDIA_NIM_API_KEY`: secret; never commit.
-- `NVIDIA_NIM_MODEL`: exact model ID returned by `GET /v1/models` for the selected endpoint.
-- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`: UTC ISO timestamp when the free terms and quotas were checked; configuration expires after 30 days.
-- `NVIDIA_NIM_MONTHLY_REQUEST_CAP`: account's verified no-cost monthly request cap.
-- `NVIDIA_NIM_MONTHLY_TOKEN_CAP`: account's verified no-cost monthly token cap.
-- `NVIDIA_NIM_BASE_URL`: optional override; hosted API default is `https://integrate.api.nvidia.com`.
+## Zero-spend and entitlement gate
 
-The persistent PostgreSQL quota guard reserves a conservative request/token budget before inference. Failed requests still consume the local reservation to avoid accidental overrun. Once configured caps are reached, CloudPilot refuses inference and pauses work. It does not switch to a paid endpoint.
+NVIDIA's model catalog currently marks the selected Mistral Large 4 endpoint as having a free endpoint. NVIDIA's Developer Program FAQ describes hosted NIM API access as free for prototyping. A model's free-endpoint label and possession of an API key do not prove that this account's entitlement, request quota, token quota, or production use is free.
 
-The application does not currently have the user's NIM credentials or verified account quota. Therefore live inference has **not** been activated or tested. The model ID is discovered and checked against the configured endpoint rather than hardcoded from a previous design note.
+Before a live staging inference test, independently verify the signed-in NVIDIA account's Developer Program membership, endpoint access, applicable usage limits, and any terms governing the intended workload. Production remains gated: prototype access must not be treated as production entitlement.
 
-## Failover
+Configure only after verification:
 
-The provider router tries only adapters explicitly marked as authorized no-cost providers. No paid fallback is permitted. It includes per-provider circuit breakers: repeated failures open a circuit, a cooldown prevents repeated calls to an unavailable provider, and one half-open probe tests recovery. Success/failure status and latency are persisted to PostgreSQL for operations review; raw provider error text is not stored. If another verified no-cost adapter is configured, the router can fail over to it while a provider is open. An optional generic OpenAI-compatible secondary adapter is now available. Configure all `SECONDARY_PROVIDER_*` fields together; its base URL must end in `/v1`, model availability is checked against `/models`, and the owner must re-verify the provider's no-cost terms within the last 30 days. Separate monthly request/token caps are enforced in PostgreSQL. Leave every secondary field empty unless the account's free tier and billing settings have been independently verified. The adapter is not enabled by default and the owner remains responsible for confirming the provider will not bill beyond the configured free quota.
+- `NVIDIA_NIM_API_KEY`: Cloudflare Worker secret; never commit or log.
+- `NVIDIA_NIM_MODEL`: exact model ID available to the account.
+- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`: UTC ISO timestamp of the latest manual entitlement and quota review; expires after 30 days.
+- `NVIDIA_NIM_BASE_URL`: optional HTTPS override; default is `https://integrate.api.nvidia.com`.
+- `NVIDIA_NIM_TIMEOUT_MS`: request timeout from 1,000 to 30,000 ms.
 
+The Cloudflare adapter enforces a hard local daily cap of 10 requests and 10,000 reserved tokens, an 8,000-byte input limit, and at most 1,000 output tokens per request. It reserves quota in D1 before contacting NVIDIA and settles only when verifiable usage is returned. Failed, timed-out, ambiguous, or unmetered calls retain their reservation. The local cost ledger must remain at exactly INR 0. These controls are conservative application guards, not a guarantee that NVIDIA will never bill; account terms and provider-side limits must also be checked.
 
-## Automated failover acceptance coverage
+## Telegram integration
 
-The repository-level acceptance suite is `tests/provider-failover-acceptance.test.js`. It exercises the provider router without external credentials or billable inference:
+The Cloudflare Worker receives Telegram updates through the secret-token-protected webhook, queues them, persists inbound events in D1, and sends replies through the Telegram Bot API. The owner-only `/nvidia_status` command reports whether the NIM secret, model, and verification marker are present without exposing the API key or sending an inference request.
 
-- NIM failure followed by success from a separately authorized no-cost secondary provider.
-- Exclusion of a provider that is not explicitly authorized as no-cost.
-- Rejection of positive-cost requests before any provider is called.
-- Circuit opening after the configured failure threshold, cooldown behavior, and half-open recovery.
-- Health-store write failure without taking down an otherwise successful inference request.
-- Sanitized health events that do not persist raw provider exception text.
+Ordinary Telegram chat is sent to NIM only when `NVIDIA_NIM_EXECUTION_ENABLED=true` and the current entitlement marker passes validation. Otherwise the bot replies that inference is paused and sends no model request. Task creation, approval, and rejection remain separate from chat inference; approving a task does not bypass agent-execution or provider gates.
 
-These deterministic tests validate routing and resilience logic; they do **not** prove NVIDIA account entitlement, a live model response, secondary-provider free-tier eligibility, or production database connectivity. Those require the account-specific secrets and quota attestations above, followed by live staging acceptance tests. Keep both execution flags and production deployment gates disabled until those checks pass.
+## Acceptance coverage
+
+Run `node --test tests/provider-failover-acceptance.test.js` and `node --test infra/cloudflare/tests/nvidia-nim.test.mjs`.
+
+The NVIDIA-only acceptance suite covers:
+- A successful authenticated NIM completion and quota settlement.
+- Missing entitlement marker blocking before network access.
+- Daily quota exhaustion blocking before network access.
+- NIM outage producing one request only, with no retry or secondary provider.
+- Positive-cost requests rejected before quota reservation or network access.
+- Fixed request, token, input, output, and timeout bounds.
+
+These deterministic tests do not prove the account's live entitlement, the real API key's validity, Telegram webhook registration, live model output, D1 production connectivity, or production readiness. Verify those in isolated staging with the staging-specific credentials and D1 database. Keep production deployment gated until all live staging acceptance tests pass and production entitlement is independently approved.
