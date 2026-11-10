@@ -64,6 +64,20 @@ async function incrementUsage(db, ownerId, kind, now) {
     "ON CONFLICT(owner_id,month_key) DO UPDATE SET " + column + "=" + column + "+1," + timeColumn + "=excluded." + timeColumn
   ).bind(String(ownerId), key, now).run();
 }
+
+async function reserveUsage(db, ownerId, kind, now, env) {
+  const key = monthKey(now);
+  const cap = limits(env);
+  const column = kind === "addition" ? "additions" : "retrievals";
+  const timeColumn = kind === "addition" ? "last_add_at" : "last_retrieval_at";
+  const thresholdLimit = Math.ceil((kind === "addition" ? cap.additions : cap.retrievals) * cap.threshold / 100);
+  const result = await db.prepare(
+    "INSERT INTO memory_usage_monthly (owner_id,month_key," + column + "," + timeColumn + ") VALUES (?,?,1,?) " +
+    "ON CONFLICT(owner_id,month_key) DO UPDATE SET " + column + "=" + column + "+1," + timeColumn + "=excluded." + timeColumn +
+    " WHERE " + column + " < ?"
+  ).bind(String(ownerId), key, now, thresholdLimit).run();
+  return Number(result?.meta?.changes || 0) === 1;
+}
 function limits(env) {
   return {
     additions: positiveInt(env.MEM0_MONTHLY_ADDITION_LIMIT, DEFAULT_ADDITION_LIMIT),
@@ -102,12 +116,13 @@ export async function searchMem0Memory(db, env, ownerId, query, now = new Date()
     return { memories: [], source: "d1", reason: state.mem0_paused_month === usage.month ? "monthly_threshold_reached" : "mem0_unavailable_or_threshold" };
   }
   try {
+    const reserved = await reserveUsage(db, ownerId, "retrieval", now, env);
+    if (!reserved) return { memories: [], source: "d1", reason: "monthly_threshold_reached" };
     const data = await mem0Request(env, "/v3/memories/search/", "POST", {
       query: String(query).slice(0, 1000),
       filters: { user_id: scopeId(ownerId), agent_id: agentId(state.active_generation) },
       top_k: 8
     });
-    await incrementUsage(db, ownerId, "retrieval", now);
     const rows = Array.isArray(data.results) ? data.results : [];
     return {
       memories: rows.slice(0, 8).map((item) => ({
@@ -274,6 +289,13 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
       ).bind(lease, new Date(Date.parse(now) + 60000).toISOString(), now, row.id).run();
       if (Number(claimed?.meta?.changes || 0) !== 1) continue;
       try {
+        const reserved = await reserveUsage(db, owner.owner_id, "addition", now, env);
+        if (!reserved) {
+          await db.prepare("UPDATE memory_sync_outbox SET status='retry',lease_token=NULL,lease_until=NULL,next_attempt_at=?,updated_at=? WHERE id=? AND lease_token=?")
+            .bind(now, now, row.id, lease).run();
+          await compactOwnerMemory(db, env, owner.owner_id, now, true);
+          break;
+        }
         await mem0Request(env, "/v3/memories/add/", "POST", {
           messages: [{ role: "assistant", content: row.memory_value }],
           user_id: scopeId(owner.owner_id),
@@ -281,7 +303,6 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
           metadata: { app: "cloudpilot", memory_key: row.memory_key, source: "cloudpilot_d1_outbox" },
           infer: false
         });
-        await incrementUsage(db, owner.owner_id, "addition", now);
         await db.prepare("UPDATE memory_sync_outbox SET status='done',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_token=?")
           .bind(now, row.id, lease).run();
         processed++;
