@@ -1,6 +1,13 @@
 const DEFAULT_REPOSITORY = "KUNDURUHIMANEESHREDDY/cloudpilot";
 const MAX_RESEARCH_RESULTS = 5;
 const MAX_REPOSITORY_FILE_BYTES = 128 * 1024;
+const MAX_APPROVAL_PREVIEW_BYTES = 1800;
+
+function rejectCredentialText(value) {
+  if (/(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})/.test(value)) {
+    throw new Error("Tool input appears to contain a credential or private key; it was rejected");
+  }
+}
 
 function boundedText(value, label, min = 1, max = 2000) {
   if (typeof value !== "string" || value.trim().length < min || value.length > max) {
@@ -31,22 +38,30 @@ export function validateToolInput(tool, raw = {}) {
     case "none":
     case "data_analysis":
       return {};
-    case "web_research":
-      return { query: boundedText(raw.query, "Research query", 3, 300) };
+    case "web_research": {
+      const query = boundedText(raw.query, "Research query", 3, 300);
+      rejectCredentialText(query);
+      return { query };
+    }
     case "repository_read":
       return { path: validateRepositoryPath(raw.path) };
     case "repository_write": {
       const path = validateRepositoryPath(raw.path);
-      const content = boundedText(raw.content, "Repository content", 1, MAX_REPOSITORY_FILE_BYTES);
+      const content = boundedText(raw.content, "Repository content", 1, MAX_APPROVAL_PREVIEW_BYTES);
+      rejectCredentialText(content);
       const message = boundedText(raw.message, "Commit message", 5, 120);
+      rejectCredentialText(message);
       if (raw.branch !== undefined && raw.branch !== "main") throw new Error("CloudPilot repository writes are restricted to main");
       return { path, content, message, branch: "main" };
     }
     case "cloudflare_staging":
       if (raw.environment !== "staging") throw new Error("Only the isolated staging environment can be dispatched");
       return { environment: "staging" };
-    case "telegram_notify":
-      return { message: boundedText(raw.message, "Telegram message", 1, 1000) };
+    case "telegram_notify": {
+      const message = boundedText(raw.message, "Telegram message", 1, 1000);
+      rejectCredentialText(message);
+      return { message };
+    }
     default:
       throw new Error("No authorized tool adapter is registered for " + String(tool));
   }
@@ -61,6 +76,11 @@ export async function hashToolAction(action) {
 export function buildToolAction(step) {
   return {
     version: 1,
+    step_id: boundedText(step.id, "Step ID", 1, 80),
+    agent: boundedText(step.agent, "Agent", 1, 40),
+    description: boundedText(step.description, "Step description", 1, 500),
+    acceptance_criteria: boundedText(step.acceptance_criteria, "Step acceptance criteria", 1, 500),
+    risk: step.risk,
     tool: step.tool,
     input: validateToolInput(step.tool, step.tool_input || {}),
   };
