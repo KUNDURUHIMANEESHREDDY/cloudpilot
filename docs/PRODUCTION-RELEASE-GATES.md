@@ -15,11 +15,11 @@ The production workflow repeats build, tests, dependency audit and secret scan o
 
 ## Planner architecture
 
-- Staging selects `CLOUDPILOT_PLANNER_MODE=d1-native`. D1 stores tasks, deterministic draft plans, owner-scoped expiring approvals, task/run events, memory snapshots and blocked orchestration jobs.
-- Staging `/ready` validates the local D1 schema; it no longer depends on a Node/PostgreSQL control-plane endpoint or pipeline credentials.
-- `/task`, `/approvals`, `/approve` and `/reject` use the D1-native path in staging. Approval decisions are guarded and persisted in a D1 batch.
-- An approved task remains `awaiting_provider`. No execution is dispatched while inference is disabled. The deterministic planner creates reviewable task steps; it is not an LLM planner.
-- Production remains on its existing authenticated planner bridge until staging parity, recovery and operational acceptance are proven. The staging mode flag is not set in production configuration.
+- Staging and the current production Worker configuration use `CLOUDPILOT_PLANNER_MODE=d1-native`. D1 stores tasks, draft plans, owner-scoped expiring approvals, task/run events, memory snapshots and orchestrator jobs.
+- D1-native `/ready` validates the local D1 schema and Telegram bindings; it does not depend on a Node/PostgreSQL control-plane endpoint or pipeline credentials.
+- `/task`, `/approvals`, `/approve` and `/reject` use the D1-native path. Approval decisions are guarded and persisted in a D1 batch.
+- An approved task remains blocked until the separate inference and agent-execution gates are enabled. Planning is configured for NVIDIA NIM only when its current zero-cost entitlement marker, key and model are valid; deterministic fallback remains a non-executing draft.
+- Production D1-native parity is not yet accepted end to end. Do not infer live Telegram ingress or live NVIDIA inference from configuration or staging acceptance.
 
 ## Required GitHub configuration
 
@@ -29,7 +29,8 @@ The production workflow repeats build, tests, dependency audit and secret scan o
 - Environment secrets: `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` for a dedicated staging bot. The staging workflow installs these as Cloudflare Worker secrets after deploying the Worker; `TELEGRAM_OWNER_ID` is already a non-secret staging var.
 
 ### `cloudpilot-production`
-- Secret: `CLOUDFLARE_API_TOKEN`, production-scoped; do not reuse a broad account token.
+- Secret: `CLOUDFLARE_API_TOKEN`, production-scoped for D1 migrations.
+- Secret: `CLOUDFLARE_WORKERS_DEPLOY_TOKEN`, separately scoped to the CloudPilot production account with the exact Cloudflare API token permission **Workers Scripts Write**. Wrangler's `whoami` success proves token identity only; it does not prove that the versions-upload permission is granted.
 - Production URL: `https://cloudpilot-edge.himaneeshreddyk.workers.dev`.
 - Configure required reviewers / deployment protection rules and restrict deployment branches to `main`.
 
@@ -51,7 +52,7 @@ Any failed gate stops the workflow. No production deployment is run by push, PR 
 ## Safety invariants
 
 - Cloudflare Free / ₹0 spend ceiling remains mandatory; no paid service is provisioned by these workflows.
-- NVIDIA inference stays fail-closed: `NVIDIA_NIM_EXECUTION_ENABLED=false`, no inference binding in staging, and no free-tier verification timestamp is configured. No paid fallback is configured.
+- Production NVIDIA planning is configured with an owner-provided free-tier verification timestamp and a secret API key; this is configuration evidence, not a live inference acceptance. `NVIDIA_NIM_EXECUTION_ENABLED=false` and `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false` remain mandatory until live inference, approval, rejection, bounded execution and recovery gates pass. Staging inference remains disabled. No paid fallback is configured.
 - Production Worker, D1 database and queues are not touched by CI or staging deployment.
 - Production deploy requires typed dispatch confirmation and GitHub Environment approval.
 - A post-deploy readiness failure is a release incident; use the reviewed rollback procedure and investigate before retrying.
@@ -103,3 +104,14 @@ Do not use the previously exposed production Telegram bot token. Rotate it throu
 
 Production remains blocked until every staging and production requirement above is satisfied. NVIDIA inference remains disabled until its zero-cost entitlement is independently verified.
 
+
+
+## Production checkpoint — 10 November 2026
+
+Read-only Cloudflare inspection confirmed that the production Worker `cloudpilot-edge` has deployed versions and production bindings for D1, Queue, Telegram secrets and NVIDIA NIM. Its current configuration reports `CLOUDPILOT_PLANNER_MODE=d1-native`, `NVIDIA_NIM_PLANNING_ENABLED=true`, and both agent/NVIDIA execution flags false. The production D1 schema includes the orchestrator and approval tables. These facts do not prove the Telegram webhook is currently delivering new updates or that NVIDIA inference succeeds.
+
+GitHub production deploy run [#42766418570](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42766418570) passed CI, resource identity checks and D1 migrations (no pending migrations at that revision), then failed at Wrangler's POST to `/workers/scripts/cloudpilot-edge/versions` with `No access to the specified resource`. The API specification identifies **Workers Scripts Write** as the permission accepted by that upload endpoint. The deployment token authenticated and identified the expected account, but that does not establish that it has this write permission.
+
+The Telegram archive contains historical bot replies, but the current production D1 event ledger does not contain matching recent update IDs from those archived messages. Therefore current Telegram ingress is not accepted as live. A harmless live command and matching new D1 event/outbox record are still required. NVIDIA quota records currently show no settled inference usage; no live inference success is claimed.
+
+Migration `0012_telegram_business_message_outbox.sql` and Worker support for Telegram `business_message` updates were added on main, including persistence of the `business_connection_id` for idempotent replies. The migration and new Worker code have not yet been deployed to production.
