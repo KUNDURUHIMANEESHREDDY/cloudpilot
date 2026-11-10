@@ -155,7 +155,7 @@ async function buildSummary(db, ownerId, now) {
     "",
     "## Durable owner facts"
   ];
-  for (const row of memories.results || []) lines.push("- " + row.memory_key + ": " + String(row.memory_value).replace(/\s+/g, " ").slice(0, 700));
+  for (const row of memories.results || []) lines.push("- " + row.memory_key + ": " + safeText(row.memory_value, 700));
   lines.push("", "## Complete history counts");
   for (const row of taskStatusCounts.results || []) lines.push("- Tasks " + row.status + ": " + row.total);
   for (const row of taskEventCounts.results || []) lines.push("- Task events " + row.event_type + ": " + row.total);
@@ -163,7 +163,7 @@ async function buildSummary(db, ownerId, now) {
   for (const row of taskRunStatusCounts.results || []) lines.push("- Task runs " + row.state + ": " + row.total);
   for (const row of taskRunEventCounts.results || []) lines.push("- Task run events " + row.event_type + ": " + row.total);
   lines.push("", "## Task outcomes");
-  for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
+  for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + safeText(row.description, 350) + " (updated " + row.updated_at + ")");
   lines.push("", "## Task run outcomes (latest 100)");
   for (const row of taskRuns.results || []) lines.push("- [" + row.state + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + safeText(row.last_error, 220) : "") + "; started " + (row.started_at || "not started") + "; completed " + (row.completed_at || "not completed"));
   lines.push("", "## Task run events (latest 200)");
@@ -173,11 +173,11 @@ async function buildSummary(db, ownerId, now) {
   lines.push("", "## Per-step approval history");
   for (const row of stepApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + " step " + row.step_id + "; action hash " + row.action_hash + "; reason: " + safeText(row.decision_reason || "not decided", 200));
   lines.push("", "## Agent step results");
-  for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_text || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
+  for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent + "/" + row.step_id + " task " + row.task_id + ": " + safeText(row.result_text || row.last_error || "", 350));
   lines.push("", "## Recovery and orchestration state");
   for (const row of jobs.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + safeText(row.last_error, 250) : ""));
   lines.push("", "## Recent task events");
-  for (const row of taskEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
+  for (const row of taskEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + safeText(row.detail, 250));
   lines.push("", "## Recent orchestrator events");
   for (const row of orchestratorEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
   const fullSummary = lines.join("\n");
