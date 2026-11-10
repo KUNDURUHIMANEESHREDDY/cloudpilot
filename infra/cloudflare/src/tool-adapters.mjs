@@ -54,9 +54,12 @@ export function validateToolInput(tool, raw = {}) {
       if (raw.branch !== undefined && raw.branch !== "main") throw new Error("CloudPilot repository writes are restricted to main");
       return { path, content, message, branch: "main" };
     }
-    case "cloudflare_staging":
+    case "cloudflare_staging": {
       if (raw.environment !== "staging") throw new Error("Only the isolated staging environment can be dispatched");
-      return { environment: "staging" };
+      const operation = raw.operation === undefined ? "deploy" : raw.operation;
+      if (!["deploy", "verify"].includes(operation)) throw new Error("Staging operation must be deploy or verify");
+      return { environment: "staging", operation };
+    }
     case "telegram_notify": {
       const message = boundedText(raw.message, "Telegram message", 1, 1000);
       rejectCredentialText(message);
@@ -71,6 +74,12 @@ export async function hashToolAction(action) {
   const bytes = new TextEncoder().encode(JSON.stringify(action));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function isSideEffectStep(step) {
+  return step?.tool === "repository_write"
+    || step?.tool === "telegram_notify"
+    || (step?.tool === "cloudflare_staging" && (step?.tool_input?.operation || "deploy") === "deploy");
 }
 
 export function buildToolAction(step) {
@@ -209,7 +218,24 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body);
     return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit?.sha || null, html_url: result.content?.html_url || null }) };
   }
-  if (tool === "cloudflare_staging") {
+  if (tool === "cloudflare_staging" && input.operation === "verify") {
+    const rawBase = typeof env.CLOUDPILOT_STAGING_BASE_URL === "string" ? env.CLOUDPILOT_STAGING_BASE_URL.trim() : "";
+    let base;
+    try { base = new URL(rawBase); } catch { throw new Error("Staging verification URL is not configured"); }
+    if (base.protocol !== "https:" || !/\\.workers\\.dev$/.test(base.hostname) || base.username || base.password || base.search || base.hash) {
+      throw new Error("Staging verification is restricted to an HTTPS workers.dev hostname");
+    }
+    const healthResponse = await fetch(new URL("/health", base), { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10000) });
+    const readyResponse = await fetch(new URL("/ready", base), { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10000) });
+    if (!healthResponse.ok || !readyResponse.ok) throw new Error("Staging health or readiness endpoint returned a non-success status");
+    const health = await healthResponse.json().catch(() => null);
+    const ready = await readyResponse.json().catch(() => null);
+    if (health?.ok !== true || health?.service !== "cloudpilot-edge" || ready?.ok !== true || ready?.ready !== true || ready?.planner !== "d1-native" || ready?.inference !== "disabled") {
+      throw new Error("Staging verification failed its service, D1-native readiness, or inference-lock assertions");
+    }
+    return { tool, status: "completed", output: JSON.stringify({ environment: "staging", health: "ok", ready: true, planner: "d1-native", inference: "disabled", base: base.origin }) };
+  }
+  if (tool === "cloudflare_staging" && input.operation === "deploy") {
     const taskId = boundedText(context.taskId, "Task ID", 1, 120);
     const stepId = boundedText(context.stepId, "Step ID", 1, 80);
     const approvalId = boundedText(context.approvalId, "Step approval ID", 1, 80);
