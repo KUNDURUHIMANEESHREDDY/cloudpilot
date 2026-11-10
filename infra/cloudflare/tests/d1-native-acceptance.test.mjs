@@ -5,7 +5,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
-import { finalizeD1NativeCompletedJobs } from "../src/d1-agent-dispatch.mjs";
+import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "../src/d1-agent-dispatch.mjs";
+import { buildToolAction, hashToolAction } from "../src/tool-adapters.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
@@ -577,4 +578,214 @@ test("evidence-backed finalizer refuses a succeeded step without accepted evalua
     assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get("tg-finalize-missing-evidence").status,"approved");
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get("tg-finalize-missing-evidence").status,"blocked");
   } finally { close(); }
+});
+
+async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = false } = {}) {
+  const now = new Date().toISOString();
+  const expiredAt = "2026-11-01T00:00:00.000Z";
+  const step = {
+    id: "step-1",
+    agent: "builder",
+    tool: "repository_write",
+    description: "Write a reviewed staging test fixture",
+    acceptance_criteria: "The approved source file is committed exactly once",
+    risk: "high",
+    depends_on: [],
+    tool_input: {
+      path: "packages/ambiguous-outcome-fixture.ts",
+      content: "export const ambiguousOutcomeFixture = true;",
+      message: "Add ambiguous outcome fixture",
+      branch: "main",
+      expected_sha: null,
+    },
+  };
+  const plan = {
+    version: 2,
+    title: "Approved side-effect recovery fixture",
+    objective: "Verify an ambiguous side effect is never replayed",
+    steps: [step],
+  };
+  const action = buildToolAction(step);
+  const actionJson = JSON.stringify(action);
+  const actionHash = await hashToolAction(action);
+  sqlite.prepare("INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,'telegram',?,?,?,'awaiting_provider',?,?)")
+    .run(taskId, "dispatch-" + taskId, OWNER, plan.objective, now, now);
+  sqlite.prepare("INSERT INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at,decided_at) VALUES (?,?,?,'approved',?,?,?)")
+    .run("approval-" + taskId, taskId, OWNER, now, "2099-01-01T00:00:00.000Z", now);
+  sqlite.prepare("INSERT INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at,started_at) VALUES (?,?, 'awaiting_provider',0,3,?,?,?)")
+    .run("run-" + taskId, taskId, now, now, now);
+  sqlite.prepare("INSERT INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,2,'nvidia-nim','stepfun-ai/step-5-preview','approved',?,?,?)")
+    .run("plan-" + taskId, taskId, JSON.stringify(plan), now, now);
+  sqlite.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?)")
+    .run("job-" + taskId, taskId, now, now, now);
+  sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,? ,?,'retry',0,?,?,?)")
+    .run(taskId + ":step-1", taskId, step.id, step.agent, step.tool, JSON.stringify({ description: step.description, acceptance_criteria: step.acceptance_criteria, risk: step.risk, depends_on: [], tool_input: step.tool_input }), now, now);
+  sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,? ,?,?, ?,?,?)")
+    .run("step-approval-" + taskId, taskId, step.id, OWNER, expiredLease ? "consumed" : "approved", actionHash, actionJson, now, "2099-01-01T00:00:00.000Z");
+  sqlite.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,1,?,?)")
+    .run(OWNER, OWNER, now);
+  if (expiredLease) {
+    sqlite.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token='expired-job-lease',lease_until=? WHERE task_id=?")
+      .run(expiredAt, taskId);
+    sqlite.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token='expired-step-lease',lease_until=? WHERE task_id=?")
+      .run(expiredAt, taskId);
+  }
+  return { step, actionHash };
+}
+
+function controlledInferenceEnv(DB) {
+  return {
+    ...makeEnv(DB),
+    CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_API_KEY: "controlled-test-key",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_TIMEOUT_MS: "1000",
+    CLOUDPILOT_GITHUB_TOKEN: "controlled-test-github-token",
+  };
+}
+
+test("ambiguous approved side-effect outcomes are never replayed by duplicate or later scheduler runs", async () => {
+  const { DB, sqlite, close } = createD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const taskId = "tg-ambiguous-side-effect";
+    await seedApprovedDispatchFixture(sqlite, taskId);
+    const env = controlledInferenceEnv(DB);
+    let inferenceCalls = 0;
+    let prewriteChecks = 0;
+    let writeAttempts = 0;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url.startsWith("https://integrate.api.nvidia.com/")) {
+        inferenceCalls++;
+        return new Response(JSON.stringify({
+          model: "stepfun-ai/step-5-preview",
+          choices: [{ message: { content: "Preflight accepted for the already approved action." } }],
+          usage: { prompt_tokens: 4, completion_tokens: 3 },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "GET") {
+        prewriteChecks++;
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "PUT") {
+        writeAttempts++;
+        throw new TypeError("connection reset after GitHub may have accepted the write");
+      }
+      throw new Error("Unexpected outbound request in controlled inference test");
+    };
+
+    const now = new Date().toISOString();
+    await Promise.all([
+      processD1NativeApprovedJobs(env, Date.now(), now),
+      processD1NativeApprovedJobs(env, Date.now(), now),
+    ]);
+    assert.equal(inferenceCalls, 1, "concurrent scheduler invocations must produce one provider preflight");
+    assert.equal(prewriteChecks, 1, "the approved adapter action must be checked once");
+    assert.equal(writeAttempts, 1, "the ambiguous write must be attempted once");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE task_id=?").get(taskId).status, "consumed");
+    assert.equal(sqlite.prepare("SELECT status,attempt_count FROM orchestrator_step_runs WHERE task_id=?").get(taskId).status, "needs_review");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "blocked");
+
+    await processD1NativeApprovedJobs(env, Date.now(), new Date(Date.now() + 1000).toISOString());
+    assert.equal(inferenceCalls, 1, "a later scheduler retry must not repeat an ambiguous provider request");
+    assert.equal(writeAttempts, 1, "a later scheduler retry must not repeat the possibly completed side effect");
+    assert.equal(sqlite.prepare("SELECT attempt_count FROM orchestrator_step_runs WHERE task_id=?").get(taskId).attempt_count, 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.agent_blocked'").get(taskId).total, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("expired orchestrator and step leases move in-flight work to review without replay", async () => {
+  const { DB, sqlite, close } = createD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const taskId = "tg-expired-agent-lease";
+    await seedApprovedDispatchFixture(sqlite, taskId, { expiredLease: true });
+    const env = controlledInferenceEnv(DB);
+    let outboundCalls = 0;
+    globalThis.fetch = async () => {
+      outboundCalls++;
+      throw new Error("No inference or tool request is expected after an expired lease");
+    };
+
+    const result = await processD1NativeApprovedJobs(env, Date.now(), new Date().toISOString());
+    assert.deepEqual(result, { dispatched: 0 });
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=?").get(taskId).status, "needs_review");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "blocked");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE task_id=?").get(taskId).status, "consumed");
+    assert.equal(outboundCalls, 0, "expired leases must never trigger inference or a tool adapter");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("controlled inference executes the exact owner-approved agent action and finalizes accepted evidence", async () => {
+  const { DB, sqlite, close } = createD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const taskId = "tg-controlled-approved-execution";
+    await seedApprovedDispatchFixture(sqlite, taskId);
+    const env = controlledInferenceEnv(DB);
+    let inferenceCalls = 0;
+    let prewriteChecks = 0;
+    let writeCompletions = 0;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url.startsWith("https://integrate.api.nvidia.com/")) {
+        inferenceCalls++;
+        return new Response(JSON.stringify({
+          model: "stepfun-ai/step-5-preview",
+          choices: [{ message: { content: "Provider preflight accepted for the owner-approved action." } }],
+          usage: { prompt_tokens: 4, completion_tokens: 3 },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "GET") {
+        prewriteChecks++;
+        return new Response("Not Found", { status: 404 });
+      }
+      if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "PUT") {
+        writeCompletions++;
+        return new Response(JSON.stringify({
+          commit: { sha: "a".repeat(40) },
+          content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/ambiguous-outcome-fixture.ts" },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      throw new Error("Unexpected outbound request in controlled inference test");
+    };
+
+    const now = new Date().toISOString();
+    const dispatch = await processD1NativeApprovedJobs(env, Date.now(), now);
+    assert.deepEqual(dispatch, { dispatched: 1 });
+    assert.equal(inferenceCalls, 1);
+    assert.equal(prewriteChecks, 1);
+    assert.equal(writeCompletions, 1);
+    const step = sqlite.prepare("SELECT status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=?").get(taskId);
+    assert.equal(step.status, "succeeded");
+    assert.equal(step.attempt_count, 1);
+    assert.match(step.result_text, /repository_write/);
+    assert.deepEqual(JSON.parse(step.evaluation_json), {
+      decision: "accepted",
+      accepted: true,
+      rationale: "The exact owner-approved tool action completed and returned a verifiable adapter response.",
+      evidence_required: [],
+    });
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE task_id=?").get(taskId).status, "consumed");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "running");
+
+    const finalized = await finalizeD1NativeCompletedJobs({ DB, TELEGRAM_OWNER_ID: OWNER }, new Date(Date.now() + 1000).toISOString());
+    assert.deepEqual(finalized, { finalized: 1 });
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "succeeded");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "completed");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "linked");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
 });
