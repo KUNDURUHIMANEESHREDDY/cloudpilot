@@ -54,6 +54,14 @@ async function ensureStepApproval(env, job, step, ownerId, now) {
     ]);
     return { pending: true };
   }
+  if (approval.expires_at <= now && (approval.status === "pending" || approval.status === "approved")) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE orchestrator_step_approvals SET status='expired' WHERE id=? AND owner_id=? AND status IN ('pending','approved') AND expires_at<=?").bind(approval.id,ownerId,now),
+      env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Step approval expired before execution; no tool was invoked',updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(now,job.task_id,step.id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Step approval expired before execution',updated_at=? WHERE id=?").bind(now,job.id),
+    ]);
+    return { pending: true };
+  }
   if (approval.status === "pending") {
     await env.DB.batch([
       env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Waiting for separate owner approval of the exact step action',updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(now,job.task_id,step.id),
@@ -148,7 +156,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry') AND attempt_count<5 AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id,job.task_id,ownerId,job.task_id).run();
       if(Number(stepClaim?.meta?.changes||0)!==1)throw new Error("Agent step was concurrently claimed");
       if (approvedAction) {
-        const consumed = await env.DB.prepare("UPDATE orchestrator_step_approvals SET status='consumed',consumed_at=? WHERE id=? AND status='approved' AND action_hash=?").bind(now,approvedAction.id,approvedAction.action_hash).run();
+        const consumed = await env.DB.prepare("UPDATE orchestrator_step_approvals SET status='consumed',consumed_at=? WHERE id=? AND owner_id=? AND status='approved' AND action_hash=? AND expires_at>?").bind(now,approvedAction.id,ownerId,approvedAction.action_hash,now).run();
         if (Number(consumed?.meta?.changes || 0) !== 1) {
           await env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Owner approval could not be consumed atomically; no tool was invoked',updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(now,job.task_id,pending.step_id,stepLease).run();
           throw new Error("Owner step approval was concurrently changed; tool invocation withheld");
