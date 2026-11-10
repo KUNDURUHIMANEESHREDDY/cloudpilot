@@ -118,9 +118,10 @@ async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now
  return {ok:true,taskId:approval.task_id};
 }
 async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPrefix,reason,now){
- const approval=await env.DB.prepare("SELECT id,task_id,step_id,status,action_hash,expires_at FROM orchestrator_step_approvals WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
+ const approval=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.expires_at,s.status AS step_status FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
  if(!approval)return {ok:false,message:"Step approval not found for this owner."};
  if(approval.status!=="pending")return {ok:false,message:"Step approval already "+approval.status+"; no state was changed."};
+ if(approval.step_status!=="needs_review")return {ok:false,message:"The step is not waiting for review; no approval state was changed."};
  if(approval.expires_at<=now)return {ok:false,message:"Step approval expired; submit a new task for a fresh review."};
  if(!/^[0-9a-f]{16,64}$/i.test(hashPrefix)||!approval.action_hash.toLowerCase().startsWith(hashPrefix.toLowerCase()))return {ok:false,message:"Action hash does not match. Inspect /step-approval "+approvalId+" and retry with its exact hash prefix."};
  const approved=decision==="approved";
@@ -245,23 +246,23 @@ export async function makeReply(update,env){
   const result=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.expires_at,s.agent,s.tool,s.input_json,t.description FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN tasks t ON t.id=a.task_id WHERE a.owner_id=? AND a.status IN ('pending','approved') ORDER BY a.created_at LIMIT 10").bind(String(env.TELEGRAM_OWNER_ID)).all();
   const rows=result?.results||[];
   if(!rows.length)return "No pending or approved step actions.";
-  return "CloudPilot per-step approvals\\n\\n"+rows.map((a,i)=>(i+1)+". "+a.status.toUpperCase()+"\\nApproval: "+a.id+"\\nTask: "+a.task_id+"\\nStep: "+a.step_id+" ("+a.agent+")\\nTool: "+a.tool+"\\nAction hash: "+a.action_hash+"\\nExpires: "+a.expires_at+"\\nInspect: /step-approval "+a.id).join("\\n\\n");
+  return "CloudPilot per-step approvals\n\n"+rows.map((a,i)=>(i+1)+". "+a.status.toUpperCase()+"\nApproval: "+a.id+"\nTask: "+a.task_id+"\nStep: "+a.step_id+" ("+a.agent+")\nTool: "+a.tool+"\nAction hash: "+a.action_hash+"\nExpires: "+a.expires_at+"\nInspect: /step-approval "+a.id).join("\n\n");
  }
  if(command==="/step-approval"&&isD1NativePlanner(env)){
-  const approvalId=text.split(/\\s+/)[1]||"";
+  const approvalId=text.split(/\s+/)[1]||"";
   if(!UUID.test(approvalId))return "Usage: /step-approval <approval-id>";
   const approval=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.action_json,a.expires_at,a.decision_reason,s.agent,s.tool,s.status AS step_status,t.description AS task_description FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN tasks t ON t.id=a.task_id WHERE a.id=? AND a.owner_id=?").bind(approvalId,String(env.TELEGRAM_OWNER_ID)).first();
   if(!approval)return "Step approval not found for this owner.";
-  const detail="CloudPilot step approval\\nStatus: "+approval.status+"\\nApproval: "+approval.id+"\\nTask: "+approval.task_id+"\\nTask objective: "+approval.task_description.slice(0,300)+"\\nStep: "+approval.step_id+" ("+approval.agent+")\\nStep status: "+approval.step_status+"\\nTool: "+approval.tool+"\\nAction SHA-256: "+approval.action_hash+"\\nExpires: "+approval.expires_at+"\\nExact immutable action:\\n"+approval.action_json;
-  return detail.length<=3900?detail:detail.slice(0,3800)+"\\n[Truncated; approval remains bound to the full stored action hash.]";
+  const detail="CloudPilot step approval\nStatus: "+approval.status+"\nApproval: "+approval.id+"\nTask: "+approval.task_id+"\nTask objective: "+approval.task_description.slice(0,300)+"\nStep: "+approval.step_id+" ("+approval.agent+")\nStep status: "+approval.step_status+"\nTool: "+approval.tool+"\nAction SHA-256: "+approval.action_hash+"\nExpires: "+approval.expires_at+"\nExact immutable action:\n"+approval.action_json;
+  return detail.length<=3900?detail:detail.slice(0,3800)+"\n[Truncated; approval remains bound to the full stored action hash.]";
  }
  if((command==="/approve-step"||command==="/reject-step")&&isD1NativePlanner(env)){
-  const parts=text.split(/\\s+/),approvalId=parts[1]||"",hashPrefix=parts[2]||"",reason=parts.slice(3).join(" ").trim();
+  const parts=text.split(/\s+/),approvalId=parts[1]||"",hashPrefix=parts[2]||"",reason=parts.slice(3).join(" ").trim();
   if(!UUID.test(approvalId)||! /^[0-9a-f]{16,64}$/i.test(hashPrefix)||!reason||reason.length>500)return "Usage: "+command+" <approval-id> <hash-prefix> <reason>";
   const decision=command==="/approve-step"?"approved":"rejected",now=new Date().toISOString();
   const result=await decideD1NativeStepApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,hashPrefix,reason,now);
   if(!result.ok)return result.message;
-  return "Step "+decision+"\\nTask: "+result.taskId+"\\nStep: "+result.stepId+"\\nApproval: "+approvalId+"\\nAction hash: "+result.actionHash+"\\n"+(decision==="approved"?"The exact approved action is queued for the next 15-minute dispatcher cycle. The approval is single-use.":"The step and remaining task execution are cancelled.");
+  return "Step "+decision+"\nTask: "+result.taskId+"\nStep: "+result.stepId+"\nApproval: "+approvalId+"\nAction hash: "+result.actionHash+"\n"+(decision==="approved"?"The exact approved action is queued for the next 15-minute dispatcher cycle. The approval is single-use.":"The step and remaining task execution are cancelled.");
  }
  if((command==="/approve"||command==="/reject")&&isD1NativePlanner(env)){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
