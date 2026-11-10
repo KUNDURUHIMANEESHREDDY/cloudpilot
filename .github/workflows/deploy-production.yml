@@ -53,7 +53,7 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
 
-      - name: Enforce production-only, NVIDIA planning and execution release configuration
+      - name: Enforce production-only, NVIDIA planning and locked execution release configuration
         run: |
           $config = Get-Content "infra/cloudflare/wrangler.toml" -Raw
           foreach ($required in @(
@@ -63,8 +63,8 @@ jobs:
             'CLOUDPILOT_ENV\s*=\s*"production"',
             'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"',
             'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"',
-            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"',
-            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"'
+            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"'
           )) {
             if ($config -notmatch $required) { throw "Production safety gate failed: $required" }
           }
