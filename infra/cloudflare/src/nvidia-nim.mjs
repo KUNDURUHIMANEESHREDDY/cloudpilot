@@ -149,8 +149,9 @@ async function settleReservation(db, provider, reservation, actualTokens, now = 
 
 /**
  * Cloudflare Workers-native NVIDIA NIM adapter.
- * No automatic retry and no provider fallback: a failed/ambiguous request
- * remains charged against the reservation to prevent duplicate paid dispatch.
+ * Retries only explicit HTTP 429 rejections and fails over only between the
+ * allowlisted free NIM models on explicit model/endpoint rejection. Ambiguous
+ * requests retain their reservation and are never replayed.
  */
 export async function completeNvidiaNim(env, request, options = {}) {
   const now = options.now ?? Date.now();
