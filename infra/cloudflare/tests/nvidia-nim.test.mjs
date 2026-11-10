@@ -85,9 +85,9 @@ test("reports ready only when entitlement, zero-cost terms, configuration, flags
   assert.equal(readiness.billing_reconciled, true);
 });
 
-test("enforces finite daily limits and per-request safety bounds", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 10000);
+test("does not impose daily request or token ceilings and retains per-request safety bounds", () => {
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, Number.MAX_SAFE_INTEGER);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
