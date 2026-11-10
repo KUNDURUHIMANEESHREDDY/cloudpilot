@@ -133,7 +133,7 @@ Keep required reviewers and the `main`-only deployment branch rule on this envir
 ### One-time Mem0 setup
 
 1. Create/verify a Mem0 Platform free account and check the exact current monthly add/retrieval allowance.
-2. Add the API key as a Worker secret named MEM0_API_KEY in the staging environment first; never add it to wrangler.toml, GitHub source, logs or Telegram.
+2. Add the API key as a Worker secret named MEM0_API_KEY in the staging environment first (for example, run pnpm exec wrangler secret put MEM0_API_KEY --config infra/cloudflare/wrangler.staging.toml and paste it only into Wrangler's hidden prompt); never add it to wrangler.toml, GitHub source, logs or Telegram.
 3. Verify MEM0_MONTHLY_ADDITION_LIMIT, MEM0_MONTHLY_RETRIEVAL_LIMIT and MEM0_COMPACTION_THRESHOLD_PERCENT against the account's actual plan. The committed defaults are 10000, 1000 and 70 respectively.
 4. Confirm usage-based billing and paid upgrades are disabled in the Mem0 account. The Worker itself never enables billing or upgrades.
 5. Run /memory-status, /remember, /memory, and the staging compaction acceptance test. Production remains untouched until staging passes.
