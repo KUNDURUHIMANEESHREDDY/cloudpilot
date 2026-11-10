@@ -6,7 +6,7 @@ const OWNER_ID = "123456";
 const BOT_TOKEN = "test-bot-token";
 const WEBHOOK_SECRET = "test-webhook-secret";
 
-function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount = 4 } = {}) {
+function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount = 4, outboxColumnCount = 1 } = {}) {
   const statements = [];
   const db = {
     prepare(sql) {
@@ -33,6 +33,7 @@ function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount =
         },
         async first() {
           statements.push(entry);
+          if (sql.includes("pragma_table_info('telegram_reply_outbox')")) return { total: outboxColumnCount };
           if (sql.includes("pragma_table_info('tasks')")) return { total: taskColumnCount };
           if (sql.includes("sqlite_master")) return { total: tableCount };
           if (sql.includes("SELECT COUNT(*) AS total, MAX(received_at)")) {
@@ -41,7 +42,7 @@ function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount =
           if (sql.includes("SELECT scheduled_at")) {
             return { scheduled_at: "2026-11-09T05:45:29.175Z" };
           }
-          if (sql.includes("SELECT chat_id,thread_id,reply_text,status")) {
+          if (sql.includes("SELECT chat_id,thread_id,reply_text,status,business_connection_id")) {
             const inserted = statements.findLast((item) =>
               item.sql.includes("INSERT OR IGNORE INTO telegram_reply_outbox"));
             if (!inserted) return null;
@@ -50,6 +51,7 @@ function createDb({ tableCount = 11, outboxStatus = "pending", taskColumnCount =
               thread_id: inserted.values[2],
               reply_text: inserted.values[3],
               status: outboxStatus,
+              business_connection_id: inserted.values[5] ?? null,
             };
           }
           return null;
@@ -166,6 +168,13 @@ test("D1-native readiness requires the complete local schema and configured bind
       configuredEnv(missingBridgeColumns.db, { CLOUDPILOT_PLANNER_MODE: "d1-native" }),
     );
     assert.equal(columnsNotReady.status, 503);
+
+    const missingBusinessOutboxColumn = createDb({ tableCount: 15, outboxColumnCount: 0 });
+    const outboxNotReady = await worker.fetch(
+      new Request("https://cloudpilot.test/ready"),
+      configuredEnv(missingBusinessOutboxColumn.db, { CLOUDPILOT_PLANNER_MODE: "d1-native" }),
+    );
+    assert.equal(outboxNotReady.status, 503);
 
     const missingTelegramSecret = await worker.fetch(
       new Request("https://cloudpilot.test/ready"),
