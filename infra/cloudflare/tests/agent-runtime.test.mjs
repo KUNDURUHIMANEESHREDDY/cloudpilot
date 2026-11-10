@@ -41,8 +41,14 @@ test("tool=none agent fails closed when execution gate is disabled", async () =>
 
 test("data_analysis adapter is deterministic, bounded and read-only", async () => {
   const originalFetch = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => { calls++; throw new Error("unexpected external request"); };
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Evidence summary: one prior result." } }],
+      usage: { prompt_tokens: 20, completion_tokens: 8 },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
   const env = {
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
@@ -50,9 +56,17 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
     NVIDIA_NIM_API_KEY: "test-key",
     NVIDIA_NIM_MODEL: "test-model",
     DB: {
-      prepare() {
+      prepare(sql) {
         return {
-          bind() { return { async first() { return { quota_date: "2026-11-10" }; } }; },
+          bind() {
+            return {
+              async first() {
+                return sql.includes("INSERT INTO inference_quota_daily")
+                  ? { quota_date: "2026-11-10" }
+                  : { requests_used: 1, tokens_used: 28 };
+              },
+            };
+          },
         };
       },
     },
@@ -65,10 +79,16 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
       objective: "Summarize evidence",
       priorResults: [{ step_id: "step-1", result_text: "Verified test output" }],
     });
-    // The provider request is intentionally unavailable in this unit test;
-    // adapter execution is exercised through the prompt payload in the companion test below.
-    assert.equal(result.status, "blocked");
-    assert.equal(calls, 1);
+    assert.equal(result.status, "completed");
+    const userMessage = requestBody.messages.find((message) => message.role === "user").content;
+    const input = JSON.parse(userMessage);
+    assert.equal(input.read_only_adapter_result.tool, "data_analysis");
+    assert.equal(input.read_only_adapter_result.status, "completed");
+    const evidence = JSON.parse(input.read_only_adapter_result.output);
+    assert.equal(evidence.evidence_items, 1);
+    assert.equal(evidence.non_empty_results, 1);
+    assert.deepEqual(evidence.completed_step_ids, ["step-1"]);
+    assert.match(evidence.limitation, /no external data source was accessed/);
   } finally {
     globalThis.fetch = originalFetch;
   }
