@@ -35,12 +35,13 @@ test("dispatcher query is scoped to the configured owner and executable task lif
       };
     },
   };
-  const result = await processD1NativeApprovedJobs(env, Date.now(), new Date().toISOString());
+  const now = new Date().toISOString();
+  const result = await processD1NativeApprovedJobs(env, Date.now(), now);
   assert.deepEqual(result, { dispatched: 0 });
   assert.match(query, /a\.status='approved' AND a\.owner_id=\?/);
   assert.match(query, /p\.status='approved'/);
   assert.match(query, /t\.status IN \('awaiting_provider','running'\)/);
-  assert.deepEqual(bindings, ["owner-123", new Date().toISOString()]);
+  assert.deepEqual(bindings, ["owner-123", now]);
 });
 
 test("dispatcher performs no D1 reads while execution flags are disabled", async () => {
