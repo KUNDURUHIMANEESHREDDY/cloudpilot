@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildToolAction, executeToolAdapter, hashToolAction, validateToolInput } from "../src/tool-adapters.mjs";
+
+const env = {
+  CLOUDPILOT_GITHUB_TOKEN: "test-token",
+  CLOUDPILOT_GITHUB_REPOSITORY: "KUNDURUHIMANEESHREDDY/cloudpilot",
+  TELEGRAM_BOT_TOKEN: "test-telegram-token",
+  TELEGRAM_OWNER_ID: "8593447241",
+};
+
+test("tool input validation restricts repository paths and deployment targets", () => {
+  assert.deepEqual(validateToolInput("repository_read", { path: "packages/agents/src/workforce.ts" }), { path: "packages/agents/src/workforce.ts" });
+  assert.throws(() => validateToolInput("repository_read", { path: "../../.env" }), /approved source-file scope/);
+  assert.throws(() => validateToolInput("repository_read", { path: "infra/cloudflare/wrangler.toml" }), /approved source-file scope/);
+  assert.throws(() => validateToolInput("repository_write", { path: "packages/a.ts", content: "x", message: "change", branch: "production" }), /restricted to main/);
+  assert.throws(() => validateToolInput("cloudflare_staging", { environment: "production" }), /Only the isolated staging/);
+});
+
+test("approval action hashes are deterministic and bind tool plus exact input", async () => {
+  const step = { tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a" } };
+  const action = buildToolAction(step);
+  assert.equal(action.version, 1);
+  assert.equal(action.tool, "repository_write");
+  assert.equal(await hashToolAction(action), await hashToolAction(action));
+  assert.notEqual(
+    await hashToolAction(action),
+    await hashToolAction({ ...action, input: { ...action.input, content: "export const a=2;" } }),
+  );
+});
+
+test("web research uses only the fixed public Wikimedia search endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested;
+  globalThis.fetch = async (url) => {
+    requested = String(url);
+    return new Response(JSON.stringify({ pages: [{ title: "Cloud computing", excerpt: "A cloud computing model" }] }), { status: 200 });
+  };
+  try {
+    const result = await executeToolAdapter({}, "web_research", { query: "cloud computing" });
+    assert.match(requested, /^https:\/\/en\.wikipedia\.org\/w\/rest\.php\/v1\/search\/page\?/);
+    const parsed = JSON.parse(result.output);
+    assert.equal(parsed.source, "Wikimedia public search");
+    assert.equal(parsed.results[0].title, "Cloud computing");
+    assert.equal(parsed.results[0].url, "https://en.wikipedia.org/wiki/Cloud_computing");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("repository read is scoped to the private CloudPilot repository and returns decoded UTF-8", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl, headers;
+  globalThis.fetch = async (url, options) => {
+    requestUrl = String(url); headers = options.headers;
+    return new Response(JSON.stringify({
+      type: "file", encoding: "base64", sha: "blob-sha",
+      content: btoa(unescape(encodeURIComponent("export const value = '✓';"))),
+    }), { status: 200 });
+  };
+  try {
+    const result = await executeToolAdapter(env, "repository_read", { path: "packages/example.ts" });
+    assert.match(requestUrl, /api\.github\.com\/repos\/KUNDURUHIMANEESHREDDY\/cloudpilot\/contents\/packages\/example\.ts\?ref=main$/);
+    assert.equal(headers.authorization, "Bearer test-token");
+    const output = JSON.parse(result.output);
+    assert.match(output.content, /✓/);
+    assert.equal(output.sha, "blob-sha");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("repository write performs a SHA preflight and writes only the approved main-branch action", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    if (options.method === "GET") return new Response("not found", { status: 404 });
+    return new Response(JSON.stringify({ content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/new.ts" }, commit: { sha: "commit-sha" } }), { status: 201 });
+  };
+  try {
+    const result = await executeToolAdapter(env, "repository_write", {
+      path: "packages/new.ts", content: "export const x = 1;", message: "Add example", branch: "main",
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].options.method, "GET");
+    assert.equal(calls[1].options.method, "PUT");
+    const body = JSON.parse(calls[1].options.body);
+    assert.equal(body.branch, "main");
+    assert.equal(decodeURIComponent(escape(atob(body.content))), "export const x = 1;");
+    assert.match(body.message, /^\[CloudPilot approved\]/);
+    assert.equal(JSON.parse(result.output).commit, "commit-sha");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("staging adapter dispatches only the approved staging workflow to main", async () => {
+  const originalFetch = globalThis.fetch;
+  let call;
+  globalThis.fetch = async (url, options) => {
+    call = { url: String(url), options };
+    return new Response(null, { status: 204 });
+  };
+  try {
+    const result = await executeToolAdapter(env, "cloudflare_staging", { environment: "staging" }, {
+      taskId: "tg-123", stepId: "step-2", approvalId: "approval-123", actionHash: "a".repeat(64),
+    });
+    assert.match(call.url, /actions\/workflows\/deploy-staging\.yml\/dispatches$/);
+    assert.equal(call.options.method, "POST");
+    const body = JSON.parse(call.options.body);
+    assert.equal(body.ref, "main");
+    assert.equal(body.inputs.environment, undefined);
+    assert.equal(body.inputs.approval_id, "approval-123");
+    assert.equal(JSON.parse(result.output).dispatch, "accepted");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Telegram adapter can notify only the configured owner", async () => {
+  const originalFetch = globalThis.fetch;
+  let payload;
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /^https:\/\/api\.telegram\.org\/bottest-telegram-token\/sendMessage$/);
+    payload = JSON.parse(options.body);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 });
+  };
+  try {
+    const result = await executeToolAdapter(env, "telegram_notify", { message: "Approval required" });
+    assert.equal(payload.chat_id, "8593447241");
+    assert.equal(payload.text, "Approval required");
+    assert.equal(JSON.parse(result.output).delivered_to_owner, true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("private repository tools fail closed when their token is absent", async () => {
+  await assert.rejects(
+    executeToolAdapter({}, "repository_read", { path: "README.md" }),
+    /GitHub token is not configured/,
+  );
+});
