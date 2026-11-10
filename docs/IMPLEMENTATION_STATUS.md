@@ -152,3 +152,15 @@ Remaining blockers: `CLOUDPILOT_GITHUB_TOKEN` is absent from the `cloudpilot-sta
 - Cloudflare API specification confirms the Worker Versions upload endpoint requires **Workers Scripts Write** (or an accepted broader Workers Admin/Editor permission). The token's Wrangler identity check passed, but upload failed with `No access to the specified resource`; the exact permission assignment for `CLOUDFLARE_WORKERS_DEPLOY_TOKEN` remains to be corrected and then verified by the new upload preflight.
 
 Production remains locked. Do not run the new production release until its CI, Worker upload preflight, environment protection and owner deployment authorization all pass.
+
+
+## Memory/database completion slice (source committed; not deployed)
+
+- Added additive D1 migration 0013_memory_lifecycle.sql: monthly Mem0 usage counters, owner compaction state, immutable summary archives and a retryable memory-sync outbox.
+- Added infra/cloudflare/src/memory-lifecycle.mjs: Mem0 V3 scoped search/add adapter, local quota accounting, 70% threshold detection, deterministic D1 operational compaction, generation-scoped retrieval, D1 fallback and bounded outbox retry/dead-letter handling.
+- Integrated /remember with the D1-first sync outbox, Cloudflare Queue memory.sync dispatch, Mem0 retrieval during D1-native planning, 15-minute Cron quota checks/retries, and /memory-status Telegram diagnostics.
+- Added default quota variables (10,000 additions/month, 1,000 retrievals/month, 70% compaction trigger) to production and staging Wrangler configs. The API key remains an out-of-band MEM0_API_KEY Worker secret; no secret value was added to source.
+- Added migration/compaction tests and included the new tables in readiness and isolated D1 restore-drill inventories.
+- Compaction writes the immutable D1 archive before replacing the active summary, advances the Mem0 generation, and pauses Mem0 calls for the rest of the month. It never deletes D1 execution history. Mem0 old generations are no longer queried; remote deletion is intentionally not automatic because Mem0 deletion is asynchronous.
+- The summary is deterministic and based on persisted D1 memories, tasks, task events, orchestrator events, agent-step results and recovery records. It does not consume model inference quota.
+- Not yet verified: local/hosted tests on this exact main head, staging migration 0013, staging Worker deployment, Mem0 API key configuration, live Mem0 add/search, threshold compaction under live usage, or production rollout. Do not mark this capability runtime-verified until those gates pass.
