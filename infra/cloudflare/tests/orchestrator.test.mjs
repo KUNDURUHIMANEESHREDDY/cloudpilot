@@ -21,7 +21,7 @@ test("does not call inference when explicit model flags are absent", async () =>
     const plan = await createOrchestratorPlan({
       NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test",
-      NVIDIA_NIM_MODEL: "test-model",
+      NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
     }, {}, "Analyze this project");
     assert.equal(plan.mode, "deterministic_fallback");
     assert.equal(calls, 0);
@@ -40,7 +40,7 @@ test("does not call inference when free entitlement is not verified", async () =
       NVIDIA_NIM_MODEL: "test-model",
     }, {}, "Analyze this project");
     assert.equal(plan.mode, "deterministic_fallback");
-    assert.match(plan.execution.reason, /owner-confirmed production entitlement is not current/);
+    assert.match(plan.execution.reason, /NVIDIA Developer Program access verification is not current/);
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -48,7 +48,7 @@ test("does not call inference when free entitlement is not verified", async () =
 test("exposes bounded agent and tool routing policy with approval required", () => {
   assert.equal(ORCHESTRATOR_POLICY.maxSteps, 8);
   assert.equal(ORCHESTRATOR_POLICY.executionRequiresApproval, true);
-  assert.equal(ORCHESTRATOR_POLICY.modelPlanningRequiresVerifiedFreeEntitlement, true);
+  assert.equal(ORCHESTRATOR_POLICY.modelPlanningRequiresVerifiedDeveloperAccess, true);
   assert.ok(ORCHESTRATOR_POLICY.allowedAgents.includes("verifier"));
   assert.ok(!ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));
   assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_read"));
