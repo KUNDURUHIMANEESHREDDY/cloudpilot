@@ -82,7 +82,7 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
     assert.equal(result.status, "completed");
     const userMessage = requestBody.messages.find((message) => message.role === "user").content;
     const input = JSON.parse(userMessage);
-    assert.equal(input.read_only_adapter_result.tool, "data_analysis");
+    assert.equal(input.adapter_result.tool, "data_analysis");
     assert.equal(input.read_only_adapter_result.status, "completed");
     const evidence = JSON.parse(input.read_only_adapter_result.output);
     assert.equal(evidence.evidence_items, 1);
