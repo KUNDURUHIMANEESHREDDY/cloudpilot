@@ -399,7 +399,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
       service: "cloudpilot-edge",
       ready: true,
       planner: "d1-native",
-      inference: "disabled",
+      inference: { status: "disabled", configured: false, runtime_enabled: false, developer_access_verified: false, zero_cost_verified: false, billing_mode: "nvidia_developer_program_free_endpoint", models: [], reason: "developer_access_unverified" },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
   } finally {

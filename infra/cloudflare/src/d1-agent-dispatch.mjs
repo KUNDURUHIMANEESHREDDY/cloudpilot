@@ -83,9 +83,9 @@ async function ensureStepApproval(env, job, step, ownerId, now) {
 }
 
 export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
-  if (!isAgentExecutionEnabled(env)) return { dispatched: 0, reason: "agent_execution_disabled" };
   const ownerId = typeof env.TELEGRAM_OWNER_ID === "string" ? env.TELEGRAM_OWNER_ID.trim() : "";
   if (!ownerId) return { dispatched: 0, reason: "owner_identity_unavailable" };
+  if (!isAgentExecutionEnabled(env)) return { dispatched: 0, reason: "agent_execution_disabled" };
   const due = await env.DB.prepare(`
     SELECT j.id,j.task_id,t.description,p.plan_json
     FROM orchestrator_jobs j

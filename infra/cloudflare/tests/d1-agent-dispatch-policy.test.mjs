@@ -8,8 +8,9 @@ function enabledEnv(ownerId) {
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
     NVIDIA_NIM_API_KEY: "test-key",
-    NVIDIA_NIM_MODEL: "test-model",
+    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
   };
 }
 

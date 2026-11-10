@@ -54,15 +54,16 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
       NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
       NVIDIA_NIM_API_KEY: "test-key",
-      NVIDIA_NIM_MODEL: "test-model",
+      NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
       DB: fakeDb()
     });
 
     assert.equal(reply, "Hello from NVIDIA NIM");
     assert.match(requestUrl, /\/v1\/chat\/completions$/);
     assert.match(requestBody.messages.at(-1).content, /What can you do\?/);
-    assert.equal(requestBody.model, "test-model");
+    assert.equal(requestBody.model, "z-ai/glm-5-3-flash");
   } finally {
     globalThis.fetch = originalFetch;
   }

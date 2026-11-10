@@ -188,8 +188,13 @@ async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPr
  return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
 }
 async function getNvidiaRuntimeEnabled(db, ownerId) {
- const row=await db.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(String(ownerId)).first();
- return Number(row?.enabled||0)===1;
+ try {
+  const row=await db.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(String(ownerId)).first();
+  return Number(row?.enabled||0)===1;
+ } catch {
+  // Missing or unavailable runtime-control schema must never enable inference.
+  return false;
+ }
 }
 async function setNvidiaRuntimeEnabled(db, ownerId, enabled, now=new Date().toISOString()) {
  await db.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
