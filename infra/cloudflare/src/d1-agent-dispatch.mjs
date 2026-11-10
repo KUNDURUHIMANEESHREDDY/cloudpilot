@@ -3,21 +3,25 @@ import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
 
 export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
   if (!isAgentExecutionEnabled(env)) return { dispatched: 0, reason: "agent_execution_disabled" };
+  const ownerId = typeof env.TELEGRAM_OWNER_ID === "string" ? env.TELEGRAM_OWNER_ID.trim() : "";
+  if (!ownerId) return { dispatched: 0, reason: "owner_identity_unavailable" };
   const due = await env.DB.prepare(`
     SELECT j.id,j.task_id,t.description,p.plan_json
     FROM orchestrator_jobs j
     JOIN tasks t ON t.id=j.task_id
     JOIN task_approvals a ON a.task_id=j.task_id
     JOIN execution_plans p ON p.task_id=j.task_id
-    WHERE a.status='approved' AND p.status='approved'
+    WHERE a.status='approved' AND a.owner_id=?
+      AND p.status='approved'
+      AND t.status IN ('awaiting_provider','running')
       AND (j.status='blocked' OR (j.status='leased' AND j.lease_until<=?))
     ORDER BY j.created_at LIMIT 3
-  `).bind(now).all();
+  `).bind(ownerId,now).all();
   let dispatched = 0;
   for (const job of due?.results || []) {
     const lease = crypto.randomUUID();
     const leaseUntil = new Date(scheduledTime + 4 * 60 * 1000).toISOString();
-    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='blocked' OR (status='leased' AND lease_until<=?)) AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(lease,leaseUntil,now,job.id,now,job.task_id,job.task_id).run();
+    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='blocked' OR (status='leased' AND lease_until<=?)) AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND status IN ('awaiting_provider','running'))").bind(lease,leaseUntil,now,job.id,now,job.task_id,ownerId,job.task_id,job.task_id).run();
     if (Number(claimed?.meta?.changes || 0) !== 1) continue;
     try {
       let plan;
@@ -57,7 +61,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         continue;
       }
       const stepLease=crypto.randomUUID();
-      const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id).run();
+      const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry') AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id,job.task_id,ownerId,job.task_id).run();
       if(Number(stepClaim?.meta?.changes||0)!==1)throw new Error("Agent step was concurrently claimed");
       await env.DB.batch([
         env.DB.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").bind(now,job.task_id),
