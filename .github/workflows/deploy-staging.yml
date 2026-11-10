@@ -1,6 +1,8 @@
 name: CloudPilot Staging Deploy
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -28,7 +30,7 @@ on:
         required: false
         type: string
       approval_database_id:
-        description: "Staging D1 database ID containing the immutable approval."
+        description: "CloudPilot D1 database ID containing the immutable approval."
         required: false
         type: string
 
@@ -56,7 +58,7 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_OWNER_ID: "8593447241"
       CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
-      CLOUDPILOT_DEPLOY_MODE: ${{ inputs.mode }}
+      CLOUDPILOT_DEPLOY_MODE: ${{ inputs.mode || 'bootstrap' }}
       CLOUDPILOT_APPROVAL_TASK_ID: ${{ inputs.task_id }}
       CLOUDPILOT_APPROVAL_STEP_ID: ${{ inputs.step_id }}
       CLOUDPILOT_APPROVAL_ID: ${{ inputs.approval_id }}
@@ -116,7 +118,7 @@ jobs:
           if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}$' -or $stepId -notmatch '^step-[1-8]$' -or
               $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' -or
               $actionHash -notmatch '^[0-9a-fA-F]{64}$' -or
-              $databaseId -ne "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e") {
+              $databaseId -notin @("2d9e4f2f-2f3c-4f50-93d1-eed89890f80e","35047d34-b8f4-4a2a-9321-fb5b5e48e409")) {
             throw "Approved staging dispatch metadata failed validation."
           }
           $sql = "SELECT id,task_id,step_id,owner_id,status,action_hash,action_json,expires_at,consumed_at FROM orchestrator_step_approvals WHERE id = ?"
