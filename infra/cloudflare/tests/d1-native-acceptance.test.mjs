@@ -176,6 +176,42 @@ test("private topic routing: reply follows the topic created immediately before 
   }
 });
 
+test("Telegram Business updates preserve the connection ID for replies", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const updateId = 709;
+    const businessConnectionId = "business-connection-test";
+    const item = queueMessage(null, updateId);
+    item.message.body.payload = {
+      update_id: updateId,
+      business_message: {
+        text: "/help",
+        from: { id: OWNER },
+        chat: { id: OWNER },
+        business_connection_id: businessConnectionId,
+      },
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = telegramOk(sent);
+    try {
+      await worker.queue({ messages: [item.message] }, makeEnv(DB));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal(item.acknowledged(), true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].chat_id, OWNER);
+    assert.equal(sent[0].business_connection_id, businessConnectionId);
+    assert.equal(
+      sqlite.prepare("SELECT business_connection_id FROM telegram_reply_outbox WHERE update_id=?").get(String(updateId)).business_connection_id,
+      businessConnectionId,
+    );
+  } finally {
+    close();
+  }
+});
+
 test("live-path contract: duplicate Telegram delivery creates one task, approval, run, plan and orchestrator job", async () => {
   const { DB, sqlite, close } = createD1();
   try {
