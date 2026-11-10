@@ -9,6 +9,7 @@ function fakeDb() {
         bind() { return this; },
         async all() { return { results: [] }; },
         async first() {
+          if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
           if (sql.includes("INSERT INTO inference_quota_daily")) return { requests_reserved: 1 };
           if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1 };
           return null;
@@ -21,7 +22,7 @@ function fakeDb() {
 test("ordinary Telegram messages fail closed until zero-cost NVIDIA entitlement is verified", async () => {
   const reply = await makeReply({
     update_id: 101,
-    message: { text: "Hello CloudPilot", from: { id: 12345 }, chat: { id: 12345 } }
+    message: { text: "Hello CloudPilot", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
   }, {
     TELEGRAM_OWNER_ID: "12345",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
@@ -29,7 +30,7 @@ test("ordinary Telegram messages fail closed until zero-cost NVIDIA entitlement 
     NVIDIA_NIM_MODEL: "test-model"
   });
 
-  assert.match(reply, /paused by the zero-cost safety gate/);
+  assert.match(reply, /chat is paused by its service, entitlement, or execution gate/);
   assert.match(reply, /No model request was sent/);
 });
 
@@ -48,7 +49,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
   try {
     const reply = await makeReply({
       update_id: 103,
-      message: { text: "What can you do?", from: { id: 12345 }, chat: { id: 12345 } }
+      message: { text: "What can you do?", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
     }, {
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
@@ -70,7 +71,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
 test("unknown slash commands remain control-plane messages, not model prompts", async () => {
   const reply = await makeReply({
     update_id: 102,
-    message: { text: "/not-a-command", from: { id: 12345 }, chat: { id: 12345 } }
+    message: { text: "/not-a-command", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
   }, { TELEGRAM_OWNER_ID: "12345" });
 
   assert.match(reply, /not connected to the Cloudflare Telegram runtime yet/);
