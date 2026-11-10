@@ -1,6 +1,7 @@
 const PROVIDER = "nvidia-nim";
-const MAX_REQUESTS_PER_DAY = 10;
-const MAX_TOKENS_PER_DAY = 10000;
+// No arbitrary CloudPilot daily cap; provider/account limits remain authoritative.
+const MAX_REQUESTS_PER_DAY = Number.MAX_SAFE_INTEGER;
+const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
 const MAX_INPUT_BYTES = 8000;
 const MAX_OUTPUT_TOKENS = 1000;
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -47,11 +48,11 @@ export function isNvidiaNimConfigured(env, now = Date.now()) {
 async function reserveDailyQuota(db, tokens, now = new Date()) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
   if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > MAX_TOKENS_PER_DAY) {
-    throw new Error("NVIDIA NIM token reservation exceeds the daily limit");
+    throw new Error("NVIDIA NIM token reservation exceeds the safe accounting range");
   }
   const day = now.toISOString().slice(0, 10);
   const updatedAt = now.toISOString();
-  // Single conditional UPSERT is atomic: concurrent requests cannot exceed either cap.
+  // Single conditional UPSERT is atomic; the large accounting ceiling avoids an arbitrary daily cap.
   const result = await db.prepare(`
     INSERT INTO inference_quota_daily
       (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
