@@ -1,5 +1,5 @@
 const DEFAULT_REPOSITORY = "KUNDURUHIMANEESHREDDY/cloudpilot";
-const MAX_RESEARCH_RESULTS = 5;
+const MAX_RESEARCH_RESULTS = 3;
 const MAX_REPOSITORY_FILE_BYTES = 128 * 1024;
 const MAX_APPROVAL_PREVIEW_BYTES = 1800;
 
@@ -48,6 +48,9 @@ export function validateToolInput(tool, raw = {}) {
     case "repository_write": {
       const path = validateRepositoryPath(raw.path);
       const content = boundedText(raw.content, "Repository content", 1, MAX_APPROVAL_PREVIEW_BYTES);
+      if (new TextEncoder().encode(content).byteLength > MAX_APPROVAL_PREVIEW_BYTES) {
+        throw new Error("Repository content exceeds the 1,800-byte approval preview limit");
+      }
       rejectCredentialText(content);
       const message = boundedText(raw.message, "Commit message", 5, 120);
       rejectCredentialText(message);
@@ -157,7 +160,7 @@ async function research(query) {
     query,
     results: pages.map((page) => ({
       title: String(page.title || "").slice(0, 180),
-      excerpt: String(page.excerpt || page.description || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 900),
+      excerpt: String(page.excerpt || page.description || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 450),
       url: "https://en.wikipedia.org/wiki/" + encodeURIComponent(String(page.title || "").replace(/ /g, "_")),
     })),
     limitation: "Read-only public encyclopedia search; this adapter is not a general web search engine.",
@@ -199,8 +202,17 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const data = await response.json();
     if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") throw new Error("GitHub path is not a regular UTF-8 file");
     const content = decodeBase64Utf8(data.content);
-    if (new TextEncoder().encode(content).byteLength > MAX_REPOSITORY_FILE_BYTES) throw new Error("Repository file exceeds the 128 KiB read limit");
-    return { tool, status: "completed", output: JSON.stringify({ repository, path: input.path, sha: data.sha, content }) };
+    const totalBytes = new TextEncoder().encode(content).byteLength;
+    if (totalBytes > MAX_REPOSITORY_FILE_BYTES) throw new Error("Repository file exceeds the 128 KiB read limit");
+    return {
+      tool, status: "completed",
+      output: JSON.stringify({
+        repository, path: input.path, sha: data.sha,
+        content: content.slice(0, 3000),
+        total_bytes: totalBytes,
+        truncated: content.length > 3000,
+      }),
+    };
   }
   if (tool === "repository_write") {
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
@@ -240,9 +252,13 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const stepId = boundedText(context.stepId, "Step ID", 1, 80);
     const approvalId = boundedText(context.approvalId, "Step approval ID", 1, 80);
     const actionHash = boundedText(context.actionHash, "Approved action hash", 64, 64);
+    const approvalDatabaseId = boundedText(env.CLOUDPILOT_D1_DATABASE_ID, "Approval database ID", 36, 36);
     const result = await githubRequest(env, "/actions/workflows/deploy-staging.yml/dispatches", "POST", {
       ref: "main",
-      inputs: { task_id: taskId, step_id: stepId, approval_id: approvalId, action_hash: actionHash },
+      inputs: {
+        task_id: taskId, step_id: stepId, approval_id: approvalId,
+        action_hash: actionHash, approval_database_id: approvalDatabaseId,
+      },
     });
     return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, workflow: "deploy-staging.yml", environment: "staging", dispatch: "accepted", ...result }) };
   }
