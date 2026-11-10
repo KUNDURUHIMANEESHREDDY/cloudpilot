@@ -10,7 +10,7 @@ test("agent execution remains locked unless both explicit flags and entitlement 
   }), false);
 });
 
-test("unsupported external tools are blocked without calling inference", async () => {
+test("side-effect tools are blocked without a separate owner approval", async () => {
   const originalFetch=globalThis.fetch;
   let calls=0;
   globalThis.fetch=async()=>{calls++;throw new Error("unexpected network request");};
@@ -21,7 +21,7 @@ test("unsupported external tools are blocked without calling inference", async (
       NVIDIA_NIM_FREE_TIER_VERIFIED_AT:new Date().toISOString(),
     },{agent:"builder",tool:"repository_write",description:"edit a file"}, {objective:"test"});
     assert.equal(result.status,"blocked");
-    assert.match(result.error,/Tool adapter unavailable/);
+    assert.match(result.error,/separate owner approval/);
     assert.equal(calls,0);
   } finally { globalThis.fetch=originalFetch; }
 });
@@ -32,7 +32,7 @@ test("tool=none agent fails closed when execution gate is disabled", async () =>
   globalThis.fetch=async()=>{calls++;throw new Error("unexpected network request");};
   try {
     const result=await runAgentWorker({},{
-      agent:"analyst",tool:"none",description:"analyze",acceptance_criteria:"evidence",
+      id:"step-1",agent:"analyst",tool:"none",description:"analyze",acceptance_criteria:"evidence",risk:"medium",tool_input:{},
     },{objective:"test"});
     assert.equal(result.status,"blocked");
     assert.equal(calls,0);
@@ -73,8 +73,8 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
   };
   try {
     const result = await runAgentWorker(env, {
-      agent: "analyst", tool: "data_analysis",
-      description: "Analyze prior evidence", acceptance_criteria: "Report evidence counts",
+      id: "step-2", agent: "analyst", tool: "data_analysis",
+      description: "Analyze prior evidence", acceptance_criteria: "Report evidence counts", risk: "medium", tool_input: {},
     }, {
       objective: "Summarize evidence",
       priorResults: [{ step_id: "step-1", result_text: "Verified test output" }],
@@ -94,22 +94,25 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
   }
 });
 
-test("unconfigured read-only and side-effect tools remain blocked before inference", async () => {
+test("all agent workers remain blocked before adapter execution when inference is disabled", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => { calls++; throw new Error("unexpected provider call"); };
+  globalThis.fetch = async () => { calls++; throw new Error("unexpected network request"); };
   try {
-    for (const tool of ["web_research", "repository_read", "repository_write", "cloudflare_staging", "telegram_notify"]) {
-      const result = await runAgentWorker({
-        CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
-        NVIDIA_NIM_EXECUTION_ENABLED: "true",
-        NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      }, { agent: "operator", tool, description: "test" }, { objective: "test" });
-      assert.equal(result.status, "blocked", tool);
-      assert.match(result.error, /No authorized adapter/);
+    const cases = [
+      { tool: "web_research", tool_input: { query: "CloudPilot autonomous agents" } },
+      { tool: "repository_read", tool_input: { path: "README.md" } },
+      { tool: "repository_write", risk: "high", tool_input: { path: "packages/example.ts", content: "export const x=1;", message: "Add example" } },
+      { tool: "cloudflare_staging", risk: "high", tool_input: { environment: "staging" } },
+      { tool: "telegram_notify", risk: "high", tool_input: { message: "Owner update" } },
+    ];
+    for (const item of cases) {
+      const result = await runAgentWorker({}, {
+        id: "step-1", agent: "operator", tool: item.tool, description: "test",
+        acceptance_criteria: "test result", risk: item.risk || "low", tool_input: item.tool_input,
+      }, { objective: "test" });
+      assert.equal(result.status, "blocked", item.tool);
     }
     assert.equal(calls, 0);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  } finally { globalThis.fetch = originalFetch; }
 });
