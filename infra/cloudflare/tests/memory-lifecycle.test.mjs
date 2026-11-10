@@ -84,7 +84,7 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.equal(result.generation, 2);
     assert.equal(result.counts.tasks, 1);
     assert.equal(result.counts.task_events, 1);
-    assert.equal(result.mem0Seed, "queued");
+    assert.equal(result.mem0Seed, "queued_for_next_month");
 
     const archive = database.prepare("SELECT summary,summary_hash FROM memory_archives WHERE owner_id='owner-1' AND generation=2").get();
     assert.match(archive.summary, /Finish CloudPilot memory lifecycle/);
@@ -100,6 +100,13 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.equal(status.mem0Paused, true);
     assert.equal(status.activeGeneration, 2);
     assert.equal(status.archives, 1);
+    const repeated = await compactOwnerMemory(db, {
+      MEM0_MONTHLY_ADDITION_LIMIT: "10000",
+      MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
+      MEM0_COMPACTION_THRESHOLD_PERCENT: "70",
+    }, "owner-1", "2026-11-09T12:01:00.000Z");
+    assert.equal(repeated.compacted, false);
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM memory_archives WHERE owner_id=?").get("owner-1").total, 1);
   } finally {
     database.close();
   }
