@@ -1,5 +1,78 @@
 import { evaluateOrchestratorStep, replanOrchestratorFailure, validateApprovedExecutionPlan, requiresOwnerStepApproval } from "./orchestrator.mjs";
 import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
+import { buildToolAction, hashToolAction } from "./tool-adapters.mjs";
+
+async function notifyStepApprovalOwner(env, approval, job, step, actionHash, now) {
+  const token = typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
+  if (!token) return;
+  const claim = await env.DB.prepare("UPDATE orchestrator_step_approvals SET notification_attempted_at=? WHERE id=? AND notification_attempted_at IS NULL").bind(now, approval.id).run();
+  if (Number(claim?.meta?.changes || 0) !== 1) return;
+  const text = [
+    "CloudPilot step approval required",
+    "Task: " + job.task_id,
+    "Step: " + step.id + " (" + step.agent + ")",
+    "Tool: " + step.tool,
+    "Approval: " + approval.id,
+    "Action hash: " + actionHash,
+    "Inspect with /step-approvals and /step-approval " + approval.id,
+    "Approve only after inspecting the exact action: /approve-step " + approval.id + " " + actionHash.slice(0, 16) + " <reason>",
+    "Reject: /reject-step " + approval.id + " <reason>",
+  ].join("\\n");
+  try {
+    const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: String(env.TELEGRAM_OWNER_ID), text, disable_web_page_preview: true }),
+      redirect: "error", signal: AbortSignal.timeout(12000),
+    });
+    const data = await response.json().catch(() => null);
+    if (response.ok && data?.ok === true) {
+      await env.DB.prepare("UPDATE orchestrator_step_approvals SET notified_at=? WHERE id=? AND notification_attempted_at=?").bind(now, approval.id, now).run();
+    } else {
+      await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.step_approval_notification_failed","Telegram notification failed; approval remains available through /step-approvals.",now).run();
+    }
+  } catch {
+    await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.step_approval_notification_failed","Telegram notification outcome is unknown; no action was executed. Inspect /step-approvals.",now).run();
+  }
+}
+
+async function ensureStepApproval(env, job, step, ownerId, now) {
+  const action = buildToolAction(step);
+  const actionHash = await hashToolAction(action);
+  let approval = await env.DB.prepare("SELECT id,status,action_hash,action_json,expires_at,notification_attempted_at FROM orchestrator_step_approvals WHERE task_id=? AND step_id=? AND owner_id=?").bind(job.task_id,step.id,ownerId).first();
+  if (!approval) {
+    const id = crypto.randomUUID();
+    const expiresAt = new Date(Date.parse(now) + 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'pending',?,?,?,?)").bind(id,job.task_id,step.id,ownerId,actionHash,JSON.stringify(action),now,expiresAt).run();
+    approval = await env.DB.prepare("SELECT id,status,action_hash,action_json,expires_at,notification_attempted_at FROM orchestrator_step_approvals WHERE task_id=? AND step_id=? AND owner_id=?").bind(job.task_id,step.id,ownerId).first();
+  }
+  if (!approval) throw new Error("Could not persist the owner step approval record");
+  if (approval.action_hash !== actionHash || approval.action_json !== JSON.stringify(action)) {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Approved action no longer matches the immutable plan; no tool was invoked',updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(now,job.task_id,step.id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Step approval hash mismatch; owner review required',updated_at=? WHERE id=?").bind(now,job.id),
+      env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.step_approval_hash_mismatch","The current plan differs from the action the owner approved. No tool was invoked.",now),
+    ]);
+    return { pending: true };
+  }
+  if (approval.status === "pending") {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Waiting for separate owner approval of the exact step action',updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(now,job.task_id,step.id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Waiting for owner step approval',updated_at=? WHERE id=?").bind(now,job.id),
+      env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.step_approval_required",JSON.stringify({approval_id:approval.id,step_id:step.id,tool:step.tool,action_hash:actionHash}),now),
+    ]);
+    await notifyStepApprovalOwner(env,approval,job,step,actionHash,now);
+    return { pending: true };
+  }
+  if (approval.status === "approved") return { pending: false, approvedAction: { id: approval.id, action_hash: actionHash } };
+  const reason = approval.status === "consumed"
+    ? "Step approval was already consumed; ambiguous side effects are never replayed"
+    : "Step approval is " + approval.status + "; submit a new task for a fresh review";
+  await env.DB.batch([
+    env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(reason,now,job.task_id,step.id),
+    env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=?").bind(reason,now,job.id),
+  ]);
+  return { pending: true };
+}
 
 export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
   if (!isAgentExecutionEnabled(env)) return { dispatched: 0, reason: "agent_execution_disabled" };
@@ -29,7 +102,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       plan = validateApprovedExecutionPlan(plan);
       for (let i=0;i<plan.steps.length;i++) {
         const step=plan.steps[i];
-        await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,step.tool,JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk,depends_on:step.depends_on}),now,now).run();
+        await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,step.tool,JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk,depends_on:step.depends_on,tool_input:step.tool_input}),now,now).run();
       }
       await env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Previous agent lease expired; replay withheld to avoid duplicate side effects',updated_at=? WHERE task_id=? AND status='leased' AND lease_until<=?").bind(now,job.task_id,now).run();
       const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
@@ -56,14 +129,11 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Step dependencies are not complete',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
         continue;
       }
+      let approvedAction = null;
       if (requiresOwnerStepApproval(step)) {
-        const reason="Step requires a separate explicit owner approval; task-level approval is insufficient.";
-        await env.DB.batch([
-          env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(reason,now,job.task_id,pending.step_id),
-          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(reason,now,job.id,lease),
-          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.step_approval_required",JSON.stringify({step_id:pending.step_id,risk:step.risk,tool:step.tool,reason}),now)
-        ]);
-        continue;
+        const approvalState = await ensureStepApproval(env,job,step,ownerId,now);
+        if (approvalState.pending) continue;
+        approvedAction = approvalState.approvedAction;
       }
       if (Number(pending.attempt_count || 0) >= 5) {
         const reason="Step reached the five-attempt execution limit; owner review is required.";
@@ -77,13 +147,20 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       const stepLease=crypto.randomUUID();
       const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry') AND attempt_count<5 AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id,job.task_id,ownerId,job.task_id).run();
       if(Number(stepClaim?.meta?.changes||0)!==1)throw new Error("Agent step was concurrently claimed");
+      if (approvedAction) {
+        const consumed = await env.DB.prepare("UPDATE orchestrator_step_approvals SET status='consumed',consumed_at=? WHERE id=? AND status='approved' AND action_hash=?").bind(now,approvedAction.id,approvedAction.action_hash).run();
+        if (Number(consumed?.meta?.changes || 0) !== 1) {
+          await env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Owner approval could not be consumed atomically; no tool was invoked',updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(now,job.task_id,pending.step_id,stepLease).run();
+          throw new Error("Owner step approval was concurrently changed; tool invocation withheld");
+        }
+      }
       await env.DB.batch([
         env.DB.prepare("UPDATE tasks SET status='running',updated_at=? WHERE id=?").bind(now,job.task_id),
         env.DB.prepare("UPDATE task_runs SET state='running',started_at=COALESCE(started_at,?),attempt_count=attempt_count+1,updated_at=? WHERE task_id=?").bind(now,now,job.task_id),
         env.DB.prepare("INSERT INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=?").bind("run.agent_step_started","Agent "+step.agent+" started "+pending.step_id+".",now,job.task_id)
       ]);
       const priorResults=prior.filter(row=>row.status==="succeeded").map(row=>({step_id:row.step_id,result_text:row.result_text}));
-      const worker=await runAgentWorker(env,step,{objective:job.description,priorResults});
+      const worker=await runAgentWorker(env,step,{objective:job.description,priorResults,taskId:job.task_id,requiresApproval:requiresOwnerStepApproval(step),approvedAction});
       if(worker.status!=="completed") {
         const stepStatus="needs_review";
         const message=String(worker.error||"Agent step blocked; owner review required and automatic replay withheld").slice(0,500);
