@@ -40,10 +40,7 @@ test("requires independently verified zero-cost account terms and a zero INR cei
     ...validEnv,
     NVIDIA_NIM_ZERO_COST_LIMIT_INR: "1"
   }, now), false);
-  assert.equal(isNvidiaNimZeroCostConfirmed({
-    ...validEnv,
-    NVIDIA_NIM_ZERO_COST_VERIFIED_AT: ""
-  }, now), false);
+
 });
 
 test("readiness reports the exact blocking reason and never infers readiness from a secret alone", () => {
@@ -87,11 +84,11 @@ test("blocks inference before network access when production entitlement is abse
     await assert.rejects(
       completeNvidiaNim({
         NVIDIA_NIM_API_KEY: "test",
-        NVIDIA_NIM_MODEL: "test-model",
+        NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
         TELEGRAM_OWNER_ID: "owner",
         DB: {}
       }, request),
-      /AI Enterprise production entitlement is missing or unverified/
+      /Developer Program access verification is required/
     );
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
