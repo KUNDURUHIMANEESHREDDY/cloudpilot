@@ -176,6 +176,7 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
     "INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) " +
     "ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at"
   ).bind("mem-summary-" + nextGeneration, String(ownerId), "cloudpilot.compacted_summary", built.summary, "automatic_compaction", now, now).run();
+  await db.prepare("UPDATE memory_sync_outbox SET status='done',last_error='Superseded by the compacted D1 snapshot',lease_token=NULL,lease_until=NULL,updated_at=? WHERE owner_id=? AND status IN ('pending','retry')").bind(now,String(ownerId)).run();
   await db.prepare(
     "UPDATE memory_compaction_state SET active_generation=?,last_compacted_at=?,last_compacted_month=?,last_summary_hash=?,mem0_paused_month=?,updated_at=? WHERE owner_id=?"
   ).bind(nextGeneration, now, usage.month, digest, usage.month, now, String(ownerId)).run();
@@ -200,6 +201,9 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
       mem0Seed = "queued";
       await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now);
     }
+  } else {
+    mem0Seed = "queued";
+    await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now);
   }
   return { compacted: true, archiveId, generation: nextGeneration, summaryHash: digest, counts: built.counts, mem0Seed };
 }
