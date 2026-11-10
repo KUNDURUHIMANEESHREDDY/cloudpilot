@@ -176,7 +176,7 @@ async function main() {
   const health = await fetch(baseUrl + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200, "staging /health must return 200");
   const ready = await fetch(baseUrl + "/ready", { signal: AbortSignal.timeout(10000) });
-  assert.equal(ready.status, 200, "staging /ready must return 200 after migrations 0001–0013");
+  assert.equal(ready.status, 200, "staging /ready must return 200 after migrations 0001–0015");
   const readiness = await ready.json();
   assert.equal(readiness.ready, true);
   assert.equal(readiness.planner, "d1-native");
