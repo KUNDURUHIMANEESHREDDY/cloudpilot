@@ -581,10 +581,13 @@ test("queue consumer reports live event and scheduler state for /status", async 
   }
   assert.equal(queued.acknowledged(), true);
   assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Webhook: stale; last update/);
   assert.match(sent[0].text, /Telegram updates stored: 5/);
   assert.match(sent[0].text, /Scheduler heartbeat: 2026-11-09T05:45:29.175Z/);
   assert.match(sent[0].text, /Task planner: legacy bridge configured; live readiness not yet verified/);
-  assert.match(sent[0].text, /Execution: approval-gated; no task can run before owner approval/);
+  assert.match(sent[0].text, /NVIDIA planning: locked by configuration or entitlement/);
+  assert.match(sent[0].text, /Agent execution: LOCKED/);
+  assert.match(sent[0].text, /Execution remains subject to owner approval/);
 });
 
 test("queue consumer stores but does not reply to a non-owner message", async () => {
