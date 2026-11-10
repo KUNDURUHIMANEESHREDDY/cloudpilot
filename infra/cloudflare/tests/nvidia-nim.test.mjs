@@ -31,9 +31,9 @@ test("keeps inference disabled when the Worker secret is missing", async () => {
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("enforces conservative hard limits", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 10000);
+test("removes arbitrary CloudPilot daily caps while retaining per-request safety bounds", () => {
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, Number.MAX_SAFE_INTEGER);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
