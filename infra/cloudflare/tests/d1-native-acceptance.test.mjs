@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker from "../src/index.mjs";
+import { finalizeD1NativeCompletedJobs } from "../src/d1-agent-dispatch.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
@@ -507,5 +508,58 @@ test("step approval expiry keeps the step blocked and never dispatches its actio
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-1'").get(taskId).status,"needs_review");
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status,"blocked");
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_approval_expired'").get(taskId).total,1);
+  } finally { close(); }
+});
+
+function seedEvidenceFinalizationFixture(sqlite, taskId, acceptedEvidence) {
+  const now = new Date().toISOString();
+  const plan = {
+    version: 2,
+    title: "Evidence-backed completion fixture",
+    objective: "Verify finalization requires persisted accepted evidence",
+    steps: [{
+      id: "step-1", agent: "analyst", tool: "none",
+      description: "Verify a persisted result",
+      acceptance_criteria: "A non-empty result has explicit accepted evaluator evidence",
+      risk: "low", depends_on: [], tool_input: {},
+    }],
+  };
+  sqlite.prepare("INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'running',?,?)")
+    .run(taskId,"telegram","finalize-"+taskId,OWNER,"Evidence-backed completion fixture",now,now);
+  sqlite.prepare("INSERT INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at,decided_at) VALUES (?,?,?,'approved',?,?,?)")
+    .run("approval-"+taskId,taskId,OWNER,now,"2099-01-01T00:00:00.000Z",now);
+  sqlite.prepare("INSERT INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at,started_at) VALUES (?,?, 'running',1,3,?,?,?)")
+    .run("run-"+taskId,taskId,now,now,now);
+  sqlite.prepare("INSERT INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,1,'nvidia-nim','stepfun-ai/step-5-preview','approved',?,?,?)")
+    .run("plan-"+taskId,taskId,JSON.stringify(plan),now,now);
+  sqlite.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?)")
+    .run("job-"+taskId,taskId,now,now,now);
+  sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,result_text,evaluation_json,created_at,updated_at,completed_at) VALUES (?,?, 'step-1',1,'analyst','none','succeeded',1,'{}','Verified result',?,?,?,?)")
+    .run(taskId+":step-1",taskId,acceptedEvidence ? JSON.stringify({decision:"accepted",accepted:true,rationale:"Acceptance criteria verified against persisted result."}) : null,now,now,now);
+}
+
+test("evidence-backed finalizer completes approved tasks even while agent execution is locked", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    seedEvidenceFinalizationFixture(sqlite,"tg-finalize-accepted",true);
+    const result = await finalizeD1NativeCompletedJobs({DB,TELEGRAM_OWNER_ID:OWNER},new Date().toISOString());
+    assert.deepEqual(result,{finalized:1});
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get("tg-finalize-accepted").status,"succeeded");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get("tg-finalize-accepted").state,"succeeded");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get("tg-finalize-accepted").status,"completed");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get("tg-finalize-accepted").status,"linked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.completed'").get("tg-finalize-accepted").total,1);
+  } finally { close(); }
+});
+
+test("evidence-backed finalizer refuses a succeeded step without accepted evaluator evidence", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    seedEvidenceFinalizationFixture(sqlite,"tg-finalize-missing-evidence",false);
+    const result = await finalizeD1NativeCompletedJobs({DB,TELEGRAM_OWNER_ID:OWNER},new Date().toISOString());
+    assert.deepEqual(result,{finalized:0});
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get("tg-finalize-missing-evidence").status,"running");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get("tg-finalize-missing-evidence").status,"approved");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get("tg-finalize-missing-evidence").status,"blocked");
   } finally { close(); }
 });
