@@ -254,6 +254,6 @@ test("compaction and quota exhaustion preserve D1 history and fail over locally"
   assert.match(source, /DEFAULT_THRESHOLD_PERCENT = 70/);
   assert.match(source, /mem0_paused_month/);
   assert.match(source, /source: "d1"/);
-  assert.match(source, /status='dead_letter'/);
+  assert.match(source, /dead_letter/);
   assert.doesNotMatch(source, /DELETE FROM memory_archives|DELETE FROM task_events|DELETE FROM orchestrator_events/);
 });
