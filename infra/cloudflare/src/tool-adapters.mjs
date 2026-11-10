@@ -54,8 +54,11 @@ export function validateToolInput(tool, raw = {}) {
       rejectCredentialText(content);
       const message = boundedText(raw.message, "Commit message", 5, 120);
       rejectCredentialText(message);
+      if (!Object.prototype.hasOwnProperty.call(raw, "expected_sha")) throw new Error("Repository write must bind to the exact SHA observed during the read/review step");
+      const expectedSha = raw.expected_sha === null ? null : boundedText(raw.expected_sha, "Expected file SHA", 40, 40);
+      if (expectedSha !== null && !/^[0-9a-f]{40}$/i.test(expectedSha)) throw new Error("Expected file SHA must be a 40-character Git blob SHA or null for a new file");
       if (raw.branch !== undefined && raw.branch !== "main") throw new Error("CloudPilot repository writes are restricted to main");
-      return { path, content, message, branch: "main" };
+      return { path, content, message, branch: "main", expected_sha: expectedSha };
     }
     case "cloudflare_staging": {
       if (raw.environment !== "staging") throw new Error("Only the isolated staging environment can be dispatched");
@@ -225,8 +228,11 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     if (existing.ok) {
       const current = await existing.json();
       if (current.type !== "file" || typeof current.sha !== "string") throw new Error("Existing GitHub path is not a regular file");
+      if (!input.expected_sha || current.sha !== input.expected_sha) throw new Error("Repository file changed since owner approval; no write was made");
       sha = current.sha;
-    } else if (existing.status !== 404) throw new Error("GitHub pre-write check returned HTTP " + existing.status);
+    } else if (existing.status === 404) {
+      if (input.expected_sha !== null) throw new Error("Approved repository file no longer exists; no write was made");
+    } else throw new Error("GitHub pre-write check returned HTTP " + existing.status);
     const body = { message: "[CloudPilot approved] " + input.message, content: encodeBase64Utf8(input.content), branch: "main", ...(sha ? { sha } : {}) };
     const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body);
     return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit?.sha || null, html_url: result.content?.html_url || null }) };
@@ -235,7 +241,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const rawBase = typeof env.CLOUDPILOT_STAGING_BASE_URL === "string" ? env.CLOUDPILOT_STAGING_BASE_URL.trim() : "";
     let base;
     try { base = new URL(rawBase); } catch { throw new Error("Staging verification URL is not configured"); }
-    if (base.protocol !== "https:" || !/\.workers\.dev$/.test(base.hostname) || base.username || base.password || base.search || base.hash) {
+    if (base.protocol !== "https:" || base.hostname !== "cloudpilot-edge-staging.himaneeshreddyk.workers.dev".test(base.hostname) || base.username || base.password || base.search || base.hash) {
       throw new Error("Staging verification is restricted to an HTTPS workers.dev hostname");
     }
     const healthResponse = await fetch(new URL("/health", base), { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10000) });
