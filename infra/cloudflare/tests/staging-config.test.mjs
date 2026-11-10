@@ -23,6 +23,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "database_name"), "cloudpilot-staging");
   assert.equal(scalar(staging, "database_id"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
   assert.equal(scalar(staging, "migrations_dir"), "migrations");
+  assert.equal(scalar(staging, "MEM0_ENABLED"), "false");
   assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
   assert.equal(scalar(staging, "CLOUDPILOT_PLANNER_MODE"), "d1-native");
   assert.equal(scalar(staging, "CLOUDPILOT_D1_DATABASE_ID"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
@@ -56,6 +57,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
 
 test("production Worker remains bound only to its production D1 and queues", () => {
   assert.equal(scalar(production, "name"), "cloudpilot-edge");
+  assert.equal(scalar(production, "MEM0_ENABLED"), "false");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
