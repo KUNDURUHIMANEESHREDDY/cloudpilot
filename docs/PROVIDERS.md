@@ -8,11 +8,10 @@ CloudPilot uses NVIDIA's OpenAI-compatible hosted API:
 - Model catalog: `GET /v1/models`
 - Chat inference: `POST /v1/chat/completions`
 - Authentication: bearer API key
-- Selected model: `mistralai/mistral-large-4-1t-a52b`
+- Primary model: `z-ai/glm-5-3-flash`; fallback: `nvidia/nemotron-3.5-super-vl-120b-a12b`
 
 Official references:
 - [NVIDIA NIM LLM API reference](https://docs.api.nvidia.com/nim/reference/llm-apis)
-- [Mistral Large 4 model endpoint](https://build.nvidia.com/mistralai/mistral-large-4-1t-a52b)
 - [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
 
 ## Provider policy: private NVIDIA NIM development
@@ -50,9 +49,9 @@ Official references:
 
 ## Telegram integration
 
-The Cloudflare Worker receives Telegram updates through the secret-token-protected webhook, queues them, persists inbound events in D1, and sends replies through the Telegram Bot API. The owner-only `/nvidia_status` command reports whether the NIM secret, model, and verification marker are present without exposing the API key or sending an inference request.
+The Cloudflare Worker receives Telegram updates through the secret-token-protected webhook, queues them, persists inbound events in D1, and sends replies through the Telegram Bot API. The owner-only `/nvidia_status` command reports whether the NIM secret, model pool, and Developer Program review are present without exposing the API key or sending an inference request.
 
-Ordinary Telegram chat is sent to NIM only when `NVIDIA_NIM_EXECUTION_ENABLED=true` and the current entitlement marker passes validation. Otherwise the bot replies that inference is paused and sends no model request. Task creation, approval, and rejection remain separate from chat inference; approving a task does not bypass agent-execution or provider gates.
+Ordinary Telegram chat is sent to NIM only when `NVIDIA_NIM_EXECUTION_ENABLED=true` and the current Developer Program access review and free-model allowlist pass validation. Otherwise the bot replies that inference is paused and sends no model request. Task creation, approval, and rejection remain separate from chat inference; approving a task does not bypass agent-execution or provider gates.
 
 ## Acceptance coverage
 
@@ -60,10 +59,10 @@ Run `node --test tests/provider-failover-acceptance.test.js` and `node --test in
 
 The NVIDIA-only acceptance suite covers:
 - A successful authenticated NIM completion and quota settlement.
-- Missing entitlement marker blocking before network access.
+- Missing Developer Program review blocking before network access.
 - Daily quota exhaustion blocking before network access.
-- NIM outage producing one request only, with no retry or secondary provider.
+- HTTP 429 receiving one safe retry; explicit 404/410 or repeated 429 switching only to the configured NIM fallback; ambiguous network/5xx failures never replayed.
 - Positive-cost requests rejected before quota reservation or network access.
 - Fixed request, token, input, output, and timeout bounds.
 
-These deterministic tests do not prove the account's live entitlement, the real API key's validity, Telegram webhook registration, live model output, D1 production connectivity, or production readiness. Verify those in isolated staging with the staging-specific credentials and D1 database. Keep production deployment gated until all live staging acceptance tests pass and production entitlement is independently approved.
+These deterministic tests do not prove the account's live Developer Program access, the real API key's validity, Telegram webhook registration, live model output, D1 production connectivity, or provider billing. They must pass in the protected production release workflow before deployment. The private NIM runtime switch remains OFF until the owner enables it.
