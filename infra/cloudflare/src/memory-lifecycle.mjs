@@ -16,6 +16,10 @@ function scopeId(ownerId) {
 function agentId(generation) {
   return "cloudpilot-memory-g" + String(generation);
 }
+
+function mem0Enabled(env) {
+  return env.MEM0_ENABLED === "true" && typeof env.MEM0_API_KEY === "string" && env.MEM0_API_KEY.trim().length > 0;
+}
 function safeText(value, maxLength = 700) {
   return String(value || "")
     .replace(/sk-[A-Za-z0-9]{16,}/g, "[REDACTED_SECRET]")
@@ -94,7 +98,7 @@ async function mem0Request(env, path, method, body) {
 export async function searchMem0Memory(db, env, ownerId, query, now = new Date().toISOString()) {
   const state = await ensureState(db, ownerId, now);
   const usage = await readUsage(db, ownerId, now);
-  if (!env.MEM0_API_KEY || state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
+  if (!mem0Enabled(env) || state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
     return { memories: [], source: "d1", reason: state.mem0_paused_month === usage.month ? "monthly_threshold_reached" : "mem0_unavailable_or_threshold" };
   }
   try {
@@ -242,7 +246,7 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
 }
 
 export async function processMemorySyncOutbox(db, env, now = new Date().toISOString(), batchSize = 5) {
-  if (!env.MEM0_API_KEY) return { processed: 0, reason: "mem0_not_configured" };
+  if (!mem0Enabled(env)) return { processed: 0, reason: "mem0_disabled_or_not_configured" };
   await db.prepare("UPDATE memory_sync_outbox SET status='retry',lease_token=NULL,lease_until=NULL,next_attempt_at=?,last_error=COALESCE(last_error,'Expired memory sync lease reclaimed'),updated_at=? WHERE status='leased' AND lease_until<=?").bind(now,now,now).run();
   const ownerRows = await db.prepare(
     "SELECT DISTINCT owner_id FROM memory_sync_outbox WHERE status IN ('pending','retry') AND next_attempt_at<=? ORDER BY owner_id LIMIT ?"
@@ -311,7 +315,7 @@ export async function getMemoryStatus(db, env, ownerId, now = new Date().toISOSt
     additionsPercent: Math.round(usage.additions / cap.additions * 100),
     retrievalsPercent: Math.round(usage.retrievals / cap.retrievals * 100),
     thresholdReached: isOverThreshold(usage, env),
-    mem0Configured: Boolean(env.MEM0_API_KEY),
+    mem0Configured: mem0Enabled(env),
     mem0Paused: state.mem0_paused_month === usage.month,
     activeGeneration: Number(state.active_generation || 1),
     lastCompactedAt: state.last_compacted_at || null,
