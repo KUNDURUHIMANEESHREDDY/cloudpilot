@@ -1,11 +1,12 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
+import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus } from "./memory-lifecycle.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 const AI_EXECUTION_ENABLED = false;
-const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals"];
+const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state", "memory_archives", "memory_sync_outbox"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
 const REQUIRED_D1_OUTBOX_COLUMNS = ["business_connection_id"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -86,7 +87,9 @@ async function createD1NativeTask(update,env,description,taskId,now){
  await env.DB.prepare("INSERT OR IGNORE INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at) VALUES (?,?,?,'pending',?,?)").bind(newApprovalId,taskId,ownerId,now,expiresAt).run();
  const approval=await env.DB.prepare("SELECT id,status,expires_at FROM task_approvals WHERE task_id=? AND owner_id=?").bind(taskId,ownerId).first();
  const memoryRows=await env.DB.prepare("SELECT id,memory_key,memory_value FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 20").bind(ownerId,now).all();
- const plan=await createOrchestratorPlan(env,env.DB,description,memoryRows?.results||[]);
+ const mem0=await searchMem0Memory(env.DB,env,ownerId,description,now);
+ const planningMemory=[...(memoryRows?.results||[]),...(mem0.memories||[]).map((item,index)=>({memory_key:"mem0_context_"+index,memory_value:item.memory}))];
+ const plan=await createOrchestratorPlan(env,env.DB,description,planningMemory);
  const provider=plan.mode==="model_proposed"?"nvidia-nim":"disabled";
  const model=provider==="nvidia-nim"?String(env.NVIDIA_NIM_MODEL||"configured-model").slice(0,120):"none";
  await env.DB.prepare("INSERT OR IGNORE INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,2,?,?, 'draft',?,?,?)").bind("plan-"+taskId,taskId,provider,model,JSON.stringify(plan),now,now).run();
@@ -187,6 +190,17 @@ export async function makeReply(update,env){
    "\n"+gates+"\nScheduler: 15-minute Cron; approval and execution gates checked on every dispatch."+
    "\nRecovery: expiring leases, bounded retry, evidence review and owner-gated recovery."+
    "\nTask execution: "+(isD1NativePlanner(env)?"D1-native approval ledger; only approved plans can enter the agent dispatcher.":"legacy planner bridge; owner approval required.");
+ }
+ if(command==="/memory-status"){
+  const status=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID));
+  const outbox=(status.outbox||[]).map((row)=>row.status+": "+row.total).join(", ")||"empty";
+  return "CloudPilot memory status\\nMem0 configured: "+(status.mem0Configured?"yes":"no; D1-only fallback")+
+   "\\nMonthly additions: "+status.usage.additions+"/"+status.limits.additions+" ("+status.additionsPercent+"%)"+
+   "\\nMonthly retrievals: "+status.usage.retrievals+"/"+status.limits.retrievals+" ("+status.retrievalsPercent+"%)"+
+   "\\nCompaction threshold: "+status.limits.threshold+"%"+
+   "\\nMem0 paused this month: "+(status.mem0Paused?"yes":"no")+
+   "\\nActive generation: "+status.activeGeneration+"\\nArchived snapshots: "+status.archives+"\\nSync outbox: "+outbox+
+   "\\nD1 remains canonical; no automatic paid upgrade or billing is enabled.";
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
@@ -446,6 +460,10 @@ export default {
    const now=new Date(controller.scheduledTime).toISOString();
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
+   if(env.TELEGRAM_OWNER_ID){
+    await compactOwnerMemory(env.DB,env,String(env.TELEGRAM_OWNER_ID),now,false);
+    await processMemorySyncOutbox(env.DB,env,now,5);
+   }
    if(isD1NativePlanner(env)){
     const expired=await env.DB.prepare("SELECT id,task_id FROM task_approvals WHERE status='pending' AND expires_at<=? LIMIT 25").bind(now).all();
     for(const item of (expired?.results||[])){
