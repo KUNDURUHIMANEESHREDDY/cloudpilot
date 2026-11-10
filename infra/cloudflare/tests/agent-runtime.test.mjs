@@ -9,12 +9,14 @@ function nimEnv() {
     NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_API_KEY: "test-key",
     NVIDIA_NIM_MODEL: "test-model",
+    TELEGRAM_OWNER_ID: "12345",
     DB: {
       prepare(sql) {
         return {
           bind() {
             return {
               async first() {
+                if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
                 return sql.includes("INSERT INTO inference_quota_daily")
                   ? { quota_date: "2026-11-10", requests_reserved: 1, tokens_reserved: 100 }
                   : { requests_used: 1, tokens_used: 28 };
