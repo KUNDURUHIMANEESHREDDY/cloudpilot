@@ -168,6 +168,7 @@ export async function makeReply(update,env){
   const now=new Date().toISOString(), id="mem-"+crypto.randomUUID();
   await env.DB.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at").bind(id,String(env.TELEGRAM_OWNER_ID),key,value,"telegram",now,now).run();
   await enqueueMem0Memory(env.DB,String(env.TELEGRAM_OWNER_ID),key,value,now);
+  if(typeof env.EVENTS?.send==="function")await env.EVENTS.send({type:"memory.sync",ownerId:String(env.TELEGRAM_OWNER_ID),queuedAt:now});
   return "Saved durable memory: "+key+"\nStored in CloudPilot D1. The value will be included as context for subsequently submitted tasks.";
  }
  if(command==="/memory"){
@@ -442,6 +443,11 @@ export default {
   if(!env.DB||!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_OWNER_ID)throw new Error("Telegram response bindings are not configured");
   for(const message of batch.messages){
    const event=message.body;
+   if(event?.type==="memory.sync"&&typeof event.ownerId==="string"){
+    await processMemorySyncOutbox(env.DB,env,new Date().toISOString(),5);
+    message.ack();
+    continue;
+   }
    if(!event||event.type!=="telegram.update"||!Number.isSafeInteger(event.updateId)){message.ack();continue;}
    await env.DB.prepare("INSERT OR IGNORE INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?)").bind("telegram",String(event.updateId),event.type,JSON.stringify(event.payload),event.receivedAt).run();
    const update=event.payload, reply=await makeReply(update,env), m=telegramMessage(update);
