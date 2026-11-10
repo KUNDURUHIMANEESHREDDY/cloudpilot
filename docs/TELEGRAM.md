@@ -31,3 +31,10 @@ Pending approvals are proactively sent to every allowlisted user. The bot does n
 - The control-plane URL must use HTTPS when it is not loopback.
 
 WhatsApp Business Cloud API and rich proactive task-result notifications remain separate implementation work.
+
+
+## Telegram Business updates
+
+The Cloudflare edge webhook accepts both ordinary `message` updates and Telegram Business `business_message` updates. For Business messages, the worker persists the `business_connection_id` in the durable reply outbox and includes that same ID when calling `sendMessage`; retries therefore retain the original authorized reply route. The D1 migration `0012_telegram_business_message_outbox.sql` adds this nullable field without changing existing outbox rows.
+
+Only the configured owner ID is accepted. Business connection metadata does not expand the owner allowlist. Live production ingress must still be verified against a fresh Telegram update and matching D1 event/outbox records; unit tests alone do not certify the webhook.
