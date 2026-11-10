@@ -59,7 +59,7 @@ try {
   if (!Array.isArray(results) || results.length !== tables.length ||
       results.some((item) => item.success !== true || item.results?.length !== 1 ||
         !Number.isInteger(item.results[0].row_count) || item.results[0].row_count < 0)) {
-    throw new Error("Restored D1 did not pass all 16 application-table read checks.");
+    throw new Error("Restored D1 did not pass all 20 application-table read checks.");
   }
   console.log("ISOLATED_D1_RESTORE_DRILL_PASSED: all 20 application tables are readable in a disposable local D1 database.");
 } finally {
