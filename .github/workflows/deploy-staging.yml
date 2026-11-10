@@ -66,6 +66,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate staging Telegram bot credential before deployment
+        run: |
+          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
+          try {
+            $response = Invoke-WebRequest -Uri ("https://api.telegram.org/bot" + $botToken + "/getMe") -Method Get -UseBasicParsing -TimeoutSec 20
+            $status = [int]$response.StatusCode
+            $bot = [string]$response.Content | ConvertFrom-Json
+          } catch {
+            $status = 0
+            if ($_.Exception.Response) { try { $status = [int]$_.Exception.Response.StatusCode } catch { $status = 0 } }
+            throw "Telegram staging bot credential validation failed (HTTP $status). No staging migrations or Worker deployment were attempted."
+          }
+          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne [string]$env:TELEGRAM_STAGING_BOT_ID) {
+            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
+          }
+
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -144,14 +160,6 @@ jobs:
           if ($computedHash -ne $actionHash.ToLowerInvariant()) { throw "The D1 action JSON does not match its approved SHA-256 hash." }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "verified=true" -Encoding ASCII
           Write-Host "Verified the consumed owner-approved staging action in the isolated staging D1 database."
-
-      - name: Validate dedicated staging Telegram bot credential
-        run: |
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          $bot = Invoke-RestMethod -Uri ("https://api.telegram.org/bot" + $botToken + "/getMe") -Method Get -TimeoutSec 20
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne [string]$env:TELEGRAM_STAGING_BOT_ID) {
-            throw "Telegram token identity does not match the dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
