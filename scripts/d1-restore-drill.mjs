@@ -51,7 +51,8 @@ try {
     "task_events", "task_runs", "task_run_events", "execution_plans",
     "inference_quota_daily", "agent_memory", "task_memory", "orchestrator_jobs",
     "orchestrator_events", "task_approvals", "orchestrator_step_runs",
-    "orchestrator_step_approvals",
+    "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state",
+    "memory_archives", "memory_sync_outbox",
   ];
   const query = tables.map((table) => "SELECT COUNT(*) AS row_count FROM " + table).join(";");
   const results = JSON.parse(wrangler(["--local", "--command", query, "--json"]));
@@ -60,7 +61,7 @@ try {
         !Number.isInteger(item.results[0].row_count) || item.results[0].row_count < 0)) {
     throw new Error("Restored D1 did not pass all 16 application-table read checks.");
   }
-  console.log("ISOLATED_D1_RESTORE_DRILL_PASSED: all 16 application tables are readable in a disposable local D1 database.");
+  console.log("ISOLATED_D1_RESTORE_DRILL_PASSED: all 20 application tables are readable in a disposable local D1 database.");
 } finally {
   await rm(root, { recursive: true, force: true });
 }
