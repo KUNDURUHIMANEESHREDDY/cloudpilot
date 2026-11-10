@@ -42,11 +42,11 @@ export async function runAgentWorker(env, step, context) {
   if (!step || !AGENTS.has(step.agent)) {
     return { status: "blocked", error: "Unknown agent worker; no dispatch performed." };
   }
-  if (step.tool !== "none") {
-    return {
-      status: "blocked",
-      error: "Tool adapter unavailable for " + String(step.tool) + "; external side effects are not permitted.",
-    };
+  let adapterResult;
+  try {
+    adapterResult = executeReadOnlyAdapter(step.tool || "none", context || {});
+  } catch (error) {
+    return { status: "blocked", error: String(error?.message || "Tool adapter blocked").slice(0, 300) };
   }
   if (!isAgentExecutionEnabled(env)) {
     return {
@@ -65,8 +65,9 @@ export async function runAgentWorker(env, step, context) {
       step_id: String(item.step_id).slice(0, 80),
       result: String(item.result_text || "").slice(0, 700),
     })),
+    read_only_adapter_result: adapterResult,
     constraints: [
-      "Perform only reasoning and text analysis; no tools or external actions are available.",
+      "Perform only reasoning and text analysis using the supplied read-only adapter result; no external actions are available.",
       "Do not claim repository changes, deployments, messages, or other side effects occurred.",
       "Return a concise result with evidence, assumptions, and unresolved items.",
       "If acceptance criteria cannot be satisfied from supplied context, say so explicitly.",
