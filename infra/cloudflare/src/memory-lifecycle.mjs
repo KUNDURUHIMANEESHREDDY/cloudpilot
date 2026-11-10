@@ -188,6 +188,7 @@ async function buildSummary(db, ownerId, now) {
   lines.push("", "## Task run events (latest 200)");
   for (const row of taskRunEvents.results || []) lines.push("- " + row.created_at + " run " + row.run_id + " " + row.event_type + ": " + safeText(row.detail, 220));
   lines.push("", "## Task-scoped memory snapshots (latest 100; full set retained in D1)");
+  lines.push("- Total historical task-memory snapshots: " + Number(taskMemoryCount?.total || 0));
   for (const row of taskMemory.results || []) lines.push("- task " + row.task_id + " " + row.memory_key + ": " + safeText(row.memory_value, 300) + " (captured " + row.captured_at + ")");
   lines.push("", "## Task approval history");
   for (const row of taskApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; reason: " + safeText(row.decision_reason || "not decided", 250) + "; expires " + row.expires_at);
