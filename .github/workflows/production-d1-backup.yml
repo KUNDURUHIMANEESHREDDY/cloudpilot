@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_backup:
-        description: "Type BACKUP to export the production D1 database (read-only export)."
+        description: "Type BACKUP to export production D1. Export temporarily makes D1 unavailable while Cloudflare creates the dump; no schema or row changes are applied."
         required: true
         type: string
         default: "STOP"
@@ -27,7 +27,7 @@ jobs:
         shell: powershell -ExecutionPolicy Bypass -File {0}
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_BACKUP_TOKEN }}
       D1_BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.D1_BACKUP_ENCRYPTION_PASSPHRASE }}
     steps:
       - name: Checkout main
@@ -48,7 +48,7 @@ jobs:
       - name: Validate protected backup credentials and production target
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Set CLOUDFLARE_API_TOKEN in the protected cloudpilot-production environment."
+            throw "Set CLOUDFLARE_D1_BACKUP_TOKEN (account D1 Write only) in the protected cloudpilot-production environment."
           }
           if ([string]::IsNullOrWhiteSpace($env:D1_BACKUP_ENCRYPTION_PASSPHRASE) -or $env:D1_BACKUP_ENCRYPTION_PASSPHRASE.Length -lt 32) {
             throw "Set D1_BACKUP_ENCRYPTION_PASSPHRASE as a GitHub environment secret (minimum 32 characters). Never commit or paste it into chat."
