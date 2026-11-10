@@ -6,7 +6,6 @@ const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repo
 const MAX_STEPS = 8;
 const MAX_DESCRIPTION = 4000;
 
-const SIDE_EFFECT_TOOLS = new Set(["repository_write", "cloudflare_staging", "telegram_notify"]);
 
 /**
  * Validate the persisted plan again at dispatch time. The D1 row is durable
@@ -34,7 +33,7 @@ export function validateApprovedExecutionPlan(plan) {
     let toolInput;
     try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
     catch (error) { throw new Error("Stored plan step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
-    if (SIDE_EFFECT_TOOLS.has(step.tool) && step.risk !== "high") {
+    if (isSideEffectStep(step) && step.risk !== "high") {
       throw new Error("Stored plan side-effect step " + (index + 1) + " must be classified high risk");
     }
     return {
@@ -109,7 +108,7 @@ function parseAndValidatePlan(raw, objective) {
     let toolInput;
     try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
     catch (error) { throw new Error("Planner step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
-    if (SIDE_EFFECT_TOOLS.has(step.tool) && step.risk !== "high") {
+    if (isSideEffectStep(step) && step.risk !== "high") {
       throw new Error("Planner side-effect step " + (index + 1) + " must be classified high risk");
     }
     return {
