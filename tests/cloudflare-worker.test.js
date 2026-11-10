@@ -271,7 +271,7 @@ test("Telegram webhook queues a validated update without returning its payload",
     },
     body: JSON.stringify(update),
   }), env);
-  assert.equal(response.status, 202);
+  assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true });
   assert.equal(queued.type, "telegram.update");
   assert.equal(queued.updateId, update.update_id);
