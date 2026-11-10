@@ -144,7 +144,7 @@ The memory lifecycle migration is additive and must be applied to staging before
 
 - Apply migrations 0001–0013 to the dedicated staging D1 only; verify /ready reports ready.
 - Mem0 is optional. Without MEM0_API_KEY, D1-only memory must still pass all acceptance checks.
-- To test the hosted Mem0 path, set the staging Worker secret with Wrangler's hidden prompt: pnpm exec wrangler secret put MEM0_API_KEY --config infra/cloudflare/wrangler.staging.toml. Never paste the key into source, chat, workflow arguments or logs.
+- Mem0 remains disabled by default (`MEM0_ENABLED=false`). To test the hosted Mem0 path, first verify the current free-tier limits and disable usage-based billing/automatic upgrades in Mem0. Then set the staging Worker secret with Wrangler's hidden prompt: `pnpm exec wrangler secret put MEM0_API_KEY --config infra/cloudflare/wrangler.staging.toml`. Only after the account check, change `MEM0_ENABLED=true` and set the local addition/retrieval caps at or below the verified free allowances. Never paste the key into source, chat, workflow arguments or logs.
 - Verify the account's current free-tier allowances and disable usage-based billing/paid upgrades in Mem0 before adding the secret.
 - Use Telegram /remember and /memory-status. Confirm D1 writes succeed, the memory.sync queue event is handled, and the D1 outbox reaches done when Mem0 is configured.
 - In an isolated test database, seed usage to 70% of either configured monthly allowance and run the Cron handler. Confirm an immutable memory_archives snapshot is created, the active cloudpilot.compacted_summary is replaced, the generation advances, and Mem0 pauses for the rest of the month.
