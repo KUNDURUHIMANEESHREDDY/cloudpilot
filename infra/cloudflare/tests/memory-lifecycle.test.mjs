@@ -22,6 +22,8 @@ const migrationFiles = [
   "0011_orchestrator_step_approvals.sql",
   "0012_telegram_business_message_outbox.sql",
   "0013_memory_lifecycle.sql",
+  "0014_nvidia_runtime_control.sql",
+  "0015_orchestrator_step_evidence.sql",
 ];
 
 function asD1(database) {
