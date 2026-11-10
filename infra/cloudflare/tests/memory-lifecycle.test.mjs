@@ -115,6 +115,30 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
   }
 });
 
+test("compaction resumes from an existing archive after an interrupted prior attempt", async () => {
+  const { database, db } = fixture();
+  try {
+    database.prepare("INSERT INTO memory_usage_monthly (owner_id,month_key,additions,retrievals) VALUES (?,?,?,?)")
+      .run("owner-1", "2026-11", 7000, 0);
+    database.prepare("INSERT INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)")
+      .run("archive-existing", "owner-1", 2, "# Previously committed snapshot", "existing-digest", "{}", "2026-11-09T11:59:00.000Z");
+    const result = await compactOwnerMemory(db, {
+      MEM0_MONTHLY_ADDITION_LIMIT: "10000",
+      MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
+      MEM0_COMPACTION_THRESHOLD_PERCENT: "70",
+    }, "owner-1", "2026-11-09T12:00:00.000Z");
+    assert.equal(result.compacted, true);
+    assert.equal(result.archiveId, "archive-existing");
+    assert.equal(result.summaryHash, "existing-digest");
+    const active = database.prepare("SELECT memory_value FROM agent_memory WHERE owner_id=? AND memory_key=?")
+      .get("owner-1", "cloudpilot.compacted_summary");
+    assert.equal(active.memory_value, "# Previously committed snapshot");
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM memory_archives WHERE owner_id=?").get("owner-1").total, 1);
+  } finally {
+    database.close();
+  }
+});
+
 test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases", async () => {
   const { database, db } = fixture();
   const originalFetch = globalThis.fetch;
