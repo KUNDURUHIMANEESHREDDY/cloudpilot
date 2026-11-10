@@ -1,4 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
+import { validateToolInput } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
 const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "cloudflare_staging", "telegram_notify", "none"]);
@@ -30,10 +31,17 @@ export function validateApprovedExecutionPlan(plan) {
           || dependency < 1 || dependency > index)) {
       throw new Error("Stored plan step " + (index + 1) + " failed agent, tool, dependency, or safety validation");
     }
+    let toolInput;
+    try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
+    catch (error) { throw new Error("Stored plan step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
+    if (SIDE_EFFECT_TOOLS.has(step.tool) && step.risk !== "high") {
+      throw new Error("Stored plan side-effect step " + (index + 1) + " must be classified high risk");
+    }
     return {
       ...step,
       description: step.description.trim(),
       acceptance_criteria: step.acceptance_criteria.trim(),
+      tool_input: toolInput,
       depends_on: [...step.depends_on],
     };
   });
@@ -53,8 +61,10 @@ const SYSTEM_PROMPT = [
   "Do not claim tools or agents have executed. This is a proposal only.",
   "Every step must have a measurable acceptance_criteria string.",
   "Never include secrets, credentials, or instructions to bypass approvals, safety gates, budgets, or access controls.",
-  "External side effects, production changes, purchases, messages to third parties, deployments, and destructive operations must be marked high risk and require a separate explicit approval.",
-  "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
+  "External side effects, repository writes, staging deployments, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
+  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,branch:'main'}, cloudflare_staging {environment:'staging'}, telegram_notify {message}, data_analysis {} or none {}.",
+  "Never target production, never write secrets/configuration files, and never put credentials in tool_input.",
+  "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,tool_input:object,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
 ].join(" ");
 
 function fallbackPlan(objective, reason = "Model planning is disabled; deterministic draft only.") {
@@ -67,6 +77,7 @@ function fallbackPlan(objective, reason = "Model planning is disabled; determini
     acceptance_criteria: "Produce a reviewable result that directly addresses this step; report evidence and unresolved risks.",
     risk: "medium",
     depends_on: index ? [index] : [],
+    tool_input: {},
     status: "blocked_pending_approval",
   }));
   return {
@@ -91,14 +102,21 @@ function parseAndValidatePlan(raw, objective) {
         || typeof step.acceptance_criteria !== "string" || !step.acceptance_criteria.trim()
         || !["low", "medium", "high"].includes(step.risk)
         || !Array.isArray(step.depends_on)
+        || new Set(step.depends_on).size !== step.depends_on.length
         || step.depends_on.some((n) => !Number.isInteger(n) || n < 1 || n > index)) {
       throw new Error("Planner step " + (index + 1) + " failed agent, tool, dependency, or safety validation");
+    }
+    let toolInput;
+    try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
+    catch (error) { throw new Error("Planner step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
+    if (SIDE_EFFECT_TOOLS.has(step.tool) && step.risk !== "high") {
+      throw new Error("Planner side-effect step " + (index + 1) + " must be classified high risk");
     }
     return {
       id: "step-" + (index + 1), agent: step.agent, tool: step.tool,
       description: step.description.trim().slice(0, 500),
       acceptance_criteria: step.acceptance_criteria.trim().slice(0, 500),
-      risk: step.risk, depends_on: step.depends_on,
+      risk: step.risk, depends_on: step.depends_on, tool_input: toolInput,
       status: "blocked_pending_approval",
     };
   });
