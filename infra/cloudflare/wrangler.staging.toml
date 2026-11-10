@@ -24,6 +24,9 @@ max_retries = 2
 dead_letter_queue = "cloudpilot-events-dlq-staging"
 
 [vars]
+MEM0_MONTHLY_ADDITION_LIMIT = "10000"
+MEM0_MONTHLY_RETRIEVAL_LIMIT = "1000"
+MEM0_COMPACTION_THRESHOLD_PERCENT = "70"
 CLOUDPILOT_ENV = "staging"
 CLOUDPILOT_D1_DATABASE_ID = "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"
 CLOUDPILOT_STAGING_BASE_URL = "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev"
