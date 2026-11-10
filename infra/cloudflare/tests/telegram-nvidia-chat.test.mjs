@@ -3,15 +3,28 @@ import assert from "node:assert/strict";
 import { makeReply } from "../src/index.mjs";
 
 function fakeDb() {
+  const quota = { requests_reserved: 0, requests_used: 0, tokens_reserved: 0, tokens_used: 0, cost_microunits: 0 };
   return {
     prepare(sql) {
+      let values = [];
       return {
-        bind() { return this; },
+        bind(...args) { values = args; return this; },
         async all() { return { results: [] }; },
         async first() {
           if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
-          if (sql.includes("INSERT INTO inference_quota_daily")) return { requests_reserved: 1 };
-          if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1 };
+          if (sql.includes("SELECT requests_reserved,requests_used,tokens_reserved,tokens_used,cost_microunits")) return { ...quota };
+          if (sql.includes("INSERT INTO inference_quota_daily")) {
+            quota.requests_reserved += 1;
+            quota.tokens_reserved += Number(values[2] || 0);
+            return { requests_reserved: quota.requests_reserved };
+          }
+          if (sql.includes("UPDATE inference_quota_daily")) {
+            quota.requests_reserved -= 1;
+            quota.requests_used += 1;
+            quota.tokens_reserved -= Number(values[0] || 0);
+            quota.tokens_used += Number(values[1] || 0);
+            return { requests_used: quota.requests_used, tokens_used: quota.tokens_used };
+          }
           return null;
         }
       };
@@ -42,6 +55,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
     requestUrl = String(url);
     requestBody = JSON.parse(options.body);
     return new Response(JSON.stringify({
+      model: "stepfun-ai/step-5-preview",
       choices: [{ message: { content: "Hello from NVIDIA NIM" } }],
       usage: { prompt_tokens: 12, completion_tokens: 5 }
     }), { status: 200, headers: { "content-type": "application/json" } });
@@ -64,6 +78,42 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
     assert.match(requestUrl, /\/v1\/chat\/completions$/);
     assert.match(requestBody.messages.at(-1).content, /What can you do\?/);
     assert.equal(requestBody.model, "stepfun-ai/step-5-preview");
+    assert.equal(requestBody.max_tokens, 256);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("unique NVIDIA live-check command confirms returned model, latency, and D1 settlement", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({
+      model: "stepfun-ai/step-5-preview",
+      choices: [{ message: { content: "NIM_OK" } }],
+      usage: { prompt_tokens: 9, completion_tokens: 2 }
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const reply = await makeReply({
+      update_id: 104,
+      message: { text: "CLOUDPILOT_NIM_LIVE_CHECK_20261110_TEST1234", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
+    }, {
+      TELEGRAM_OWNER_ID: "12345",
+      NVIDIA_NIM_EXECUTION_ENABLED: "true",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_API_KEY: "test-key",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+      NVIDIA_NIM_FALLBACK_MODELS: "",
+      DB: fakeDb()
+    });
+    assert.match(reply, /Result: NIM_OK/);
+    assert.match(reply, /Returned model: stepfun-ai\\/step-5-preview/);
+    assert.match(reply, /Latency: \\d+ ms/);
+    assert.match(reply, /D1 quota settlement: CONFIRMED/);
+    assert.equal(requestBody.max_tokens, 128);
   } finally {
     globalThis.fetch = originalFetch;
   }
