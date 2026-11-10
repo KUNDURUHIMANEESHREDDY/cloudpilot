@@ -222,7 +222,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const rawBase = typeof env.CLOUDPILOT_STAGING_BASE_URL === "string" ? env.CLOUDPILOT_STAGING_BASE_URL.trim() : "";
     let base;
     try { base = new URL(rawBase); } catch { throw new Error("Staging verification URL is not configured"); }
-    if (base.protocol !== "https:" || !/\\.workers\\.dev$/.test(base.hostname) || base.username || base.password || base.search || base.hash) {
+    if (base.protocol !== "https:" || !/\.workers\.dev$/.test(base.hostname) || base.username || base.password || base.search || base.hash) {
       throw new Error("Staging verification is restricted to an HTTPS workers.dev hostname");
     }
     const healthResponse = await fetch(new URL("/health", base), { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(10000) });
