@@ -25,5 +25,15 @@ test("production release gate is independent of staging and enforces planning-on
 test("production release isolates D1 migration and Worker deployment credentials", () => {
   assert.match(release, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
   assert.match(release, /CLOUDFLARE_WORKERS_DEPLOY_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_WORKERS_DEPLOY_TOKEN\s*\}\}/);
-  assert.match(release, /Deploy production Worker[\s\S]*?CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_WORKERS_DEPLOY_TOKEN\s*\}\}/);
+  assert.match(release, /Deploy the preflighted production Worker version[\s\S]*?CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_WORKERS_DEPLOY_TOKEN\s*\}\}/);
+});
+
+test("production Worker upload permission is verified before D1 migrations and the exact uploaded version is deployed", () => {
+  const upload = release.indexOf("Upload production Worker version as a permission preflight");
+  const migration = release.indexOf("Apply reviewed migrations to production D1");
+  const deploy = release.indexOf("Deploy the preflighted production Worker version");
+  assert.ok(upload >= 0 && migration > upload && deploy > migration, "upload preflight must run before migration and deployment");
+  assert.match(release, /wrangler versions upload/);
+  assert.match(release, /Workers Scripts > Write/);
+  assert.match(release, /wrangler versions deploy "\$\(\$env:CLOUDPILOT_VERSION_ID\)@100%"/);
 });
