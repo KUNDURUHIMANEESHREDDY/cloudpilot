@@ -63,8 +63,14 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
 
-      - name: Validate operational shell scripts
+      - name: Validate operational scripts
         run: |
+          node --check infra/cloudflare/scripts/staging-acceptance.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Staging acceptance script syntax validation failed." }
+          node --check infra/cloudflare/scripts/install-staging-secrets.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Staging secret installer syntax validation failed." }
+          node --check infra/scripts/worker-bootstrap.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Worker bootstrap script syntax validation failed." }
           $bash = 'C:\Program Files\Git\bin\bash.exe'
           if (-not (Test-Path $bash)) {
             throw "Git for Windows bash is required at $bash"
