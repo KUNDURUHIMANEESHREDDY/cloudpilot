@@ -1,17 +1,14 @@
 const PROVIDER = "nvidia-nim";
 // No arbitrary CloudPilot daily cap; provider/account limits remain authoritative.
-const MAX_REQUESTS_PER_DAY = Number.MAX_SAFE_INTEGER;
-const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
+const MAX_REQUESTS_PER_DAY = 10;
+const MAX_TOKENS_PER_DAY = 10000;
 const MAX_INPUT_BYTES = 8000;
 const MAX_OUTPUT_TOKENS = 1000;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 30000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function isNvidiaNimProductionEntitlementConfirmed(env, now = Date.now()) {
-  // Owner-confirmed production entitlement for the explicitly approved hosted API endpoint.
-  // This is an owner attestation, not independent verification by NVIDIA.
-  const raw = env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
+function isFreshAttestation(raw, now = Date.now()) {
   if (typeof raw !== "string" || !raw.trim()) return false;
   const verifiedAt = Date.parse(raw);
   return Number.isFinite(verifiedAt)
@@ -19,9 +16,48 @@ export function isNvidiaNimProductionEntitlementConfirmed(env, now = Date.now())
     && now - verifiedAt <= VERIFICATION_MAX_AGE_MS;
 }
 
+export function isNvidiaNimProductionEntitlementConfirmed(env, now = Date.now()) {
+  // Require an operator-verified NVIDIA AI Enterprise entitlement. A free Developer
+  // Program/API trial marker is deliberately not accepted for production inference.
+  return typeof env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_ID === "string"
+    && Boolean(env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_ID.trim())
+    && isFreshAttestation(env.NVIDIA_NIM_AI_ENTERPRISE_LICENSE_VERIFIED_AT, now);
+}
+
+export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
+  // Fail closed unless the account's zero-cash-cost terms have been independently checked.
+  return env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0"
+    && isFreshAttestation(env.NVIDIA_NIM_ZERO_COST_VERIFIED_AT, now);
+}
+
+export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
+  const entitlement = isNvidiaNimProductionEntitlementConfirmed(env, now);
+  const zeroCost = isNvidiaNimZeroCostConfirmed(env, now);
+  const configured = isNvidiaNimConfigured(env, now);
+  const flagsEnabled = env.NVIDIA_NIM_EXECUTION_ENABLED === "true"
+    || env.NVIDIA_NIM_PLANNING_ENABLED === "true";
+  let reason = null;
+  if (!entitlement) reason = "production_entitlement_unverified";
+  else if (!zeroCost) reason = "zero_cost_terms_unverified";
+  else if (!configured) reason = "provider_configuration_incomplete";
+  else if (!flagsEnabled) reason = "feature_flags_disabled";
+  else if (!runtimeEnabled) reason = "runtime_disabled";
+  return {
+    status: reason ? "disabled" : "ready",
+    configured,
+    runtime_enabled: Boolean(runtimeEnabled),
+    production_entitlement_verified: entitlement,
+    zero_cost_verified: zeroCost,
+    reason
+  };
+}
+
 function validateConfig(env, now = Date.now()) {
   if (!isNvidiaNimProductionEntitlementConfirmed(env, now)) {
-    throw new Error("NVIDIA NIM disabled: owner-confirmed production entitlement marker is missing or expired");
+    throw new Error("NVIDIA NIM disabled: NVIDIA AI Enterprise production entitlement is missing or unverified");
+  }
+  if (!isNvidiaNimZeroCostConfirmed(env, now)) {
+    throw new Error("NVIDIA NIM disabled: zero-cost account terms are missing or unverified");
   }
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
     throw new Error("NVIDIA NIM disabled: Worker secret NVIDIA_NIM_API_KEY is missing");
