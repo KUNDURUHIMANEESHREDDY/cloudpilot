@@ -15,6 +15,52 @@ export function hasAcceptedStepEvidence(rows) {
   });
 }
 
+export async function finalizeD1NativeCompletedJobs(env, now) {
+  const ownerId = typeof env.TELEGRAM_OWNER_ID === "string" ? env.TELEGRAM_OWNER_ID.trim() : "";
+  if (!ownerId) return { finalized: 0, reason: "owner_identity_unavailable" };
+  const due = await env.DB.prepare(`
+    SELECT j.id,j.task_id,p.plan_json
+    FROM orchestrator_jobs j
+    JOIN tasks t ON t.id=j.task_id
+    JOIN task_approvals a ON a.task_id=j.task_id
+    JOIN execution_plans p ON p.task_id=j.task_id
+    WHERE a.status='approved' AND a.owner_id=? AND p.status='approved'
+      AND t.status IN ('awaiting_provider','running')
+      AND (j.status='blocked' OR (j.status='leased' AND j.lease_until<=?))
+    ORDER BY j.created_at LIMIT 10
+  `).bind(ownerId,now).all();
+  let finalized = 0;
+  for (const job of due?.results || []) {
+    const lease = crypto.randomUUID();
+    const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='blocked' OR (status='leased' AND lease_until<=?)) AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(lease,new Date(Date.parse(now)+60000).toISOString(),now,job.id,now,job.task_id,ownerId,job.task_id).run();
+    if (Number(claimed?.meta?.changes || 0) !== 1) continue;
+    try {
+      let plan;
+      try { plan = validateApprovedExecutionPlan(JSON.parse(job.plan_json)); }
+      catch { throw new Error("Stored execution plan failed finalization validation"); }
+      const ledger = await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
+      const rows = ledger?.results || [];
+      if (rows.length !== plan.steps.length || !hasAcceptedStepEvidence(rows)) {
+        await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
+        continue;
+      }
+      await env.DB.batch([
+        env.DB.prepare("UPDATE execution_plans SET status='completed',updated_at=? WHERE task_id=? AND status='approved'").bind(now,job.task_id),
+        env.DB.prepare("UPDATE tasks SET status='succeeded',updated_at=? WHERE id=? AND status IN ('awaiting_provider','running')").bind(now,job.task_id),
+        env.DB.prepare("UPDATE task_runs SET state='succeeded',completed_at=?,updated_at=? WHERE task_id=? AND state IN ('awaiting_provider','queued','running')").bind(now,now,job.task_id),
+        env.DB.prepare("UPDATE orchestrator_jobs SET status='linked',lease_token=NULL,lease_until=NULL,last_error=NULL,completed_at=?,updated_at=? WHERE id=? AND lease_token=?").bind(now,now,job.id,lease),
+        env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.completed","All approved agent steps have persisted accepted evaluator evidence.",now),
+      ]);
+      finalized++;
+    } catch (error) {
+      const message = String(error?.message || "Evidence-backed task finalization failed").slice(0,500);
+      await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(message,now,job.id,lease).run();
+      await env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.finalization_error",message,now).run();
+    }
+  }
+  return { finalized };
+}
+
 async function notifyStepApprovalOwner(env, approval, job, step, actionHash, now) {
   const token = typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
   if (!token) return;
