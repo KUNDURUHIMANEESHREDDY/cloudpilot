@@ -30,15 +30,23 @@ export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
     && isFreshAttestation(env.NVIDIA_NIM_ZERO_COST_VERIFIED_AT, now);
 }
 
+export function isNvidiaNimBillingReconciled(env, now = Date.now()) {
+  // The inference response exposes token usage, not a billable monetary amount.
+  // Require a recent manual reconciliation against NVIDIA's account billing/credit ledger.
+  return isFreshAttestation(env.NVIDIA_NIM_BILLING_RECONCILED_AT, now);
+}
+
 export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
   const entitlement = isNvidiaNimProductionEntitlementConfirmed(env, now);
   const zeroCost = isNvidiaNimZeroCostConfirmed(env, now);
+  const billingReconciled = isNvidiaNimBillingReconciled(env, now);
   const configured = isNvidiaNimConfigured(env, now);
   const flagsEnabled = env.NVIDIA_NIM_EXECUTION_ENABLED === "true"
     || env.NVIDIA_NIM_PLANNING_ENABLED === "true";
   let reason = null;
   if (!entitlement) reason = "production_entitlement_unverified";
   else if (!zeroCost) reason = "zero_cost_terms_unverified";
+  else if (!billingReconciled) reason = "billing_reconciliation_unverified";
   else if (!configured) reason = "provider_configuration_incomplete";
   else if (!flagsEnabled) reason = "feature_flags_disabled";
   else if (!runtimeEnabled) reason = "runtime_disabled";
@@ -48,6 +56,7 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
     runtime_enabled: Boolean(runtimeEnabled),
     production_entitlement_verified: entitlement,
     zero_cost_verified: zeroCost,
+    billing_reconciled: billingReconciled,
     reason
   };
 }
@@ -58,6 +67,9 @@ function validateConfig(env, now = Date.now()) {
   }
   if (!isNvidiaNimZeroCostConfirmed(env, now)) {
     throw new Error("NVIDIA NIM disabled: zero-cost account terms are missing or unverified");
+  }
+  if (!isNvidiaNimBillingReconciled(env, now)) {
+    throw new Error("NVIDIA NIM disabled: latest NVIDIA billing/credit reconciliation is missing or stale");
   }
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
     throw new Error("NVIDIA NIM disabled: Worker secret NVIDIA_NIM_API_KEY is missing");
