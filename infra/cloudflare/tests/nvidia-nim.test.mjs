@@ -5,6 +5,7 @@ import {
   getNvidiaNimReadiness,
   isNvidiaNimProductionEntitlementConfirmed,
   isNvidiaNimZeroCostConfirmed,
+  isNvidiaNimBillingReconciled,
   NVIDIA_NIM_LIMITS
 } from "../src/nvidia-nim.mjs";
 
@@ -14,6 +15,7 @@ const validEnv = {
   NVIDIA_NIM_AI_ENTERPRISE_LICENSE_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
   NVIDIA_NIM_ZERO_COST_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
+  NVIDIA_NIM_BILLING_RECONCILED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_API_KEY: "test",
   NVIDIA_NIM_MODEL: "test-model",
   NVIDIA_NIM_EXECUTION_ENABLED: "true",
@@ -60,6 +62,14 @@ test("readiness reports the exact blocking reason and never infers readiness fro
   assert.equal(readiness.configured, false);
 });
 
+test("requires a recent billing reconciliation before production readiness", () => {
+  assert.equal(isNvidiaNimBillingReconciled(validEnv, now), true);
+  assert.equal(isNvidiaNimBillingReconciled({
+    ...validEnv,
+    NVIDIA_NIM_BILLING_RECONCILED_AT: ""
+  }, now), false);
+});
+
 test("readiness remains disabled until the runtime switch is enabled", () => {
   const readiness = getNvidiaNimReadiness(validEnv, false, now);
   assert.equal(readiness.status, "disabled");
@@ -72,6 +82,7 @@ test("reports ready only when entitlement, zero-cost terms, configuration, flags
   assert.equal(readiness.reason, null);
   assert.equal(readiness.production_entitlement_verified, true);
   assert.equal(readiness.zero_cost_verified, true);
+  assert.equal(readiness.billing_reconciled, true);
 });
 
 test("enforces finite daily limits and per-request safety bounds", () => {
@@ -108,9 +119,9 @@ test("blocks inference before network access when zero-cost terms are unverified
     await assert.rejects(
       completeNvidiaNim({
         ...validEnv,
-        NVIDIA_NIM_ZERO_COST_VERIFIED_AT: ""
+        NVIDIA_NIM_BILLING_RECONCILED_AT: ""
       }, request),
-      /zero-cost account terms are missing or unverified/
+      /latest NVIDIA billing\/credit reconciliation is missing or stale/
     );
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
