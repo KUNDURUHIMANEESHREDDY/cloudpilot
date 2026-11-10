@@ -95,5 +95,5 @@ test("staging migration directory contains the complete reviewed sequence", () =
   assert.match(runtimeControl, /enabled INTEGER NOT NULL DEFAULT 0 CHECK \(enabled IN \(0, 1\)\)/);
   const stepEvidence = readFileSync(resolve(migrationsDir, "0015_orchestrator_step_evidence.sql"), "utf8");
   assert.match(stepEvidence, /ALTER TABLE orchestrator_step_runs/);
-  assert.match(stepEvidence, /evaluation_json TEXT CHECK \(evaluation_json IS NULL OR json_valid\(evaluation_json\)\)/);
+  assert.match(stepEvidence, /evaluation_json TEXT\s+CHECK \(evaluation_json IS NULL OR json_valid\(evaluation_json\)\)/);
 });
