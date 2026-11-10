@@ -35,5 +35,7 @@ test("production Worker upload permission is verified before D1 migrations and t
   assert.ok(upload >= 0 && migration > upload && deploy > migration, "upload preflight must run before migration and deployment");
   assert.match(release, /wrangler versions upload/);
   assert.match(release, /Workers Scripts > Write/);
+  assert.match(release, /\$ErrorActionPreference = "Continue"/);
+  assert.match(release, /\$uploadExitCode = \$LASTEXITCODE/);
   assert.match(release, /wrangler versions deploy "\$\(\$env:CLOUDPILOT_VERSION_ID\)@100%"/);
 });

@@ -134,14 +134,18 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
         run: |
+          # Wrangler emits a non-fatal legacy-script warning on stderr; PowerShell 5.1 treats native stderr as an error record under the runner default Stop preference.
+          $ErrorActionPreference = "Continue"
           $identity = pnpm exec wrangler whoami 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare Worker deploy token authentication failed: $identity" }
+          $identityExitCode = $LASTEXITCODE
+          if ($identityExitCode -ne 0) { throw "Cloudflare Worker deploy token authentication failed: $identity" }
           if ($identity -notmatch "e15f135fd5ae49e30f892777aebec675") {
             throw "Worker deploy token is not scoped to the CloudPilot production account. Refusing migrations and deployment."
           }
           $releaseMessage = "CloudPilot production release $env:GITHUB_SHA"
           $uploadOutput = pnpm exec wrangler versions upload --config infra/cloudflare/wrangler.toml --message $releaseMessage 2>&1 | Out-String
-          if ($LASTEXITCODE -ne 0) {
+          $uploadExitCode = $LASTEXITCODE
+          if ($uploadExitCode -ne 0) {
             throw "Cloudflare refused the production Worker version upload. Grant this token Account > Workers Scripts > Write on the CloudPilot production account. D1 migrations were not run. $uploadOutput"
           }
           Write-Host $uploadOutput
