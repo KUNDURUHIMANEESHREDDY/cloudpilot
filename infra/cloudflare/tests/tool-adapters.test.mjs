@@ -109,6 +109,8 @@ test("staging adapter dispatches only the approved staging workflow to main", as
     assert.equal(body.inputs.approval_database_id, "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
     assert.equal(body.inputs.approval_id, "approval-123");
     assert.equal(JSON.parse(result.output).dispatch, "accepted");
+    assert.equal(result.status, "dispatched", "workflow dispatch acceptance is not deployment completion");
+    assert.equal(JSON.parse(result.output).deployment_complete, false);
   } finally { globalThis.fetch = originalFetch; }
 });
 
