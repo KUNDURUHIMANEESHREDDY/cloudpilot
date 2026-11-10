@@ -32,9 +32,10 @@ CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "false"
 NVIDIA_NIM_PLANNING_ENABLED = "false"
 NVIDIA_NIM_MODEL = "mistralai/mistral-large-4-1t-a52b"
 NVIDIA_NIM_TIMEOUT_MS = "15000"
-CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"
-NVIDIA_NIM_EXECUTION_ENABLED = "true"
+CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false"
+NVIDIA_NIM_EXECUTION_ENABLED = "false"
 TELEGRAM_OWNER_ID = "8593447241"
+CLOUDPILOT_STAGING_BASE_URL = "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev"
 
 # NVIDIA NIM inference uses the guarded HTTPS adapter; no Cloudflare Workers AI binding or paid AI product is configured.
 
