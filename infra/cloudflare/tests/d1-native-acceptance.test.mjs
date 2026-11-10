@@ -88,7 +88,7 @@ function makeEnv(DB) {
   };
 }
 
-function queueMessage(text, updateId) {
+function queueMessage(text, updateId, extraMessage = {}) {
   let acknowledged = false;
   return {
     message: {
@@ -102,6 +102,7 @@ function queueMessage(text, updateId) {
             text,
             from: { id: OWNER },
             chat: { id: OWNER },
+            ...extraMessage,
           },
         },
       },
@@ -113,8 +114,8 @@ function queueMessage(text, updateId) {
   };
 }
 
-async function processTelegram(DB, text, updateId, fetchHandler) {
-  const item = queueMessage(text, updateId);
+async function processTelegram(DB, text, updateId, fetchHandler, extraMessage = {}) {
+  const item = queueMessage(text, updateId, extraMessage);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchHandler;
   try {
@@ -152,6 +153,28 @@ async function createTask(DB, updateId, sent) {
   assert.equal(result.status, "pending");
   return { taskId, approvalId: result.id };
 }
+
+test("private topic routing: reply follows the topic created immediately before the message", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const sent = [];
+    const topic = queueMessage(null, 700, {
+      message_thread_id: 746,
+      forum_topic_created: { name: "/help" },
+    });
+    await worker.queue({ messages: [topic.message] }, makeEnv(DB));
+    assert.equal(topic.acknowledged(), true);
+
+    const reply = await processTelegram(DB, "/help", 701, telegramOk(sent));
+    assert.equal(reply.acknowledged(), true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].chat_id, OWNER);
+    assert.equal(sent[0].message_thread_id, 746);
+    assert.equal(sqlite.prepare("SELECT thread_id FROM telegram_reply_outbox WHERE update_id='701'").get().thread_id, 746);
+  } finally {
+    close();
+  }
+});
 
 test("live-path contract: duplicate Telegram delivery creates one task, approval, run, plan and orchestrator job", async () => {
   const { DB, sqlite, close } = createD1();
