@@ -87,7 +87,7 @@ async function mem0Request(env, path, method, body) {
     method,
     headers: { "authorization": "Token " + key, "content-type": "application/json", "accept": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(12000)
   });
   const data = await response.json().catch(() => null);
@@ -97,6 +97,22 @@ async function mem0Request(env, path, method, body) {
     throw error;
   }
   return data || {};
+}
+
+
+export async function checkMem0Connectivity(env, ownerId) {
+  if (!mem0Enabled(env)) return { status: "not_configured", configured: false, authenticated: false, http_status: null };
+  try {
+    const data = await mem0Request(env, "/v3/memories/search/", "POST", {
+      query: "CloudPilot production connectivity check",
+      filters: { user_id: scopeId(ownerId) },
+      top_k: 1
+    });
+    return { status: "authenticated", configured: true, authenticated: true, http_status: 200, result_count: Array.isArray(data.results) ? data.results.length : 0 };
+  } catch (error) {
+    const status = Number(error?.status || 0);
+    return { status: status === 401 || status === 403 ? "unauthorized" : "unavailable", configured: true, authenticated: false, http_status: status || null, error_kind: String(error?.name || "Error").slice(0,60), error_hint: safeText(error?.message || "unknown", 140) };
+  }
 }
 
 export async function searchMem0Memory(db, env, ownerId, query, now = new Date().toISOString()) {
