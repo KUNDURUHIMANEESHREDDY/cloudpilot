@@ -129,6 +129,16 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify Worker deployment token and account before migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
+        run: |
+          $identity = pnpm exec wrangler whoami 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare Worker deploy token authentication failed: $identity" }
+          if ($identity -notmatch "e15f135fd5ae49e30f892777aebec675") {
+            throw "Worker deploy token is not scoped to the CloudPilot production account. Refusing migrations and deployment."
+          }
+
       - name: Apply reviewed migrations to production D1
         run: |
           pnpm exec wrangler d1 migrations apply cloudpilot --remote --config infra/cloudflare/wrangler.toml
