@@ -21,6 +21,23 @@ The production workflow repeats build, tests, dependency audit and secret scan o
 - An approved task remains blocked until the separate inference and agent-execution gates are enabled. Planning is configured for NVIDIA NIM only when its current zero-cost entitlement marker, key and model are valid; deterministic fallback remains a non-executing draft.
 - Production D1-native parity is not yet accepted end to end. Do not infer live Telegram ingress or live NVIDIA inference from configuration or staging acceptance.
 
+## Approved-task-to-agent-step lifecycle gate
+
+Migration `0015_orchestrator_step_evidence.sql` adds a durable evaluator record to each agent-step ledger row. A step is eligible for task completion only when:
+- its ledger state is `succeeded`;
+- its result text is non-empty; and
+- its persisted evaluator JSON has `decision=accepted`, `accepted=true`, and a non-empty rationale.
+
+A successful model response or an accepted GitHub Actions dispatch is not completion evidence. The staging deployment adapter reports `dispatched`; the staging workflow records `succeeded` plus accepted evidence only after deployment, migration, health/readiness and acceptance checks pass. The scheduled dispatcher then finalizes the task from the durable ledger. Ambiguous side-effect outcomes remain in owner review and are not automatically replayed.
+
+Required validation before execution can be enabled:
+- Exercise task approval, plan approval, dependency ordering, per-step hash approval, rejection, expiry and owner-only access.
+- Verify lease claims are conditional and duplicate scheduler invocations cannot claim the same job/step.
+- Force expired step leases and transport/provider ambiguity; prove side effects are not replayed without fresh owner authorization.
+- Prove model output without evaluator acceptance cannot complete a step or task.
+- Run controlled inference tests against isolated staging D1 only after the owner verifies the provider's zero-cost entitlement and supplies staging-only secrets.
+- Keep production `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false` and `NVIDIA_NIM_EXECUTION_ENABLED=false` until the full acceptance record is reviewed.
+
 ## Required GitHub configuration
 
 ### `cloudpilot-staging`
