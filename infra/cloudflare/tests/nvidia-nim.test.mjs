@@ -11,7 +11,7 @@ test("keeps inference disabled when free-tier verification is missing", async ()
   try {
     await assert.rejects(
       completeNvidiaNim({ NVIDIA_NIM_API_KEY: "test", NVIDIA_NIM_MODEL: "test-model" , DB: {} }, request),
-      /free-tier entitlement has not been verified/
+      /owner-confirmed production entitlement marker is missing or expired/
     );
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
