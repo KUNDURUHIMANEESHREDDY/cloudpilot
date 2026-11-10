@@ -164,3 +164,12 @@ Production remains locked. Do not run the new production release until its CI, W
 - Compaction writes the immutable D1 archive before replacing the active summary, advances the Mem0 generation, and pauses Mem0 calls for the rest of the month. It never deletes D1 execution history. Mem0 old generations are no longer queried; remote deletion is intentionally not automatic because Mem0 deletion is asynchronous.
 - The summary is deterministic and based on persisted D1 owner memories, task-scoped memory snapshots, tasks, task/run events, orchestrator events, approvals, agent-step results and recovery records. It redacts common credential patterns before Mem0 sync, preserves complete raw history in D1, and does not consume model inference quota.
 - Not yet verified: local/hosted tests on this exact main head, staging migration 0013, staging Worker deployment, Mem0 API key configuration, live Mem0 add/search, threshold compaction under live usage, or production rollout. Do not mark this capability runtime-verified until those gates pass.
+
+## Approved-task-to-agent-step lifecycle hardening — 10 November 2026
+
+- Added migration `0015_orchestrator_step_evidence.sql` to persist evaluator decisions on each agent-step ledger row.
+- Task completion now requires every planned step to be `succeeded`, have non-empty result text, and have persisted evaluator evidence with `decision=accepted`, `accepted=true`, and a non-empty rationale. Missing evidence emits `orchestrator.completion_evidence_missing` and leaves the task blocked.
+- Staging workflow dispatch is now distinguished from deployment completion. The adapter returns `dispatched`; the agent runtime does not treat a GitHub Actions 204 dispatch acknowledgement as completed side-effect evidence. Only the successful staging workflow records the step as succeeded with accepted evidence after its checks pass.
+- Added regression coverage for evidence-gated completion, the staging dispatch/completion boundary, the migration sequence and production execution locks. Updated migration fixtures to include migrations 0014 and 0015.
+- Production `CLOUDPILOT_AGENT_EXECUTION_ENABLED` and `NVIDIA_NIM_EXECUTION_ENABLED` remain false.
+- Not yet verified on a runner: build/typecheck, complete Cloudflare test suite, migration application to isolated staging D1, controlled staging inference, end-to-end approved execution, duplicate scheduler concurrency and crash/ambiguous-outcome recovery. The connected Windows runner was offline during this work; no staging or production deployment was attempted.
