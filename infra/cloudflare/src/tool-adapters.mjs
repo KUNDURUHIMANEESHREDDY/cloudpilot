@@ -135,18 +135,6 @@ async function research(query) {
   };
 }
 
-async function readRepository(path) {
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const data = await githubRequest({ CLOUDPILOT_GITHUB_TOKEN: globalThis.__unused }, "/contents/" + encodedPath + "?ref=main");
-  if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") {
-    throw new Error("GitHub path did not resolve to a regular UTF-8 file");
-  }
-  const content = decodeBase64Utf8(data.content);
-  if (new TextEncoder().encode(content).byteLength > MAX_REPOSITORY_FILE_BYTES) {
-    throw new Error("Repository file exceeds the 128 KiB read limit");
-  }
-  return { repository: DEFAULT_REPOSITORY, path, sha: data.sha, content: content.slice(0, MAX_REPOSITORY_FILE_BYTES) };
-}
 
 export async function executeToolAdapter(env, tool, rawInput, context = {}) {
   const input = validateToolInput(tool, rawInput || {});
