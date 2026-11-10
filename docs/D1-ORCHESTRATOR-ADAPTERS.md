@@ -13,7 +13,7 @@ Read-only adapters:
 
 Owner-approved side effects:
 
-- `repository_write`: writes a bounded source-file payload directly to `main`.
+- `repository_write`: writes a bounded source-file payload directly to `main`, but only when the owner-approved `expected_sha` still matches the file observed during review (or is `null` for a new file).
 - `cloudflare_staging` with `operation: "deploy"`: dispatches the staging deployment workflow on the self-hosted Windows runner.
 - `telegram_notify`: sends only to the configured owner chat.
 
