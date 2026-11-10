@@ -19,7 +19,7 @@ test("tool input validation restricts repository paths and deployment targets", 
 });
 
 test("approval action hashes are deterministic and bind tool plus exact input", async () => {
-  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null, expected_sha: null } };
+  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null } };
   const action = buildToolAction(step);
   assert.equal(action.version, 1);
   assert.equal(action.tool, "repository_write");
@@ -105,7 +105,8 @@ test("staging adapter dispatches only the approved staging workflow to main", as
     assert.equal(call.options.method, "POST");
     const body = JSON.parse(call.options.body);
     assert.equal(body.ref, "main");
-    assert.equal(body.inputs.environment, undefined);
+    assert.equal(body.inputs.mode, "approved_action");
+    assert.equal(body.inputs.approval_database_id, "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
     assert.equal(body.inputs.approval_id, "approval-123");
     assert.equal(JSON.parse(result.output).dispatch, "accepted");
   } finally { globalThis.fetch = originalFetch; }
