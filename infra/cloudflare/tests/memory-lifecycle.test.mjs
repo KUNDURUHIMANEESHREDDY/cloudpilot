@@ -3,12 +3,66 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { compactOwnerMemory, getMemoryStatus } from "../src/memory-lifecycle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const migration = readFileSync(resolve(here, "../migrations/0013_memory_lifecycle.sql"), "utf8");
-const source = readFileSync(resolve(here, "../src/memory-lifecycle.mjs"), "utf8");
+const migrationsDir = resolve(here, "../migrations");
+const migrationFiles = [
+  "0001_initial.sql",
+  "0002_telegram_reply_outbox.sql",
+  "0003_task_inbox.sql",
+  "0004_task_run_ledger.sql",
+  "0005_execution_plans_and_inference_quota.sql",
+  "0006_pipeline_bridge.sql",
+  "0007_task_lifecycle_states.sql",
+  "0008_orchestrator_memory_recovery.sql",
+  "0009_d1_native_approvals.sql",
+  "0010_orchestrator_step_runs.sql",
+  "0011_orchestrator_step_approvals.sql",
+  "0012_telegram_business_message_outbox.sql",
+  "0013_memory_lifecycle.sql",
+];
+
+function asD1(database) {
+  return {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async run() {
+          const result = database.prepare(sql).run(...values);
+          return { success: true, meta: { changes: result.changes } };
+        },
+        async all() { return { results: database.prepare(sql).all(...values) }; },
+        async first() { return database.prepare(sql).get(...values) ?? null; },
+      };
+      return statement;
+    },
+  };
+}
+
+function fixture() {
+  const database = new DatabaseSync(":memory:");
+  database.exec("PRAGMA foreign_keys=ON");
+  for (const file of migrationFiles) database.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
+  database.prepare(`INSERT INTO tasks
+    (id,source,source_event_id,owner_id,description,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(
+      "task-1", "telegram", "event-1", "owner-1", "Finish CloudPilot memory lifecycle",
+      "awaiting_provider", "2026-11-01T00:00:00.000Z", "2026-11-09T00:00:00.000Z"
+    );
+  database.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
+    .run("mem-1", "owner-1", "project.database", "Cloudflare D1 is canonical", "telegram", "2026-11-01", "2026-11-09");
+  database.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
+    .run("task-1", "task.completed", "Memory lifecycle implementation was verified", "2026-11-09T00:00:00.000Z");
+  database.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,?,0,5,?,?,?)")
+    .run("job-1", "task-1", "blocked", "2026-11-09", "2026-11-09", "2026-11-09");
+  return { database, db: asD1(database) };
+}
 
 test("memory lifecycle migration is additive and preserves archived generations", () => {
+  const migration = readFileSync(resolve(migrationsDir, "0013_memory_lifecycle.sql"), "utf8");
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_usage_monthly/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_compaction_state/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_archives/);
@@ -16,23 +70,54 @@ test("memory lifecycle migration is additive and preserves archived generations"
   assert.doesNotMatch(migration, /DROP TABLE|DELETE FROM|ALTER TABLE .*DROP/i);
 });
 
-test("Mem0 calls use scoped Token authentication and bounded retrieval", () => {
-  assert.match(source, /Authorization|authorization.*Token/);
+test("threshold compaction archives a complete D1 snapshot before replacing active memory", async () => {
+  const { database, db } = fixture();
+  try {
+    database.prepare("INSERT INTO memory_usage_monthly (owner_id,month_key,additions,retrievals) VALUES (?,?,?,?)")
+      .run("owner-1", "2026-11", 7000, 0);
+    const result = await compactOwnerMemory(db, {
+      MEM0_MONTHLY_ADDITION_LIMIT: "10000",
+      MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
+      MEM0_COMPACTION_THRESHOLD_PERCENT: "70",
+    }, "owner-1", "2026-11-09T12:00:00.000Z");
+    assert.equal(result.compacted, true);
+    assert.equal(result.generation, 2);
+    assert.equal(result.counts.tasks, 1);
+    assert.equal(result.counts.task_events, 1);
+    assert.equal(result.mem0Seed, "deferred");
+
+    const archive = database.prepare("SELECT summary,summary_hash FROM memory_archives WHERE owner_id='owner-1' AND generation=2").get();
+    assert.match(archive.summary, /Finish CloudPilot memory lifecycle/);
+    assert.match(archive.summary, /Memory lifecycle implementation was verified/);
+    assert.match(archive.summary, /Cloudflare D1 is canonical/);
+    assert.ok(archive.summary_hash.length >= 16);
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id='task-1'").get().total, 1);
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM memory_archives WHERE owner_id='owner-1'").get().total, 1);
+    const active = database.prepare("SELECT memory_value,source FROM agent_memory WHERE owner_id='owner-1' AND memory_key='cloudpilot.compacted_summary'").get();
+    assert.match(active.memory_value, /CloudPilot compacted operational memory/);
+    assert.equal(active.source, "automatic_compaction");
+    const status = await getMemoryStatus(db, {}, "owner-1", "2026-11-09T12:00:00.000Z");
+    assert.equal(status.mem0Paused, true);
+    assert.equal(status.activeGeneration, 2);
+    assert.equal(status.archives, 1);
+  } finally {
+    database.close();
+  }
+});
+
+test("Mem0 API requests use scoped Token authentication and retrieval stays generation-scoped", () => {
+  const source = readFileSync(resolve(here, "../src/memory-lifecycle.mjs"), "utf8");
+  assert.match(source, /"authorization": "Token " \+ key/);
   assert.match(source, /filters: \{ user_id: scopeId\(ownerId\), agent_id: agentId\(state.active_generation\) \}/);
   assert.match(source, /top_k: 8/);
   assert.match(source, /MEM0_API_KEY/);
 });
 
-test("compaction archives before replacing the active summary and never deletes history", () => {
-  assert.ok(source.indexOf("INSERT INTO memory_archives") < source.indexOf("INSERT INTO agent_memory"));
-  assert.match(source, /cloudpilot\.compacted_summary/);
-  assert.match(source, /active_generation/);
-  assert.doesNotMatch(source, /deleteAll|DELETE FROM memory_archives|DELETE FROM task_events|DELETE FROM orchestrator_events/);
-});
-
-test("Mem0 quota thresholds pause cloud calls and retain D1 fallback", () => {
+test("compaction and quota exhaustion preserve D1 history and fail over locally", () => {
+  const source = readFileSync(resolve(here, "../src/memory-lifecycle.mjs"), "utf8");
   assert.match(source, /DEFAULT_THRESHOLD_PERCENT = 70/);
   assert.match(source, /mem0_paused_month/);
-  assert.match(source, /monthly_threshold_reached/);
+  assert.match(source, /source: "d1"/);
   assert.match(source, /status='dead_letter'/);
+  assert.doesNotMatch(source, /DELETE FROM memory_archives|DELETE FROM task_events|DELETE FROM orchestrator_events/);
 });
