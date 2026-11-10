@@ -353,9 +353,9 @@ test("step approval inspection returns the exact immutable action and its hash",
     const item = await processTelegram(DB,"/step-approval "+approvalId,801,telegramOk(sent));
     assert.equal(item.acknowledged(),true);
     assert.match(sent.at(-1).text,/Exact immutable action:/);
+    assert.ok(sent.at(-1).text.includes("packages/example.ts"));
+    assert.ok(sent.at(-1).text.includes(actionJson));
     assert.match(sent.at(-1).text,new RegExp(actionHash));
-    assert.match(sent.at(-1).text,/packages\\/example\\.ts/);
-    assert.match(sent.at(-1).text,new RegExp(actionJson.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\$&")));
   } finally { close(); }
 });
 
