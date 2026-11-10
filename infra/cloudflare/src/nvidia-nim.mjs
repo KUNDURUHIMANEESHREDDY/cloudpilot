@@ -42,8 +42,7 @@ export function getNvidiaNimModels(env) {
 
 export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
   return isNvidiaNimDeveloperAccessConfirmed(env, now)
-    && env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0"
-    && isFreshAttestation(env.NVIDIA_NIM_ZERO_COST_VERIFIED_AT, now);
+    && env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0";
 }
 
 export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
