@@ -91,7 +91,7 @@ After all four GitHub environment secrets and `TELEGRAM_STAGING_BOT_ID` are conf
 4. Approve the `cloudpilot-staging` environment gate if GitHub requests it.
 5. Keep the local runner online and wait for the workflow.
 
-The bootstrap sequence validates credentials and staging-only configuration, installs locked dependencies, runs tests/security gates, applies migrations 0001–0011 to staging D1 only, deploys the staging Worker, installs Worker secrets, verifies `/health` and `/ready`, registers the staging Telegram webhook and runs `infra/cloudflare/scripts/staging-acceptance.mjs`.
+The bootstrap sequence validates credentials and staging-only configuration, installs locked dependencies, runs tests/security gates, applies all pending reviewed migrations (currently through 0013) to staging D1 only, deploys the staging Worker, installs Worker secrets, verifies `/health` and `/ready`, registers the staging Telegram webhook and runs `infra/cloudflare/scripts/staging-acceptance.mjs`.
 
 If a required secret is missing or invalid, preflight stops before remote migrations or Worker deployment. Do not work around a failed preflight by using production credentials.
 
@@ -136,3 +136,19 @@ node scripts/security-gate.mjs
 ```
 
 Do not apply staging migrations to the production database. Do not deploy production until staging acceptance, provider verification, multi-agent execution tests and all production security gates pass.
+
+
+## Memory lifecycle acceptance (migration 0013)
+
+The memory lifecycle migration is additive and must be applied to staging before deploying the updated Worker.
+
+- Apply migrations 0001–0013 to the dedicated staging D1 only; verify /ready reports ready.
+- Mem0 is optional. Without MEM0_API_KEY, D1-only memory must still pass all acceptance checks.
+- To test the hosted Mem0 path, set the staging Worker secret with Wrangler's hidden prompt: pnpm exec wrangler secret put MEM0_API_KEY --config infra/cloudflare/wrangler.staging.toml. Never paste the key into source, chat, workflow arguments or logs.
+- Verify the account's current free-tier allowances and disable usage-based billing/paid upgrades in Mem0 before adding the secret.
+- Use Telegram /remember and /memory-status. Confirm D1 writes succeed, the memory.sync queue event is handled, and the D1 outbox reaches done when Mem0 is configured.
+- In an isolated test database, seed usage to 70% of either configured monthly allowance and run the Cron handler. Confirm an immutable memory_archives snapshot is created, the active cloudpilot.compacted_summary is replaced, the generation advances, and Mem0 pauses for the rest of the month.
+- Confirm previous task/event rows and archives remain intact; expired outbox leases are reclaimed; repeated Telegram update IDs do not create duplicate Mem0 sync rows; and D1 fallback remains available while Mem0 is paused.
+- Verify no model inference is used for compaction, no paid fallback is called, and no production database or Worker is changed.
+
+Production rollout remains a separate owner-approved action after staging migration, deployment, Mem0 quota tests and restore checks pass.
