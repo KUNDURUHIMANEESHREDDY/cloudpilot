@@ -140,7 +140,7 @@ test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases"
         headers: { "content-type": "application/json" },
       });
     };
-    const result = await processMemorySyncOutbox(db, { MEM0_API_KEY: "m0-test-key" }, now, 5);
+    const result = await processMemorySyncOutbox(db, { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" }, now, 5);
     assert.equal(result.processed, 1);
     assert.equal(requestCount, 1);
     assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE id=?").get(first).status, "done");
@@ -166,6 +166,7 @@ test("Mem0 batch stops at the compaction threshold without sending the next queu
       return new Response(JSON.stringify({ event_id: "event-" + requestCount }), { status: 200 });
     };
     const result = await processMemorySyncOutbox(db, {
+      MEM0_ENABLED: "true",
       MEM0_API_KEY: "m0-test-key",
       MEM0_MONTHLY_ADDITION_LIMIT: "10000",
       MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
