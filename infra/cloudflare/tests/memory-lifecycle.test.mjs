@@ -156,8 +156,11 @@ test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases"
     let requestCount = 0;
     globalThis.fetch = async (url, init) => {
       requestCount += 1;
-      assert.equal(String(url), "https://api.mem0.ai/v3/memories/add/");
       assert.equal(init.headers.authorization, "Token m0-test-key");
+      if (String(url) === "https://api.mem0.ai/v1/event/event-1/") {
+        return new Response(JSON.stringify({ id: "event-1", status: "SUCCEEDED" }), { status: 200 });
+      }
+      assert.equal(String(url), "https://api.mem0.ai/v3/memories/add/");
       const body = JSON.parse(init.body);
       assert.equal(body.user_id, "cloudpilot-owner-owner-1");
       assert.equal(body.agent_id, "cloudpilot-memory-g1");
@@ -166,9 +169,12 @@ test("Mem0 sync outbox deduplicates Telegram events and reclaims expired leases"
         headers: { "content-type": "application/json" },
       });
     };
-    const result = await processMemorySyncOutbox(db, { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" }, now, 5);
-    assert.equal(result.processed, 1);
-    assert.equal(requestCount, 1);
+    const submitted = await processMemorySyncOutbox(db, { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" }, now, 5);
+    assert.equal(submitted.processed, 0);
+    assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE id=?").get(first).status, "processing");
+    const completed = await processMemorySyncOutbox(db, { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" }, "2026-11-09T12:02:00.000Z", 5);
+    assert.equal(completed.processed, 1);
+    assert.equal(requestCount, 2);
     assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE id=?").get(first).status, "done");
     assert.equal(database.prepare("SELECT additions FROM memory_usage_monthly WHERE owner_id='owner-1' AND month_key='2026-11'").get().additions, 1);
   } finally {
@@ -198,7 +204,7 @@ test("Mem0 batch stops at the compaction threshold without sending the next queu
       MEM0_MONTHLY_RETRIEVAL_LIMIT: "1000",
       MEM0_COMPACTION_THRESHOLD_PERCENT: "70",
     }, now, 5);
-    assert.equal(result.processed, 1);
+    assert.equal(result.processed, 0);
     assert.equal(requestCount, 1);
     assert.equal(database.prepare("SELECT additions FROM memory_usage_monthly WHERE owner_id=? AND month_key=?").get("owner-1", "2026-11").additions, 7000);
     assert.equal(database.prepare("SELECT active_generation,mem0_paused_month FROM memory_compaction_state WHERE owner_id=?").get("owner-1").active_generation, 2);
