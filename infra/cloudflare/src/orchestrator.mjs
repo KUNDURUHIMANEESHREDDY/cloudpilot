@@ -61,7 +61,7 @@ const SYSTEM_PROMPT = [
   "Every step must have a measurable acceptance_criteria string.",
   "Never include secrets, credentials, or instructions to bypass approvals, safety gates, budgets, or access controls.",
   "External side effects, repository writes, staging deployments, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
-  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,branch:'main'}, cloudflare_staging {environment:'staging',operation:'deploy'|'verify'}, telegram_notify {message}, data_analysis {} or none {}.",
+  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, cloudflare_staging {environment:'staging',operation:'deploy'|'verify'}, telegram_notify {message}, data_analysis {} or none {}.",
   "Never target production, never write secrets/configuration files, and never put credentials in tool_input.",
   "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,tool_input:object,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
 ].join(" ");
