@@ -16,6 +16,17 @@ function scopeId(ownerId) {
 function agentId(generation) {
   return "cloudpilot-memory-g" + String(generation);
 }
+function safeText(value, maxLength = 700) {
+  return String(value || "")
+    .replace(/sk-[A-Za-z0-9]{16,}/g, "[REDACTED_SECRET]")
+    .replace(/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED_SECRET]")
+    .replace(/xox[baprs]-[A-Za-z0-9-]{20,}/g, "[REDACTED_SECRET]")
+    .replace(/[0-9]{8,12}:[A-Za-z0-9_-]{30,}/g, "[REDACTED_SECRET]")
+    .replace(/Bearer\\s+[A-Za-z0-9._~-]{16,}/gi, "Bearer [REDACTED_SECRET]")
+    .replace(/(api[_-]?key|token|password|secret)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[REDACTED_SECRET]")
+    .replace(/\\s+/g, " ")
+    .slice(0, maxLength);
+}
 function hashText(value) {
   let h1 = 0xdeadbeef ^ value.length, h2 = 0x41c6ce57 ^ value.length;
   for (let i = 0, ch; i < value.length; i++) {
@@ -136,7 +147,7 @@ async function buildSummary(db, ownerId, now) {
   const lines = [
     "# CloudPilot compacted operational memory",
     "Generated: " + now,
-    "Owner scope: " + String(ownerId),
+    "Owner scope: CloudPilot owner (identifier retained in D1 only)",
     "",
     "## Durable owner facts"
   ];
@@ -148,13 +159,13 @@ async function buildSummary(db, ownerId, now) {
   lines.push("", "## Task outcomes");
   for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + String(row.description).replace(/\s+/g, " ").slice(0, 350) + " (updated " + row.updated_at + ")");
   lines.push("", "## Task approval history");
-  for (const row of taskApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; reason: " + String(row.decision_reason || "not decided").slice(0, 250) + "; expires " + row.expires_at);
+  for (const row of taskApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; reason: " + safeText(row.decision_reason || "not decided", 250) + "; expires " + row.expires_at);
   lines.push("", "## Per-step approval history");
-  for (const row of stepApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + " step " + row.step_id + "; action hash " + row.action_hash + "; reason: " + String(row.decision_reason || "not decided").slice(0, 200));
+  for (const row of stepApprovals.results || []) lines.push("- [" + row.status + "] task " + row.task_id + " step " + row.step_id + "; action hash " + row.action_hash + "; reason: " + safeText(row.decision_reason || "not decided", 200));
   lines.push("", "## Agent step results");
   for (const row of steps.results || []) lines.push("- [" + row.status + "] " + row.agent + "/" + row.step_id + " task " + row.task_id + ": " + String(row.result_text || row.last_error || "").replace(/\s+/g, " ").slice(0, 350));
   lines.push("", "## Recovery and orchestration state");
-  for (const row of jobs.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + String(row.last_error).slice(0, 250) : ""));
+  for (const row of jobs.results || []) lines.push("- [" + row.status + "] task " + row.task_id + "; attempts " + row.attempt_count + "/" + row.max_attempts + (row.last_error ? "; last issue: " + safeText(row.last_error, 250) : ""));
   lines.push("", "## Recent task events");
   for (const row of taskEvents.results || []) lines.push("- " + row.created_at + " task " + row.task_id + " " + row.event_type + ": " + String(row.detail).replace(/\s+/g, " ").slice(0, 250));
   lines.push("", "## Recent orchestrator events");
