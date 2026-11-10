@@ -120,13 +120,16 @@ export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date(
 
 async function buildSummary(db, ownerId, now) {
   const since = "1970-01-01T00:00:00.000Z";
-  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs] = await Promise.all([
+  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskStatusCounts, taskEventCounts, orchestratorEventCounts] = await Promise.all([
     db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
     db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
     db.prepare("SELECT s.task_id,s.step_id,s.agent,s.status,s.result_text,s.last_error,s.updated_at FROM orchestrator_step_runs s JOIN tasks t ON t.id=s.task_id WHERE t.owner_id=? ORDER BY s.updated_at DESC LIMIT 100").bind(String(ownerId)).all().catch(() => ({ results: [] })),
-    db.prepare("SELECT j.task_id,j.status,j.attempt_count,j.max_attempts,j.last_error,j.updated_at FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? ORDER BY j.updated_at DESC LIMIT 100").bind(String(ownerId)).all()
+    db.prepare("SELECT j.task_id,j.status,j.attempt_count,j.max_attempts,j.last_error,j.updated_at FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? ORDER BY j.updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
+    db.prepare("SELECT status,COUNT(*) AS total FROM tasks WHERE owner_id=? GROUP BY status ORDER BY status").bind(String(ownerId)).all(),
+    db.prepare("SELECT e.event_type,COUNT(*) AS total FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all(),
+    db.prepare("SELECT e.event_type,COUNT(*) AS total FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all()
   ]);
   const lines = [
     "# CloudPilot compacted operational memory",
@@ -151,9 +154,9 @@ async function buildSummary(db, ownerId, now) {
     summary,
     counts: {
       memories: memories.results?.length || 0,
-      tasks: tasks.results?.length || 0,
-      task_events: taskEvents.results?.length || 0,
-      orchestrator_events: orchestratorEvents.results?.length || 0,
+      tasks: (taskStatusCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      task_events: (taskEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      orchestrator_events: (orchestratorEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
       steps: steps.results?.length || 0,
       jobs: jobs.results?.length || 0
     }
