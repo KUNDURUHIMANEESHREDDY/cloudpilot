@@ -44,6 +44,7 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDPILOT_GITHUB_TOKEN: ${{ secrets.CLOUDPILOT_GITHUB_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_STAGING_BOT_ID: ${{ vars.TELEGRAM_STAGING_BOT_ID }}
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
@@ -74,6 +75,9 @@ jobs:
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
             throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDPILOT_GITHUB_TOKEN)) {
+            throw "Add a repository-scoped CLOUDPILOT_GITHUB_TOKEN with Contents read/write and Actions write permissions to the cloudpilot-staging GitHub environment."
           }
           if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
             throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
