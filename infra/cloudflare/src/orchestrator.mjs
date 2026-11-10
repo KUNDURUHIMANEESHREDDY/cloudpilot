@@ -180,7 +180,7 @@ export async function evaluateOrchestratorStep(env, db, input) {
   if (requiresOwnerStepApproval(input?.step) && input?.stepApprovalVerified === true) {
     let adapterEvidence;
     try { adapterEvidence = JSON.parse(String(input?.result || "")); } catch { adapterEvidence = null; }
-    if (adapterEvidence?.tool === input.step.tool && adapterEvidence?.adapter_status === "completed") {
+    if (adapterEvidence?.tool === input.step.tool && adapterEvidence?.adapter_status === "completed" && typeof adapterEvidence?.adapter_output === "string" && adapterEvidence.adapter_output.length > 0) {
       return {
         decision: "accepted", accepted: true,
         rationale: "The exact owner-approved tool action completed and returned a verifiable adapter response.",
