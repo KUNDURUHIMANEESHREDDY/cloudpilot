@@ -50,7 +50,9 @@ test("exposes bounded agent and tool routing policy with approval required", () 
   assert.equal(ORCHESTRATOR_POLICY.executionRequiresApproval, true);
   assert.equal(ORCHESTRATOR_POLICY.modelPlanningRequiresVerifiedFreeEntitlement, true);
   assert.ok(ORCHESTRATOR_POLICY.allowedAgents.includes("verifier"));
-  assert.ok(!ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));\n  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_read"));\n  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_write"));
+  assert.ok(!ORCHESTRATOR_POLICY.allowedTools.includes("cloudflare_staging"));
+  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_read"));
+  assert.ok(ORCHESTRATOR_POLICY.allowedTools.includes("repository_write"));
 });
 
 test("result evaluation fails closed to human review while model planning is locked", async () => {
@@ -134,9 +136,7 @@ test("approved side-effect result is accepted only when the adapter confirms com
   assert.equal(blocked.decision, "human_review");
 });
 
-test("staging health verification is read-only and does not require a second approval", () => {
-  const verify = { tool: "cloudflare_staging", risk: "low", tool_input: { environment: "staging", operation: "verify" } };
-  const deploy = { tool: "cloudflare_staging", risk: "high", tool_input: { environment: "staging", operation: "deploy" } };
-  assert.equal(requiresOwnerStepApproval(verify), false);
-  assert.equal(requiresOwnerStepApproval(deploy), true);
+test("dispatch-time plan validation rejects staging tools in production-only mode", () => {
+  const staging = { version: 2, steps: [{ id: "step-1", agent: "operator", tool: "cloudflare_staging", tool_input: { environment: "staging", operation: "verify" }, description: "Verify", acceptance_criteria: "Health is ready", risk: "low", depends_on: [] }] };
+  assert.throws(() => validateApprovedExecutionPlan(staging), /failed agent, tool, dependency, or safety validation/);
 });
