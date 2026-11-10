@@ -1,7 +1,7 @@
-import { completeNvidiaNim, isNvidiaNimFreeEntitlementVerified } from "./nvidia-nim.mjs";
+import { completeNvidiaNim, isNvidiaNimProductionEntitlementConfirmed, isNvidiaNimConfigured } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
-import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus } from "./memory-lifecycle.mjs";
+import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -146,18 +146,49 @@ async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPr
  if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Step approval was concurrently changed or expired; no state changes were applied."};
  return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
 }
+async function getNvidiaRuntimeEnabled(db, ownerId) {
+ const row=await db.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(String(ownerId)).first();
+ return Number(row?.enabled||0)===1;
+}
+async function setNvidiaRuntimeEnabled(db, ownerId, enabled, now=new Date().toISOString()) {
+ await db.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
+  .bind(String(ownerId),enabled?1:0,String(ownerId),now).run();
+}
 export async function makeReply(update,env){
  const m=telegramMessage(update);if(!m||typeof m.text!=="string")return null;
- if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
+ if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||m.chat?.type!=="private")return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
- if(command==="/nvidia_status"){
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia on|off|status — owner-only NVIDIA service control\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. NVIDIA service defaults OFF. Production entitlement is owner-confirmed; quotas, INR 0 ceiling, no paid fallback, and owner approval remain enforced."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
+ const normalizedText=text.toLowerCase().replace(/[.!?]+$/,"").replace(/\s+/g," ");
+ let nvidiaAction=null;
+ if(command==="/nvidia"){
+  const arg=(text.split(/\s+/)[1]||"").toLowerCase();
+  if(["on","off","status"].includes(arg))nvidiaAction=arg;
+ } else if(command==="/nvidia_status") nvidiaAction="status";
+ else if(/^(?:please )?(?:turn|switch) (?:nvidia|nvidia nim)(?: service)? on$|^(?:enable|activate) (?:nvidia|nvidia nim)(?: service)?$/.test(normalizedText)) nvidiaAction="on";
+ else if(/^(?:please )?(?:turn|switch) (?:nvidia|nvidia nim)(?: service)? off$|^(?:disable|deactivate|pause) (?:nvidia|nvidia nim)(?: service)?$/.test(normalizedText)) nvidiaAction="off";
+ else if(/^(?:what is )?(?:the )?nvidia(?: nim)? status$/.test(normalizedText)) nvidiaAction="status";
+ if(nvidiaAction==="off"){
+  await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,false);
+  return "NVIDIA NIM service is OFF. New inference requests are blocked immediately; entitlement and quota records are unchanged.";
+ }
+ if(nvidiaAction==="on"){
+  if(!isNvidiaNimConfigured(env))return "NVIDIA NIM remains OFF. Production entitlement, API secret, model, endpoint, or timeout configuration is missing or expired. No inference request was sent.";
+  if(env.NVIDIA_NIM_EXECUTION_ENABLED!=="true"&&env.NVIDIA_NIM_PLANNING_ENABLED!=="true")return "NVIDIA NIM remains OFF because both planning and execution feature flags are disabled.";
+  await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,true);
+  return "NVIDIA NIM service is ON. Production endpoint: https://integrate.api.nvidia.com. Owner-confirmed entitlement gate, zero-cost daily quota, INR 0 ceiling, no-retry/no-fallback policy, and task approval gates remain enforced. No test inference was sent.";
+ }
+ if(nvidiaAction==="status"){
+  const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
-  const freeVerified=isNvidiaNimFreeEntitlementVerified(env);
-  return "NVIDIA NIM connection status\nAPI key secret: "+(keyPresent?"present":"missing")+"\nModel configuration: "+(modelPresent?"present":"missing")+"\nZero-cost eligibility: "+(freeVerified?"verification marker present (evidence must be current)":"not verified")+"\nInference: "+(keyPresent&&modelPresent&&freeVerified?"configuration gate passed; live inference remains separately controlled":"LOCKED")+"\n\nThe API key value is never displayed. No test inference is sent by this command.";
+  const entitlement=isNvidiaNimProductionEntitlementConfirmed(env);
+  const day=new Date().toISOString().slice(0,10);
+  const quota=await env.DB.prepare("SELECT requests_reserved,requests_used,tokens_reserved,tokens_used,max_requests,max_tokens,cost_microunits,max_cost_microunits,status FROM inference_quota_daily WHERE quota_date=? AND provider='nvidia-nim'").bind(day).first();
+  return "NVIDIA NIM production status\nService: "+(enabled?"ON":"OFF (default; fail-closed)")+"\nEndpoint: https://integrate.api.nvidia.com\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel: "+(modelPresent?"configured":"missing")+"\nProduction entitlement: "+(entitlement?"owner-confirmed marker current (not independently verified by NVIDIA)":"missing or expired")+"\nDaily requests: "+(quota?((quota.requests_used||0)+(quota.requests_reserved||0))+"/"+quota.max_requests:"0/10")+"\nDaily reserved/used tokens: "+(quota?((quota.tokens_reserved||0)+"/"+(quota.tokens_used||0)+"/"+quota.max_tokens):"0 reserved / 0 used / 10000 max")+"\nDaily spending ceiling: INR 0 (hard-coded quota ledger)\nQuota status: "+(quota?.status||"not yet initialized")+"\nAutomatic retries: disabled\nPaid fallback: none\nOwner approval: required for task execution. No inference was sent by this status command.";
  }
- if(command==="/provider")return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim()?"present":"missing")+"\nModel configured: "+(typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim()?"yes":"no")+"\nZero-cost verification: "+(isNvidiaNimFreeEntitlementVerified(env)?"marker present":"not verified")+"\nExecution gate: locked\nReason: live inference is not enabled until zero-cost eligibility and dispatch safety are verified. No paid fallback is configured.";
+
+ if(command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0; const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0; const entitlement=isNvidiaNimProductionEntitlementConfirmed(env); return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel configured: "+(modelPresent?"yes":"no")+"\nZero-cost eligibility: "+(entitlement?"owner-confirmed (not independently verified by NVIDIA)":"not confirmed")+"\nInference: "+(enabled&&keyPresent&&modelPresent&&entitlement?"UNLOCKED by production runtime control":"LOCKED by a missing configuration or runtime gate")+"\nDaily spending ceiling: INR 0\nAutomatic retries: disabled\nPaid fallback: none. No inference was sent by this status command."; }
  if(command==="/remember"){
   const parts=text.replace(/^\/remember(?:@\w+)?\s*/i,"");
   const split=parts.search(/\s/);
@@ -188,8 +219,8 @@ export async function makeReply(update,env){
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
   const steps=await env.DB.prepare("SELECT status,COUNT(*) AS total FROM orchestrator_step_runs GROUP BY status ORDER BY status").all();
   const stepCounts=(steps?.results||[]).map(r=>r.status+": "+r.total);
-  const gates="Agent execution: "+(env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)?"enabled by configuration and entitlement marker":"LOCKED")+
-   "\nModel planning: "+(env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)?"enabled by configuration and entitlement marker":"LOCKED");
+  const gates="Agent execution: "+(env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED")+
+   "\nModel planning: "+(env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED");
   return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
    "\nAgent steps: "+(stepCounts.length?stepCounts.join("\n"):"none")+
    "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
@@ -225,7 +256,7 @@ export async function makeReply(update,env){
  }
  if(command==="/task"){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
-  if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until a verified zero-cost AI provider is configured.";
+  if(!description)return "Usage: /task <what you want CloudPilot to do>\n\nTasks are saved durably, but execution remains paused until the production NVIDIA entitlement is confirmed and the service is enabled.";
   if(description.length>4000)return "Task description is too long. Please keep it under 4,000 characters.";
   const taskId="tg-"+String(update.update_id), now=new Date().toISOString();
   await env.DB.prepare("INSERT OR IGNORE INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,?,?,?,?,'awaiting_provider',?,?)").bind(taskId,"telegram",String(update.update_id),String(env.TELEGRAM_OWNER_ID),description,now,now).run();
@@ -356,15 +387,15 @@ export async function makeReply(update,env){
   const ageMs=Number.isFinite(lastUpdate)?Math.max(0,Date.now()-lastUpdate):Infinity;
   const ageLabel=Number.isFinite(ageMs)?(ageMs<3600000?Math.floor(ageMs/60000)+" minutes ago":Math.floor(ageMs/3600000)+" hours ago"):"never";
   const webhookState=ageMs<=30*60*1000?"receiving updates":"stale; last update "+ageLabel;
-  const nimPlanningReady=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)&&typeof env.NVIDIA_NIM_API_KEY==="string"&&Boolean(env.NVIDIA_NIM_API_KEY.trim())&&typeof env.NVIDIA_NIM_MODEL==="string"&&Boolean(env.NVIDIA_NIM_MODEL.trim());
-  const executionReady=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env);
+  const nimPlanningReady=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)&&typeof env.NVIDIA_NIM_API_KEY==="string"&&Boolean(env.NVIDIA_NIM_API_KEY.trim())&&typeof env.NVIDIA_NIM_MODEL==="string"&&Boolean(env.NVIDIA_NIM_MODEL.trim());
+  const executionReady=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env);
   const plannerLabel=isD1NativePlanner(env)?"D1-native; local approvals":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked");
   return "CloudPilot status\n\nWebhook: "+webhookState+"\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+plannerLabel+"\nNVIDIA planning: "+(nimPlanningReady?"configured; live inference not yet proven":"locked by configuration or entitlement") +"\nAgent execution: "+(executionReady?"enabled by configuration; acceptance still required":"LOCKED")+"\nExecution remains subject to owner approval and separate sensitive-operation approval.";
  }
- if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
+ if(command.startsWith("/nvidia")||command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); return "NVIDIA NIM command router reached Cloudflare production, but no matching action was selected. Use /nvidia status, /nvidia on, /nvidia off, or /provider. Runtime is "+(enabled?"ON":"OFF")+"."; } if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  const chatEnabled=String(env.NVIDIA_NIM_EXECUTION_ENABLED||"").trim().toLowerCase()==="true";
- if(!chatEnabled||!isNvidiaNimFreeEntitlementVerified(env)){
-  return "I received your message, but NVIDIA NIM chat is currently paused by the zero-cost safety gate. Check /nvidia_status. No model request was sent and no paid fallback is configured.";
+ if(!chatEnabled||!isNvidiaNimProductionEntitlementConfirmed(env)||!(await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID))){
+  return "I received your message, but NVIDIA NIM chat is paused by its service, entitlement, or execution gate. Check /nvidia status. No model request was sent and no paid fallback is configured.";
  }
  if(text.length>4000)return "Message is too long for the current safe chat limit (4,000 characters).";
  try{
@@ -414,7 +445,12 @@ export default {
      const outboxColumns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('telegram_reply_outbox') WHERE name IN ('business_connection_id')").first();
      if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length||Number(outboxColumns?.total)!==REQUIRED_D1_OUTBOX_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
     }catch{return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);}
-    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled"});
+    const mem0Health=await env.DB.prepare("SELECT id,scheduled_at FROM runtime_heartbeats WHERE id LIKE 'mem0-health:%' ORDER BY scheduled_at DESC LIMIT 1").first();
+    const mem0Status=String(mem0Health?.id||"").split(":")[1]||"unknown";
+    const checkedAt=mem0Health?.scheduled_at||null;
+    const checkedMs=checkedAt?Date.parse(checkedAt):0;
+    const mem0Fresh=Number.isFinite(checkedMs)&&checkedMs>0&&Date.now()>=checkedMs&&Date.now()-checkedMs<=30*60*1000;
+    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled",memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
    }
    if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{
@@ -443,6 +479,15 @@ export default {
   if(!env.DB||!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_OWNER_ID)throw new Error("Telegram response bindings are not configured");
   for(const message of batch.messages){
    const event=message.body;
+   if(event?.type==="memory.health_check"&&typeof event.ownerId==="string"&&event.ownerId===String(env.TELEGRAM_OWNER_ID)){
+    const result=await checkMem0Connectivity(env,event.ownerId);
+    const checkedAt=new Date().toISOString();
+    const heartbeatId="mem0-health:"+result.status+(result.http_status?":"+result.http_status:"");
+    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind(heartbeatId,checkedAt).run();
+    console.log(JSON.stringify({event:"mem0_health_check",status:result.status,http_status:result.http_status??null,error_kind:result.error_kind??null,error_hint:result.error_hint??null}));
+    message.ack();
+    continue;
+   }
    if(event?.type==="memory.sync"&&typeof event.ownerId==="string"){
     await processMemorySyncOutbox(env.DB,env,new Date().toISOString(),5);
     message.ack();
@@ -475,6 +520,10 @@ export default {
     const memoryStatus=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID),now);
     await compactOwnerMemory(env.DB,env,String(env.TELEGRAM_OWNER_ID),now,memoryStatus.mem0Paused||memoryStatus.thresholdReached);
     await processMemorySyncOutbox(env.DB,env,now,5);
+    const mem0Health=await checkMem0Connectivity(env,String(env.TELEGRAM_OWNER_ID));
+    const mem0HeartbeatId="mem0-health:"+mem0Health.status+(mem0Health.http_status?":"+mem0Health.http_status:"");
+    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind(mem0HeartbeatId,now).run();
+
    }
    if(isD1NativePlanner(env)){
     const expired=await env.DB.prepare("SELECT id,task_id FROM task_approvals WHERE status='pending' AND expires_at<=? LIMIT 25").bind(now).all();
