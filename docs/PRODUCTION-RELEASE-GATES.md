@@ -115,3 +115,16 @@ GitHub production deploy run [#42766418570](https://github.com/KUNDURUHIMANEESHR
 The Telegram archive contains historical bot replies, but the current production D1 event ledger does not contain matching recent update IDs from those archived messages. Therefore current Telegram ingress is not accepted as live. A harmless live command and matching new D1 event/outbox record are still required. NVIDIA quota records currently show no settled inference usage; no live inference success is claimed.
 
 Migration `0012_telegram_business_message_outbox.sql` and Worker support for Telegram `business_message` updates were added on main, including persistence of the `business_connection_id` for idempotent replies. The migration and new Worker code have not yet been deployed to production.
+
+
+## Memory and database release gate — migration 0013
+
+Before production rollout of the Mem0/D1 memory lifecycle:
+
+- Apply migration 0013 to the isolated staging D1 and deploy only the staging Worker.
+- Verify D1 readiness, owner-scoped memory writes/search, immutable task snapshots, archive creation, compaction idempotency, outbox retry/lease recovery and D1 fallback.
+- If Mem0 Platform is enabled, verify the actual account free allowance and confirm usage-based billing/paid upgrades are disabled. Store MEM0_API_KEY only as a Worker secret.
+- Trigger a controlled 70% threshold test in staging. The archive must be committed before the active summary changes; prior D1 events and archives must remain readable.
+- Confirm Mem0 is paused after threshold/429/402 and D1 continues serving memory. Verify no paid model or fallback is called.
+- Run an isolated D1 backup/restore rehearsal that includes memory_usage_monthly, memory_compaction_state, memory_archives and memory_sync_outbox.
+- Production remains untouched until all checks pass and the owner explicitly approves the production migration/deployment.
