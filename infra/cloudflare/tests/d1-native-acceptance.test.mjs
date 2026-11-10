@@ -421,3 +421,24 @@ test("step approval acceptance: wrong hash cannot approve and rejection cancels 
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status,"cancelled");
   } finally { close(); }
 });
+
+test("step approval expiry keeps the step blocked and never dispatches its action", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const approvalId = "84444444-4444-4444-8444-444444444444";
+    const taskId = "tg-step-expired";
+    createStepApprovalFixture(sqlite,approvalId,taskId);
+    sqlite.prepare("UPDATE orchestrator_step_approvals SET expires_at='2026-11-01T00:00:00.000Z' WHERE id=?").run(approvalId);
+    let scheduledPromise;
+    await worker.scheduled(
+      { scheduledTime: Date.now() },
+      makeEnv(DB),
+      { waitUntil(promise) { scheduledPromise = promise; } },
+    );
+    await scheduledPromise;
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status,"expired");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-1'").get(taskId).status,"needs_review");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status,"blocked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_approval_expired'").get(taskId).total,1);
+  } finally { close(); }
+});
