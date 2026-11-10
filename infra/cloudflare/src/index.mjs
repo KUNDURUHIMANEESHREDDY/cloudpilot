@@ -332,7 +332,14 @@ export async function makeReply(update,env){
    env.DB.prepare("SELECT scheduled_at FROM runtime_heartbeats WHERE id='scheduler'").first()
   ]);
   const pipelineReady=hasPipelineBindings(env)&&await hasPipelineSchema(env.DB);
-  return "CloudPilot status\n\nWebhook: connected\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+(isD1NativePlanner(env)?"D1-native; local approvals; inference disabled":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked"))+"\nExecution: approval-gated; no task can run before owner approval.";
+  const lastUpdate=events?.latest?Date.parse(events.latest):NaN;
+  const ageMs=Number.isFinite(lastUpdate)?Math.max(0,Date.now()-lastUpdate):Infinity;
+  const ageLabel=Number.isFinite(ageMs)?(ageMs<3600000?Math.floor(ageMs/60000)+" minutes ago":Math.floor(ageMs/3600000)+" hours ago"):"never";
+  const webhookState=ageMs<=30*60*1000?"receiving updates":"stale; last update "+ageLabel;
+  const nimPlanningReady=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env)&&typeof env.NVIDIA_NIM_API_KEY==="string"&&Boolean(env.NVIDIA_NIM_API_KEY.trim())&&typeof env.NVIDIA_NIM_MODEL==="string"&&Boolean(env.NVIDIA_NIM_MODEL.trim());
+  const executionReady=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimFreeEntitlementVerified(env);
+  const plannerLabel=isD1NativePlanner(env)?"D1-native; local approvals":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked");
+  return "CloudPilot status\n\nWebhook: "+webhookState+"\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+plannerLabel+"\nNVIDIA planning: "+(nimPlanningReady?"configured; live inference not yet proven":"locked by configuration or entitlement") +"\nAgent execution: "+(executionReady?"enabled by configuration; acceptance still required":"LOCKED")+"\nExecution remains subject to owner approval and separate sensitive-operation approval.";
  }
  if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  const chatEnabled=String(env.NVIDIA_NIM_EXECUTION_ENABLED||"").trim().toLowerCase()==="true";
