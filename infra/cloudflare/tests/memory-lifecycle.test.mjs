@@ -53,9 +53,9 @@ function fixture() {
       "awaiting_provider", "2026-11-01T00:00:00.000Z", "2026-11-09T00:00:00.000Z"
     );
   database.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-    .run("mem-1", "owner-1", "project.database", "Cloudflare D1 is canonical", "telegram", "2026-11-01", "2026-11-09");
+    .run("mem-1", "owner-1", "project.database", "Cloudflare D1 is canonical; API_KEY=should-not-leak", "telegram", "2026-11-01", "2026-11-09");
   database.prepare("INSERT INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)")
-    .run("task-1", "mem-1", "project.database", "Cloudflare D1 is canonical", "2026-11-02");
+    .run("task-1", "mem-1", "project.database", "Cloudflare D1 is canonical; API_KEY=should-not-leak", "2026-11-02");
   database.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
     .run("task-1", "task.completed", "Memory lifecycle implementation was verified", "2026-11-09T00:00:00.000Z");
   database.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,?,0,5,?,?,?)")
@@ -92,6 +92,8 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.match(archive.summary, /Finish CloudPilot memory lifecycle/);
     assert.match(archive.summary, /Memory lifecycle implementation was verified/);
     assert.match(archive.summary, /Cloudflare D1 is canonical/);
+    assert.match(archive.summary, /API_KEY=\[REDACTED_SECRET\]/);
+    assert.doesNotMatch(archive.summary, /should-not-leak/);
     assert.match(archive.summary, /task-1 project.database/);
     assert.ok(archive.summary_hash.length >= 16);
     assert.equal(database.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id='task-1'").get().total, 1);
