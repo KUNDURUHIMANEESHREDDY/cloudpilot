@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 
 const baseUrl = required("CLOUDFLARE_STAGING_BASE_URL").replace(/\/$/, "");
 const botToken = required("TELEGRAM_BOT_TOKEN");
@@ -120,6 +121,48 @@ async function createTask(label, duplicate = false) {
   return { taskId, approvalId: joined[0].approval_id };
 }
 
+async function createPendingStepApproval(taskId, stepId, sequenceNo) {
+  const now = new Date().toISOString();
+  const approvalId = randomUUID();
+  const description = "Create an owner-reviewed staging acceptance fixture";
+  const acceptanceCriteria = "The exact approved action is recorded without execution";
+  const toolInput = {
+    path: "packages/staging-acceptance-" + stepId + ".ts",
+    content: "export const stagingAcceptance = true;",
+    message: "Add staging acceptance fixture",
+    branch: "main",
+    expected_sha: null,
+  };
+  const action = {
+    version: 1,
+    step_id: stepId,
+    agent: "builder",
+    description,
+    acceptance_criteria: acceptanceCriteria,
+    risk: "high",
+    tool: "repository_write",
+    input: toolInput,
+  };
+  const actionJson = JSON.stringify(action);
+  const actionHash = createHash("sha256").update(actionJson, "utf8").digest("hex");
+  const inputJson = JSON.stringify({
+    description,
+    acceptance_criteria: acceptanceCriteria,
+    risk: "high",
+    depends_on: sequenceNo > 1 ? [sequenceNo - 1] : [],
+    tool_input: toolInput,
+  });
+  await d1(
+    "INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'needs_review',0,?,?,?)",
+    [taskId + ":" + stepId, taskId, stepId, sequenceNo, "builder", "repository_write", inputJson, now, now],
+  );
+  await d1(
+    "INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'pending',?,?,?,?)",
+    [approvalId, taskId, stepId, String(ownerId), actionHash, actionJson, now, new Date(Date.now() + 86400000).toISOString()],
+  );
+  return { approvalId, actionHash, actionJson };
+}
+
 async function main() {
   const chatResponse = await fetch(
     `https://api.telegram.org/bot${botToken}/getChat?chat_id=${ownerId}`,
@@ -133,7 +176,7 @@ async function main() {
   const health = await fetch(baseUrl + "/health", { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200, "staging /health must return 200");
   const ready = await fetch(baseUrl + "/ready", { signal: AbortSignal.timeout(10000) });
-  assert.equal(ready.status, 200, "staging /ready must return 200 after migration 0010");
+  assert.equal(ready.status, 200, "staging /ready must return 200 after migration 0011");
   const readiness = await ready.json();
   assert.equal(readiness.ready, true);
   assert.equal(readiness.planner, "d1-native");
@@ -161,6 +204,47 @@ async function main() {
   const stepLedger = await d1("SELECT COUNT(*) AS total FROM orchestrator_step_runs WHERE task_id=?", [duplicateTask.taskId]);
   assert.equal(Number(stepLedger[0]?.total), 0, "approval must not create or dispatch agent steps while execution gates are disabled");
 
+  const stepOne = await createPendingStepApproval(duplicateTask.taskId, "step-1", 1);
+  const listUpdate = await postCommand("/step-approvals");
+  const listReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(listUpdate)]);
+  assert.ok(String(listReply[0]?.reply_text || "").includes(stepOne.approvalId), "step approval list must show the pending approval");
+
+  const inspectUpdate = await postCommand("/step-approval " + stepOne.approvalId);
+  const inspectReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(inspectUpdate)]);
+  assert.ok(String(inspectReply[0]?.reply_text || "").includes(stepOne.actionJson), "step inspection must return the exact immutable action");
+  assert.ok(String(inspectReply[0]?.reply_text || "").includes(stepOne.actionHash), "step inspection must return the exact action hash");
+
+  const wrongHashUpdate = await postCommand("/approve-step " + stepOne.approvalId + " " + "b".repeat(16) + " wrong-hash-test");
+  const wrongHashReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(wrongHashUpdate)]);
+  assert.match(String(wrongHashReply[0]?.reply_text || ""), /Action hash does not match/);
+  const unchangedStep = await d1("SELECT status FROM orchestrator_step_approvals WHERE id=?", [stepOne.approvalId]);
+  assert.equal(unchangedStep[0]?.status, "pending", "a mismatched hash must not approve the action");
+
+  const approveStepUpdate = await postCommand("/approve-step " + stepOne.approvalId + " " + stepOne.actionHash.slice(0, 16) + " staging-step-approved");
+  const approveStepReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(approveStepUpdate)]);
+  assert.match(String(approveStepReply[0]?.reply_text || ""), /Step approved/);
+  await waitFor("per-step owner approval and resume state", async () =>
+    d1("SELECT a.status,s.status AS step_status,j.status AS job_status FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN orchestrator_jobs j ON j.task_id=a.task_id WHERE a.id=?", [stepOne.approvalId]),
+    (rows) => rows.length === 1 && rows[0].status === "approved" && rows[0].step_status === "retry" && rows[0].job_status === "blocked");
+
+  const stepTwo = await createPendingStepApproval(duplicateTask.taskId, "step-2", 2);
+  const rejectStepUpdate = await postCommand("/reject-step " + stepTwo.approvalId + " " + stepTwo.actionHash.slice(0, 16) + " staging-step-rejected");
+  const rejectStepReply = await d1("SELECT reply_text FROM telegram_reply_outbox WHERE update_id=?", [String(rejectStepUpdate)]);
+  assert.match(String(rejectStepReply[0]?.reply_text || ""), /remaining task execution are cancelled/);
+  const stepRejected = await waitFor("per-step rejection cancels remaining task work", async () =>
+    d1("SELECT a.status,s.status AS step_status,t.status AS task_status,r.state AS run_state,p.status AS plan_status,j.status AS job_status FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id JOIN tasks t ON t.id=a.task_id JOIN task_runs r ON r.task_id=t.id JOIN execution_plans p ON p.task_id=t.id JOIN orchestrator_jobs j ON j.task_id=t.id WHERE a.id=?", [stepTwo.approvalId]),
+    (rows) => rows.length === 1 && rows[0].status === "rejected");
+  assert.deepEqual({
+    approval: stepRejected[0].status,
+    step: stepRejected[0].step_status,
+    task: stepRejected[0].task_status,
+    run: stepRejected[0].run_state,
+    plan: stepRejected[0].plan_status,
+    job: stepRejected[0].job_status,
+  }, {
+    approval: "rejected", step: "failed", task: "cancelled", run: "cancelled", plan: "rejected", job: "cancelled",
+  });
+
   const rejectedTask = await createTask("staging rejection acceptance");
   await postCommand("/reject " + rejectedTask.approvalId + " staging-acceptance-rejected");
   const rejected = await waitFor("rejected task is cancelled " + rejectedTask.taskId, async () =>
@@ -179,7 +263,7 @@ async function main() {
     { task: "cancelled", approval: "rejected", run: "cancelled", plan: "rejected", job: "cancelled" },
   );
 
-  console.log("STAGING_ACCEPTANCE_OK: health, readiness, task creation, approval, rejection, duplicate-delivery recovery, D1 persistence and execution lock verified.");
+  console.log("STAGING_ACCEPTANCE_OK: health, readiness, task creation, task approval/rejection, per-step inspection/hash approval/resume/rejection, duplicate-delivery recovery, D1 persistence and execution lock verified.");
   console.log("Synthetic acceptance messages were delivered to the staging Telegram chat. No inference or production resource was used; agent dispatch remained locked.");
 }
 
