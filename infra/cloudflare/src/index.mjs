@@ -1,6 +1,6 @@
 import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
-import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
+import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, forgetMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
@@ -630,6 +630,7 @@ export default {
       env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,?,?,? FROM orchestrator_jobs WHERE task_id=?").bind("orchestrator.step_approval_expired",JSON.stringify({approval_id:item.id,step_id:item.step_id}),now,item.task_id)
      ]);
     }
+    await finalizeD1NativeCompletedJobs(env,now);
     await processD1NativeApprovedJobs(env,controller.scheduledTime,now);
    return;
    }
