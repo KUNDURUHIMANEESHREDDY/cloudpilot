@@ -2,6 +2,19 @@ import { evaluateOrchestratorStep, replanOrchestratorFailure, validateApprovedEx
 import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
 import { buildToolAction, hashToolAction } from "./tool-adapters.mjs";
 
+export function hasAcceptedStepEvidence(rows) {
+  return Array.isArray(rows) && rows.length > 0 && rows.every(row => {
+    if (row.status !== "succeeded" || typeof row.result_text !== "string" || !row.result_text.trim()) return false;
+    try {
+      const evidence = JSON.parse(row.evaluation_json || "null");
+      return evidence?.decision === "accepted" && evidence?.accepted === true
+        && typeof evidence.rationale === "string" && evidence.rationale.trim().length > 0;
+    } catch {
+      return false;
+    }
+  });
+}
+
 async function notifyStepApprovalOwner(env, approval, job, step, actionHash, now) {
   const token = typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
   if (!token) return;
@@ -116,17 +129,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows=ledger?.results||[];
       if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
-      const allStepsHaveAcceptedEvidence = rows.every(row => {
-        if (row.status !== "succeeded" || typeof row.result_text !== "string" || !row.result_text.trim()) return false;
-        try {
-          const evidence = JSON.parse(row.evaluation_json || "null");
-          return evidence?.decision === "accepted" && evidence?.accepted === true
-            && typeof evidence.rationale === "string" && evidence.rationale.trim().length > 0;
-        } catch {
-          return false;
-        }
-      });
-      if(rows.every(row=>row.status==="succeeded") && allStepsHaveAcceptedEvidence) {
+      if(hasAcceptedStepEvidence(rows)) {
         await env.DB.batch([
           env.DB.prepare("UPDATE execution_plans SET status='completed',updated_at=? WHERE task_id=? AND status='approved'").bind(now,job.task_id),
           env.DB.prepare("UPDATE tasks SET status='succeeded',updated_at=? WHERE id=?").bind(now,job.task_id),
