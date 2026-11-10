@@ -39,6 +39,11 @@ function validateConfig(env, now = Date.now()) {
   return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), base, timeout };
 }
 
+export function isNvidiaNimConfigured(env, now = Date.now()) {
+  try { validateConfig(env, now); return true; }
+  catch { return false; }
+}
+
 async function reserveDailyQuota(db, tokens, now = new Date()) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
   if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > MAX_TOKENS_PER_DAY) {
