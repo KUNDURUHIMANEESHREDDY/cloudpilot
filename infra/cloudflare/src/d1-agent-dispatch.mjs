@@ -176,7 +176,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         ]);
         continue;
       }
-      const evaluation=await evaluateOrchestratorStep(env,env.DB,{objective:job.description,step,result:worker.result});
+      const evaluation=await evaluateOrchestratorStep(env,env.DB,{objective:job.description,step,result:worker.result,stepApprovalVerified:Boolean(approvedAction)});
       if(evaluation.decision!=="accepted") {
         let recoveryProposal=null;
         if (evaluation.decision==="retry" || evaluation.decision==="replan") {
