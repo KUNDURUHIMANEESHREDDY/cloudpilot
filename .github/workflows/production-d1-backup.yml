@@ -19,7 +19,7 @@ concurrency:
 jobs:
   backup:
     if: github.ref == 'refs/heads/main' && inputs.confirm_backup == 'BACKUP'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows, X64, cloudpilot]
     environment: cloudpilot-production
     timeout-minutes: 30
     defaults:
@@ -86,13 +86,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Encrypted backup round-trip verification failed." }
             $verifiedHash = (node scripts/d1-backup-crypto.mjs sha256 backup-verification.sql | Out-String).Trim()
             if ($LASTEXITCODE -ne 0 -or $verifiedHash -ne $plainHash) { throw "Backup round-trip checksum mismatch." }
+            node scripts/d1-restore-drill.mjs backup-verification.sql
+            if ($LASTEXITCODE -ne 0) { throw "Isolated production D1 restore rehearsal failed." }
           }
           finally {
-            # This workflow runs on a persistent self-hosted Windows runner. Never
-            # leave a decrypted production dump behind when verification fails.
-            if (Test-Path "backup-verification.sql") {
-              Remove-Item "backup-verification.sql" -Force
-            }
+            # Never leave decrypted production data behind on the persistent runner.
+            if (Test-Path "backup-verification.sql") { Remove-Item "backup-verification.sql" -Force }
           }
           $manifest = @{
             format = "CLOUDPILOT_D1_BACKUP_V1"
