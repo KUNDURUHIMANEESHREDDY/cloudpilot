@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { processD1NativeApprovedJobs } from "../src/d1-agent-dispatch.mjs";
+import { hasAcceptedStepEvidence, processD1NativeApprovedJobs } from "../src/d1-agent-dispatch.mjs";
 
 function enabledEnv(ownerId) {
   return {
@@ -59,4 +59,33 @@ test("dispatcher performs no D1 reads while execution flags are disabled", async
   assert.equal(result.dispatched, 0);
   assert.equal(result.reason, "agent_execution_disabled");
   assert.equal(calls, 0);
+});
+
+test("completion requires non-empty result plus persisted accepted evaluator evidence", () => {
+  assert.equal(hasAcceptedStepEvidence([{
+    status: "succeeded",
+    result_text: "A verified adapter artifact",
+    evaluation_json: JSON.stringify({ decision: "accepted", accepted: true, rationale: "Acceptance criteria directly verified." }),
+  }]), true);
+  assert.equal(hasAcceptedStepEvidence([{
+    status: "succeeded",
+    result_text: "The model said the task is complete.",
+    evaluation_json: null,
+  }]), false, "a successful model response is not accepted evidence");
+  assert.equal(hasAcceptedStepEvidence([{
+    status: "succeeded",
+    result_text: "Output exists",
+    evaluation_json: JSON.stringify({ decision: "retry", accepted: false, rationale: "Evidence is incomplete." }),
+  }]), false, "a non-accepted evaluator decision cannot complete a step");
+  assert.equal(hasAcceptedStepEvidence([{
+    status: "succeeded",
+    result_text: "Output exists",
+    evaluation_json: JSON.stringify({ decision: "accepted", accepted: true, rationale: " " }),
+  }]), false, "an empty evaluator rationale is not auditable evidence");
+  assert.equal(hasAcceptedStepEvidence([{
+    status: "needs_review",
+    result_text: "Verified",
+    evaluation_json: JSON.stringify({ decision: "accepted", accepted: true, rationale: "Accepted." }),
+  }]), false, "the step ledger must also be in succeeded state");
+  assert.equal(hasAcceptedStepEvidence([]), false);
 });
