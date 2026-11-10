@@ -252,7 +252,7 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
     "INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) " +
     "ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at"
   ).bind("mem-summary-" + nextGeneration, String(ownerId), "cloudpilot.compacted_summary", summary, "automatic_compaction", now, now).run();
-  await db.prepare("UPDATE memory_sync_outbox SET status='done',last_error='Superseded by the compacted D1 snapshot',lease_token=NULL,lease_until=NULL,updated_at=? WHERE owner_id=? AND status IN ('pending','retry')").bind(now,String(ownerId)).run();
+  await db.prepare("UPDATE memory_sync_outbox SET status='done',last_error='Superseded by the compacted D1 snapshot',lease_token=NULL,lease_until=NULL,updated_at=? WHERE owner_id=? AND status IN ('pending','retry','processing')").bind(now,String(ownerId)).run();
   await db.prepare(
     "UPDATE memory_compaction_state SET active_generation=?,last_compacted_at=?,last_compacted_month=?,last_summary_hash=?,mem0_paused_month=?,updated_at=? WHERE owner_id=?"
   ).bind(nextGeneration, now, usage.month, digest, usage.month, now, String(ownerId)).run();
@@ -273,6 +273,37 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
   let processed = 0;
   for (const owner of ownerRows.results || []) {
     const state = await ensureState(db, owner.owner_id, now);
+    const pendingEvents = await db.prepare(
+      "SELECT id,provider_event_id,attempt_count FROM memory_sync_outbox WHERE owner_id=? AND status='processing' AND next_attempt_at<=? AND provider_event_id IS NOT NULL ORDER BY updated_at LIMIT 5"
+    ).bind(owner.owner_id, now).all();
+    for (const eventRow of pendingEvents.results || []) {
+      try {
+        const event = await mem0Request(env, "/v1/event/" + encodeURIComponent(eventRow.provider_event_id) + "/", "GET");
+        const eventStatus = String(event.status || "").toUpperCase();
+        if (eventStatus === "SUCCEEDED") {
+          await db.prepare("UPDATE memory_sync_outbox SET status='done',provider_event_id=NULL,last_error=NULL,updated_at=? WHERE id=? AND status='processing'")
+            .bind(now, eventRow.id).run();
+          processed++;
+        } else if (eventStatus === "FAILED") {
+          const attempts = Number(eventRow.attempt_count || 0);
+          const dead = attempts >= 5;
+          const next = new Date(Date.parse(now) + Math.min(360, 5 * 2 ** Math.max(0, attempts - 1)) * 60000).toISOString();
+          await db.prepare("UPDATE memory_sync_outbox SET status=?,provider_event_id=NULL,last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND status='processing'")
+            .bind(dead ? "dead_letter" : "retry", String(event.error || "Mem0 asynchronous memory write failed").slice(0, 300), next, now, eventRow.id).run();
+        } else {
+          await db.prepare("UPDATE memory_sync_outbox SET next_attempt_at=?,updated_at=? WHERE id=? AND status='processing'")
+            .bind(new Date(Date.parse(now) + 15 * 60000).toISOString(), now, eventRow.id).run();
+        }
+      } catch (error) {
+        const next = new Date(Date.parse(now) + 15 * 60000).toISOString();
+        await db.prepare("UPDATE memory_sync_outbox SET last_error=?,next_attempt_at=?,updated_at=? WHERE id=? AND status='processing'")
+          .bind(String(error?.message || "Mem0 event poll failed").slice(0, 300), next, now, eventRow.id).run();
+        if (error?.status === 402 || error?.status === 429) {
+          await db.prepare("UPDATE memory_compaction_state SET mem0_paused_month=?,updated_at=? WHERE owner_id=?")
+            .bind(usage.month, now, String(owner.owner_id)).run();
+        }
+      }
+    }
     const usage = await readUsage(db, owner.owner_id, now);
     if (state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
       await compactOwnerMemory(db, env, owner.owner_id, now, true);
@@ -300,16 +331,16 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
           await compactOwnerMemory(db, env, owner.owner_id, now, true);
           break;
         }
-        await mem0Request(env, "/v3/memories/add/", "POST", {
+        const accepted = await mem0Request(env, "/v3/memories/add/", "POST", {
           messages: [{ role: "assistant", content: row.memory_value }],
           user_id: scopeId(owner.owner_id),
           agent_id: agentId(state.active_generation),
           metadata: { app: "cloudpilot", memory_key: row.memory_key, source: "cloudpilot_d1_outbox" },
           infer: false
         });
-        await db.prepare("UPDATE memory_sync_outbox SET status='done',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE id=? AND lease_token=?")
-          .bind(now, row.id, lease).run();
-        processed++;
+        if (typeof accepted.event_id !== "string" || !accepted.event_id) throw new Error("Mem0 add response did not include an asynchronous event_id");
+        await db.prepare("UPDATE memory_sync_outbox SET status='processing',provider_event_id=?,lease_token=NULL,lease_until=NULL,last_error=NULL,next_attempt_at=?,updated_at=? WHERE id=? AND lease_token=?")
+          .bind(accepted.event_id, new Date(Date.parse(now) + 60000).toISOString(), now, row.id, lease).run();
       } catch (error) {
         const attempts = Number(row.attempt_count || 0) + 1;
         const dead = attempts >= 5 || error?.status === 402 || error?.status === 429;
