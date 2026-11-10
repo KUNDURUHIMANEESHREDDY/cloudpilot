@@ -69,6 +69,8 @@ test("memory lifecycle migration is additive and preserves archived generations"
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_compaction_state/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_archives/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS memory_sync_outbox/);
+  assert.match(migration, /processing/);
+  assert.match(migration, /provider_event_id TEXT/);
   assert.doesNotMatch(migration, /DROP TABLE|DELETE FROM|ALTER TABLE .*DROP/i);
 });
 
