@@ -116,3 +116,24 @@ Keep required reviewers and the `main`-only deployment branch rule on this envir
 - Artifact access is limited to repository users with Actions access, but encryption remains mandatory because artifacts contain production data.
 - The backup workflow is implemented; a live encrypted backup, checksum verification, and isolated restore have **not** yet been executed. Do not mark the backup/restore production gate complete until the restore rehearsal succeeds.
 - If GitHub artifact retention/storage is insufficient, do not enable Cloudflare R2 by adding a payment card. Pause and choose another explicitly approved no-cost storage destination.
+
+
+## Mem0-backed memory lifecycle (source committed; migration/deployment pending)
+
+- D1 remains the canonical source for owner memory, immutable task snapshots, execution/task/orchestrator events, compacted snapshots and retry state.
+- Mem0 Platform is an optional semantic retrieval index. The Worker calls the documented V3 add/search API using Authorization: Token ...; its API key is supplied only as the MEM0_API_KEY Worker secret.
+- Default local quota guards: 10,000 monthly additions, 1,000 monthly retrievals, and compaction at 70% of either allowance. These are configurable conservative defaults, not a guarantee of the current Mem0 plan; verify the account dashboard before enabling the secret.
+- /remember writes to D1 first, records a durable sync-outbox item, and dispatches memory.sync through Cloudflare Queues. A 15-minute Cron retries pending outbox rows with bounded exponential backoff and a dead-letter state.
+- D1-native task planning searches only the active Mem0 generation and merges those results with owner-scoped D1 memory. If Mem0 is not configured, unavailable, or reaches its threshold, planning falls back to D1.
+- At threshold, the Worker creates an immutable summary archive from durable D1 facts and execution records, updates the active summary, advances the Mem0 generation, and pauses further Mem0 requests for the month. D1 remains available throughout.
+- Compaction never deletes D1 task history, event history, or prior archives. Old Mem0 generations are no longer queried; automatic deletion is intentionally omitted because Mem0 deletion is asynchronous.
+- The compaction digest is deterministic and grounded in persisted records. It does not call an LLM, Workers AI or a paid inference provider.
+- Migration 0013 adds quota accounting, compaction state, immutable archives and the retryable sync outbox. It is not yet applied to staging or production by this source commit. Do not deploy this Worker version until staging has applied migrations 0001–0013 and all acceptance tests pass.
+
+### One-time Mem0 setup
+
+1. Create/verify a Mem0 Platform free account and check the exact current monthly add/retrieval allowance.
+2. Add the API key as a Worker secret named MEM0_API_KEY in the staging environment first; never add it to wrangler.toml, GitHub source, logs or Telegram.
+3. Verify MEM0_MONTHLY_ADDITION_LIMIT, MEM0_MONTHLY_RETRIEVAL_LIMIT and MEM0_COMPACTION_THRESHOLD_PERCENT against the account's actual plan. The committed defaults are 10000, 1000 and 70 respectively.
+4. Confirm usage-based billing and paid upgrades are disabled in the Mem0 account. The Worker itself never enables billing or upgrades.
+5. Run /memory-status, /remember, /memory, and the staging compaction acceptance test. Production remains untouched until staging passes.
