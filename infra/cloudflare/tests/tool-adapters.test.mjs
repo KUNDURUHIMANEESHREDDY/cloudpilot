@@ -19,7 +19,7 @@ test("tool input validation restricts repository paths and deployment targets", 
 });
 
 test("approval action hashes are deterministic and bind tool plus exact input", async () => {
-  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a" } };
+  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null } };
   const action = buildToolAction(step);
   assert.equal(action.version, 1);
   assert.equal(action.tool, "repository_write");
@@ -77,7 +77,7 @@ test("repository write performs a SHA preflight and writes only the approved mai
   };
   try {
     const result = await executeToolAdapter(env, "repository_write", {
-      path: "packages/new.ts", content: "export const x = 1;", message: "Add example", branch: "main",
+      path: "packages/new.ts", content: "export const x = 1;", message: "Add example", expected_sha: null, branch: "main",
     });
     assert.equal(calls.length, 2);
     assert.equal(calls[0].options.method, "GET");
@@ -159,4 +159,23 @@ test("staging verification reads health and readiness without a deployment crede
 test("staging deployment is a side effect while staging verification is read-only", () => {
   assert.equal(isSideEffectStep({ tool: "cloudflare_staging", tool_input: { environment: "staging" } }), true);
   assert.equal(isSideEffectStep({ tool: "cloudflare_staging", tool_input: { environment: "staging", operation: "verify" } }), false);
+});
+
+test("repository write rejects stale approved file SHAs without issuing a PUT", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return new Response(JSON.stringify({ type: "file", sha: "b".repeat(40) }), { status: 200 });
+  };
+  try {
+    await assert.rejects(
+      executeToolAdapter(env, "repository_write", {
+        path: "packages/existing.ts", content: "export const x = 2;", message: "Update file", expected_sha: "a".repeat(40),
+      }),
+      /changed since owner approval/,
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.method, "GET");
+  } finally { globalThis.fetch = originalFetch; }
 });
