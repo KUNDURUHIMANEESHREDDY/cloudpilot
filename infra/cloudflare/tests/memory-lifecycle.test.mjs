@@ -56,6 +56,8 @@ function fixture() {
     .run("mem-1", "owner-1", "project.database", "Cloudflare D1 is canonical; API_KEY=should-not-leak", "telegram", "2026-11-01", "2026-11-09");
   database.prepare("INSERT INTO task_memory (task_id,memory_id,memory_key,memory_value,captured_at) VALUES (?,?,?,?,?)")
     .run("task-1", "mem-1", "project.database", "Cloudflare D1 is canonical; API_KEY=should-not-leak", "2026-11-02");
+  database.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
+    .run("mem-old-summary", "owner-1", "cloudpilot.compacted_summary", "OLD SUMMARY MUST NOT RECURSE", "automatic_compaction", "2026-11-01", "2026-11-08");
   database.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
     .run("task-1", "task.completed", "Memory lifecycle implementation was verified", "2026-11-09T00:00:00.000Z");
   database.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,?,0,5,?,?,?)")
@@ -94,6 +96,7 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.match(archive.summary, /Finish CloudPilot memory lifecycle/);
     assert.match(archive.summary, /Memory lifecycle implementation was verified/);
     assert.match(archive.summary, /Cloudflare D1 is canonical/);
+    assert.doesNotMatch(archive.summary, /OLD SUMMARY MUST NOT RECURSE/);
     assert.match(archive.summary, /API_KEY=\[REDACTED_SECRET\]/);
     assert.doesNotMatch(archive.summary, /should-not-leak/);
     assert.match(archive.summary, /task-1 project.database/);
