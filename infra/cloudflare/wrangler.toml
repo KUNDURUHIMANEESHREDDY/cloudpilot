@@ -37,7 +37,9 @@ CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"
 NVIDIA_NIM_PLANNING_ENABLED = "true"
 TELEGRAM_OWNER_ID = "8593447241"
 # The API key remains a Worker secret and is never committed.
-NVIDIA_NIM_MODEL = "mistralai/mistral-large-4-1t-a52b"
+NVIDIA_NIM_MODEL = "z-ai/glm-5-3-flash"
+NVIDIA_NIM_FALLBACK_MODELS = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+NVIDIA_NIM_ZERO_COST_LIMIT_INR = "0"
 NVIDIA_NIM_EXECUTION_ENABLED = "true"
 NVIDIA_NIM_TIMEOUT_MS = "15000"
 
