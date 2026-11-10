@@ -129,6 +129,14 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows=ledger?.results||[];
       if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
+      if (rows.every(row => row.status === "succeeded") && !hasAcceptedStepEvidence(rows)) {
+        const reason = "Step ledger is marked succeeded but lacks persisted accepted evaluator evidence; task completion withheld";
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(reason,now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.completion_evidence_missing",reason,now),
+        ]);
+        continue;
+      }
       if(hasAcceptedStepEvidence(rows)) {
         await env.DB.batch([
           env.DB.prepare("UPDATE execution_plans SET status='completed',updated_at=? WHERE task_id=? AND status='approved'").bind(now,job.task_id),
