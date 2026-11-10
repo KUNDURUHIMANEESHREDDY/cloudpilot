@@ -460,7 +460,7 @@ export async function makeReply(update,env){
       &&Number(after.tokens_used||0)>Number(before.tokens_used||0)
       &&Number(after.cost_microunits||0)===0;
     return "NVIDIA NIM LIVE CHECK "+liveCheck[1]+"\nResult: "+completion.output.trim()
-      +"\nProvider: "+completion.provider+"\\nReturned model: "+completion.model
+      +"\nProvider: "+completion.provider+"\nReturned model: "+completion.model
       +"\nLatency: "+completion.latencyMs+" ms"
       +"\nUsage: "+completion.usage.inputTokens+" input / "+completion.usage.outputTokens+" output tokens"
       +"\nD1 quota settlement: "+(settled?"CONFIRMED":"NOT CONFIRMED")
