@@ -34,3 +34,17 @@ The application does not currently have the user's NIM credentials or verified a
 ## Failover
 
 The provider router tries only adapters explicitly marked as authorized no-cost providers. No paid fallback is permitted. It includes per-provider circuit breakers: repeated failures open a circuit, a cooldown prevents repeated calls to an unavailable provider, and one half-open probe tests recovery. Success/failure status and latency are persisted to PostgreSQL for operations review; raw provider error text is not stored. If another verified no-cost adapter is configured, the router can fail over to it while a provider is open. An optional generic OpenAI-compatible secondary adapter is now available. Configure all `SECONDARY_PROVIDER_*` fields together; its base URL must end in `/v1`, model availability is checked against `/models`, and the owner must re-verify the provider's no-cost terms within the last 30 days. Separate monthly request/token caps are enforced in PostgreSQL. Leave every secondary field empty unless the account's free tier and billing settings have been independently verified. The adapter is not enabled by default and the owner remains responsible for confirming the provider will not bill beyond the configured free quota.
+
+
+## Automated failover acceptance coverage
+
+The repository-level acceptance suite is `tests/provider-failover-acceptance.test.js`. It exercises the provider router without external credentials or billable inference:
+
+- NIM failure followed by success from a separately authorized no-cost secondary provider.
+- Exclusion of a provider that is not explicitly authorized as no-cost.
+- Rejection of positive-cost requests before any provider is called.
+- Circuit opening after the configured failure threshold, cooldown behavior, and half-open recovery.
+- Health-store write failure without taking down an otherwise successful inference request.
+- Sanitized health events that do not persist raw provider exception text.
+
+These deterministic tests validate routing and resilience logic; they do **not** prove NVIDIA account entitlement, a live model response, secondary-provider free-tier eligibility, or production database connectivity. Those require the account-specific secrets and quota attestations above, followed by live staging acceptance tests. Keep both execution flags and production deployment gates disabled until those checks pass.
