@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildToolAction, executeToolAdapter, hashToolAction, validateToolInput } from "../src/tool-adapters.mjs";
+import { buildToolAction, executeToolAdapter, hashToolAction, isSideEffectStep, validateToolInput } from "../src/tool-adapters.mjs";
 
 const env = {
   CLOUDPILOT_GITHUB_TOKEN: "test-token",
@@ -131,4 +131,31 @@ test("private repository tools fail closed when their token is absent", async ()
     executeToolAdapter({}, "repository_read", { path: "README.md" }),
     /GitHub token is not configured/,
   );
+});
+
+test("staging verification reads health and readiness without a deployment credential", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+  globalThis.fetch = async (url) => {
+    requested.push(String(url));
+    if (String(url).endsWith("/health")) return new Response(JSON.stringify({ ok: true, service: "cloudpilot-edge" }), { status: 200 });
+    return new Response(JSON.stringify({ ok: true, ready: true, planner: "d1-native", inference: "disabled" }), { status: 200 });
+  };
+  try {
+    const step = { tool: "cloudflare_staging", risk: "low", tool_input: { environment: "staging", operation: "verify" } };
+    assert.equal(isSideEffectStep(step), false);
+    const result = await executeToolAdapter({
+      CLOUDPILOT_STAGING_BASE_URL: "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev",
+    }, "cloudflare_staging", step.tool_input);
+    assert.deepEqual(requested, [
+      "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev/health",
+      "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev/ready",
+    ]);
+    assert.equal(JSON.parse(result.output).ready, true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("staging deployment is a side effect while staging verification is read-only", () => {
+  assert.equal(isSideEffectStep({ tool: "cloudflare_staging", tool_input: { environment: "staging" } }), true);
+  assert.equal(isSideEffectStep({ tool: "cloudflare_staging", tool_input: { environment: "staging", operation: "verify" } }), false);
 });
