@@ -141,7 +141,7 @@ export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date(
 async function buildSummary(db, ownerId, now) {
   const since = "1970-01-01T00:00:00.000Z";
   const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskRuns, taskRunEvents, taskMemory, taskMemoryCount, taskStatusCounts, taskEventCounts, orchestratorEventCounts, taskRunStatusCounts, taskRunEventCounts, taskApprovalCounts, stepApprovalCounts, stepRunStatusCounts, jobStatusCounts, taskApprovals, stepApprovals] = await Promise.all([
-    db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
+    db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND memory_key<>'cloudpilot.compacted_summary' AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
     db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
