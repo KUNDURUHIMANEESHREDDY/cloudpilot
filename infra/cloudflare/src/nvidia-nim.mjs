@@ -88,7 +88,7 @@ async function reserveDailyQuota(db, tokens, now = new Date()) {
   }
   const day = now.toISOString().slice(0, 10);
   const updatedAt = now.toISOString();
-  // Single conditional UPSERT is atomic; the large accounting ceiling avoids an arbitrary daily cap.
+  // Single conditional UPSERT is atomic and enforces finite daily request/token ceilings.
   const result = await db.prepare(`
     INSERT INTO inference_quota_daily
       (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
