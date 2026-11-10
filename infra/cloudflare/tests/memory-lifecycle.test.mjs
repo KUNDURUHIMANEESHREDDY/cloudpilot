@@ -84,7 +84,7 @@ test("threshold compaction archives a complete D1 snapshot before replacing acti
     assert.equal(result.generation, 2);
     assert.equal(result.counts.tasks, 1);
     assert.equal(result.counts.task_events, 1);
-    assert.equal(result.mem0Seed, "deferred");
+    assert.equal(result.mem0Seed, "queued");
 
     const archive = database.prepare("SELECT summary,summary_hash FROM memory_archives WHERE owner_id='owner-1' AND generation=2").get();
     assert.match(archive.summary, /Finish CloudPilot memory lifecycle/);
