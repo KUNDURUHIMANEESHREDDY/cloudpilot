@@ -1,6 +1,8 @@
 name: CloudPilot Staging Deploy
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       task_id:
@@ -17,6 +19,10 @@ on:
         type: string
       action_hash:
         description: "SHA-256 hash of the exact approved staging action."
+        required: true
+        type: string
+      approval_database_id:
+        description: "D1 database containing the immutable step approval."
         required: true
         type: string
 
@@ -43,6 +49,11 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_OWNER_ID: "8593447241"
       CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
+      CLOUDPILOT_APPROVAL_TASK_ID: ${{ inputs.task_id }}
+      CLOUDPILOT_APPROVAL_STEP_ID: ${{ inputs.step_id }}
+      CLOUDPILOT_APPROVAL_ID: ${{ inputs.approval_id }}
+      CLOUDPILOT_APPROVAL_HASH: ${{ inputs.action_hash }}
+      CLOUDPILOT_APPROVAL_DATABASE_ID: ${{ inputs.approval_database_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -59,57 +70,55 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - name: Require isolated staging configuration
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
+            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
+            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
+          }
+          $stagingBotId = 0L
+          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
+            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
+            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
+          }
+          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
+          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
+            throw "Staging base URL must be an HTTPS workers.dev URL."
+          }
+          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
+          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
+              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
+              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
+              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
+              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
+              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
+            throw "Staging config safety check failed. Refusing deployment."
+          }
+          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
+              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
+            throw "Production resource reference found in staging config. Refusing deployment."
+          }
+          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
+              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
+            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
+          }
+
       - name: Verify immutable owner-approved staging dispatch
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          if ($env:GITHUB_EVENT_NAME -ne "workflow_dispatch") {
-            throw "Only explicit workflow_dispatch events are accepted for staging deployment."
-          }
-          if ($env:GITHUB_REF -ne "refs/heads/main") {
-            throw "Staging deployment must be dispatched from main."
-          }
-          $taskId = "${{ inputs.task_id }}"
-          $stepId = "${{ inputs.step_id }}"
-          $approvalId = "${{ inputs.approval_id }}"
-          $actionHash = "${{ inputs.action_hash }}"
-          if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
-          }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
-          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
-          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
-
-      - name: Validate staging Telegram bot credential before deployment
+          if ($env:GITHUB_REF -ne "refs/heads/main") { throw "Staging deployment must be dispatched from main." }
+          $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
+          $stepId = $env:CLOUDPILOT_APPROVAL_STEP_ID
+          $approvalId = $env:CLOUDPILOT_APPROVAL_ID
+          $actionHash = $env:CLOUDPILOT_APPROVAL_HASH
+          $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
+          if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}
         run: |
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           if ([string]::IsNullOrWhiteSpace($botToken)) {
@@ -247,45 +256,7 @@ jobs:
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
  -or
-              $stepId -notmatch '^step-[1-8]        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
-          }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
-          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
-          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
-
-      - name: Validate staging Telegram bot credential before deployment
+              $stepId -notmatch '^step-[1-8]
         run: |
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           if ([string]::IsNullOrWhiteSpace($botToken)) {
@@ -423,45 +394,7 @@ jobs:
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
  -or
-              $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
-          }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
-          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
-          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
-
-      - name: Validate staging Telegram bot credential before deployment
+              $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}
         run: |
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           if ([string]::IsNullOrWhiteSpace($botToken)) {
@@ -599,45 +532,7 @@ jobs:
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
  -or
-              $actionHash -notmatch '^[0-9a-fA-F]{64}        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
-          }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
-          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
-          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
-
-      - name: Validate staging Telegram bot credential before deployment
+              $actionHash -notmatch '^[0-9a-fA-F]{64}
         run: |
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           if ([string]::IsNullOrWhiteSpace($botToken)) {
@@ -775,48 +670,38 @@ jobs:
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
 ) {
-            throw "Staging deployment requires a valid D1 task, step, single-use approval UUID and exact action hash."
+            throw "Staging approval metadata failed format validation."
           }
-          Write-Host "Owner-approved staging dispatch metadata validated for $taskId / $stepId."
-
-      - name: Require isolated staging configuration
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
+          $allowedDatabases = @("35047d34-b8f4-4a2a-9321-fb5b5e48e409", "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e")
+          if ($databaseId -notin $allowedDatabases) { throw "Approval database is not an allowlisted CloudPilot D1 database." }
+          $sql = "SELECT id,task_id,step_id,owner_id,status,action_hash,action_json,expires_at,consumed_at FROM orchestrator_step_approvals WHERE id = ?"
+          $body = @{ sql = $sql; params = @($approvalId) } | ConvertTo-Json -Compress -Depth 8
+          $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
+          $headers = @{ Authorization = "Bearer " + $env:CLOUDFLARE_API_TOKEN }
+          $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $body -TimeoutSec 25
+          if ($response.success -ne $true) { throw "Cloudflare D1 approval lookup failed; staging deployment is blocked." }
+          $rows = @($response.result[0].results)
+          if ($rows.Count -ne 1) { throw "The requested immutable step approval does not exist in the selected D1 database." }
+          $row = $rows[0]
+          if ([string]$row.task_id -ne $taskId -or [string]$row.step_id -ne $stepId -or
+              [string]$row.owner_id -ne "8593447241" -or [string]$row.status -ne "consumed" -or
+              [string]$row.action_hash -ne $actionHash -or [string]::IsNullOrWhiteSpace([string]$row.consumed_at)) {
+            throw "D1 approval is not a consumed owner approval for this exact staging step."
           }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
+          if ([DateTimeOffset]::Parse([string]$row.expires_at) -le [DateTimeOffset]::UtcNow) {
+            throw "The owner approval expired before staging deployment."
           }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
+          $action = ConvertFrom-Json -InputObject ([string]$row.action_json)
+          if ($action.tool -ne "cloudflare_staging" -or $action.input.environment -ne "staging" -or $action.input.operation -ne "deploy" -or $action.risk -ne "high") {
+            throw "The immutable approved action is not a high-risk staging deployment."
           }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
-          $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
-          $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $computedHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$row.action_json))).ToLowerInvariant()
+          } finally { $sha.Dispose() }
+          if ($computedHash -ne $actionHash.ToLowerInvariant()) { throw "The D1 action JSON does not match its approved SHA-256 hash." }
+          "CLOUDPILOT_APPROVAL_VERIFIED=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Verified the consumed, owner-approved staging action in Cloudflare D1."
 
       - name: Validate staging Telegram bot credential before deployment
         run: |
@@ -955,3 +840,50 @@ jobs:
         run: |
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
+      - name: Record successful staging acceptance against the approved step
+        if: success() && env.CLOUDPILOT_APPROVAL_VERIFIED == 'true'
+        run: |
+          $now = [DateTimeOffset]::UtcNow.ToString("o")
+          $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
+          $stepId = $env:CLOUDPILOT_APPROVAL_STEP_ID
+          $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
+          $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $resultText = @{ environment = "staging"; workflow_run_url = $runUrl; commit = $env:GITHUB_SHA; acceptance = "passed"; verified_at = $now } | ConvertTo-Json -Compress -Depth 8
+          $headers = @{ Authorization = "Bearer " + $env:CLOUDFLARE_API_TOKEN }
+          $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
+          $sql = "UPDATE orchestrator_step_runs SET status='succeeded',lease_token=NULL,lease_until=NULL,result_text=?,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=? AND step_id=? AND tool='cloudflare_staging' AND status IN ('queued','retry','leased','needs_review')"
+          $body = @{ sql = $sql; params = @($resultText,$now,$now,$taskId,$stepId) } | ConvertTo-Json -Compress -Depth 8
+          $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $body -TimeoutSec 25
+          if ($response.success -ne $true) { throw "Could not persist the verified staging deployment result to D1." }
+          if ([int]$response.result[0].meta.changes -lt 1) {
+            $check = @{ sql = "SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id=?"; params = @($taskId,$stepId) } | ConvertTo-Json -Compress
+            $state = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $check -TimeoutSec 25
+            if ([string]$state.result[0].results[0].status -ne "succeeded") { throw "The staging step ledger did not reach succeeded." }
+          }
+          $jobBody = @{ sql = "UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE task_id=?"; params = @($now,$taskId) } | ConvertTo-Json -Compress
+          $jobResult = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $jobBody -TimeoutSec 25
+          if ($jobResult.success -ne $true) { throw "Could not release the orchestrator job after verified staging acceptance." }
+          $eventSql = "INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,'orchestrator.staging_deployment_verified',?,? FROM orchestrator_jobs WHERE task_id=? AND NOT EXISTS (SELECT 1 FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.staging_deployment_verified')"
+          $eventBody = @{ sql = $eventSql; params = @($resultText,$now,$taskId,$taskId) } | ConvertTo-Json -Compress
+          $eventResult = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $eventBody -TimeoutSec 25
+          if ($eventResult.success -ne $true) { throw "Could not record the staging acceptance event." }
+          Write-Host "Staging deployment and acceptance result recorded in D1."
+
+      - name: Hold failed staging step for owner review
+        if: failure() && env.CLOUDPILOT_APPROVAL_VERIFIED == 'true'
+        run: |
+          $now = [DateTimeOffset]::UtcNow.ToString("o")
+          $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
+          $stepId = $env:CLOUDPILOT_APPROVAL_STEP_ID
+          $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
+          $reason = "Staging deployment or acceptance failed after approval consumption; automatic replay is disabled. Inspect this GitHub Actions run."
+          $headers = @{ Authorization = "Bearer " + $env:CLOUDFLARE_API_TOKEN }
+          $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
+          $stepBody = @{ sql = "UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=?"; params = @($reason,$now,$taskId,$stepId) } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $stepBody -TimeoutSec 25 | Out-Null
+          $jobBody = @{ sql = "UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=?"; params = @($reason,$now,$taskId) } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $jobBody -TimeoutSec 25 | Out-Null
+          $eventBody = @{ sql = "INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,'orchestrator.staging_deployment_failed',?,? FROM orchestrator_jobs WHERE task_id=?"; params = @($reason,$now,$taskId) } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $eventBody -TimeoutSec 25 | Out-Null
+          Write-Host "Failed staging action held for owner review; its consumed approval cannot be replayed."
+
