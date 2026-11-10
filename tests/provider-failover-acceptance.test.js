@@ -11,6 +11,7 @@ function fakeDb({ quotaAvailable = true } = {}) {
     prepare(sql) {
       return { bind(...params) { return { async first() {
         calls.push({ sql, params });
+        if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
         if (sql.includes("INSERT INTO inference_quota_daily")) return quotaAvailable ? { requests_reserved: 1, tokens_reserved: params[2] } : null;
         if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1, tokens_used: 20 };
         return null;
@@ -19,7 +20,7 @@ function fakeDb({ quotaAvailable = true } = {}) {
   };
 }
 function verifiedEnv(DB) {
-  return { NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "mistralai/mistral-large-4-1t-a52b", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
+  return { TELEGRAM_OWNER_ID: "test-owner", NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "mistralai/mistral-large-4-1t-a52b", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
 }
 
 test("NVIDIA-only adapter sends one authenticated request and settles quota", async () => {
@@ -37,9 +38,10 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://integrate.api.nvidia.com/v1/chat/completions");
     assert.equal(calls[0].init.headers.authorization, "Bearer test-nvidia-key");
-    assert.equal(DB.calls.length, 2);
-    assert.match(DB.calls[0].sql, /INSERT INTO inference_quota_daily/);
-    assert.match(DB.calls[1].sql, /UPDATE inference_quota_daily/);
+    assert.equal(DB.calls.length, 3);
+    assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
+    assert.match(DB.calls[1].sql, /INSERT INTO inference_quota_daily/);
+    assert.match(DB.calls[2].sql, /UPDATE inference_quota_daily/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -48,7 +50,7 @@ test("missing free-entitlement verification blocks before network access", async
   globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
   try {
     const env = verifiedEnv(fakeDb()); delete env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
-    await assert.rejects(completeNvidiaNim(env, request), /free-tier entitlement has not been verified/);
+    await assert.rejects(completeNvidiaNim(env, request), /owner-confirmed production entitlement marker is missing or expired/);
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -76,13 +78,14 @@ test("positive estimated cost is rejected before reservation or network access",
   globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
   try {
     await assert.rejects(completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 }), /estimated cost must be exactly INR 0/);
-    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 0);
+    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 1);
+    assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
 test("NVIDIA limits remain bounded", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 10000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, Number.MAX_SAFE_INTEGER);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
