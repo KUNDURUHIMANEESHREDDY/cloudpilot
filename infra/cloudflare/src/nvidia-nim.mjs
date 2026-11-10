@@ -7,9 +7,9 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 30000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function isNvidiaNimFreeEntitlementVerified(env, now = Date.now()) {
-  // This timestamp must only be configured after manually verifying the
-  // provider's current free-tier terms, account eligibility and quota.
+export function isNvidiaNimProductionEntitlementConfirmed(env, now = Date.now()) {
+  // Owner-confirmed production entitlement for the explicitly approved hosted API endpoint.
+  // This is an owner attestation, not independent verification by NVIDIA.
   const raw = env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
   if (typeof raw !== "string" || !raw.trim()) return false;
   const verifiedAt = Date.parse(raw);
@@ -19,8 +19,8 @@ export function isNvidiaNimFreeEntitlementVerified(env, now = Date.now()) {
 }
 
 function validateConfig(env, now = Date.now()) {
-  if (!isNvidiaNimFreeEntitlementVerified(env, now)) {
-    throw new Error("NVIDIA NIM disabled: current free-tier entitlement has not been verified");
+  if (!isNvidiaNimProductionEntitlementConfirmed(env, now)) {
+    throw new Error("NVIDIA NIM disabled: owner-confirmed production entitlement marker is missing or expired");
   }
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
     throw new Error("NVIDIA NIM disabled: Worker secret NVIDIA_NIM_API_KEY is missing");
@@ -29,8 +29,8 @@ function validateConfig(env, now = Date.now()) {
     throw new Error("NVIDIA NIM disabled: NVIDIA_NIM_MODEL is not configured");
   }
   const base = new URL(env.NVIDIA_NIM_BASE_URL || "https://integrate.api.nvidia.com");
-  if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) {
-    throw new Error("NVIDIA NIM base URL must be HTTPS and contain no credentials or query parameters");
+  if (base.origin !== "https://integrate.api.nvidia.com" || base.pathname !== "/" || base.username || base.password || base.search || base.hash) {
+    throw new Error("NVIDIA NIM endpoint is restricted to https://integrate.api.nvidia.com");
   }
   const timeout = Number(env.NVIDIA_NIM_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > MAX_TIMEOUT_MS) {
@@ -100,6 +100,10 @@ async function settleReservation(db, reservation, actualTokens, now = new Date()
 export async function completeNvidiaNim(env, request, options = {}) {
   const now = options.now ?? Date.now();
   const config = validateConfig(env, now);
+  const ownerId = String(env.TELEGRAM_OWNER_ID || "");
+  if (!ownerId || !env.DB || typeof env.DB.prepare !== "function") throw new Error("NVIDIA NIM service control store unavailable; inference blocked");
+  const serviceState = await env.DB.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(ownerId).first();
+  if (Number(serviceState?.enabled || 0) !== 1) throw new Error("NVIDIA NIM service is OFF; owner must enable it through Telegram");
   if (!request || request.estimatedCostInr !== 0) throw new Error("NVIDIA NIM dispatch blocked: estimated cost must be exactly INR 0");
   if (typeof request.input !== "string" || !request.input.trim()) throw new Error("NVIDIA NIM input must be non-empty");
   const systemPrompt = typeof request.systemPrompt === "string" ? request.systemPrompt : "";
