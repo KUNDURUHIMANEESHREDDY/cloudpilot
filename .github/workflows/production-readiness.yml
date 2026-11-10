@@ -98,7 +98,7 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
 
-      - name: Verify production and staging resource isolation
+      - name: Verify production and staging resource isolation and execution locks
         run: |
           $prod = Get-Content "infra/cloudflare/wrangler.toml" -Raw
           $stage = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
@@ -108,7 +108,8 @@ jobs:
             throw "Production resource identity mismatch."
           }
           if ($prod -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e' -or
-              $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"') {
+              $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $prod -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"') {
             throw "Production config contains staging resources or inference is not fail-closed."
           }
           if ($stage -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
@@ -116,10 +117,10 @@ jobs:
               $stage -match '35047d34-b8f4-4a2a-9321-fb5b5e48e409|queue\s*=\s*"cloudpilot-events"') {
             throw "Staging config is not isolated from production."
           }
-          if ($stage -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"' -or
-              $stage -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"' -or
-              $stage -notmatch 'NVIDIA_NIM_FREE_TIER_VERIFIED_AT\s*=\s*"[^"]+"') {
-            throw "Staging agent and inference execution must be enabled with a current owner-verified free-tier marker."
+          if ($stage -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $stage -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
+              $stage -match 'NVIDIA_NIM_FREE_TIER_VERIFIED_AT') {
+            throw "Staging agent execution and inference must remain locked until controlled acceptance is explicitly authorized."
           }
 
       - name: Verify live staging health and readiness
