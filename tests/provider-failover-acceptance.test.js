@@ -1,88 +1,89 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NvidiaNimProvider } from "../dist/packages/providers/src/nvidia-nim.js";
-import { OpenAICompatibleProvider } from "../dist/packages/providers/src/openai-compatible.js";
-import { ProviderRouter } from "../dist/packages/providers/src/router.js";
+import { completeNvidiaNim, NVIDIA_NIM_LIMITS } from "../infra/cloudflare/src/nvidia-nim.mjs";
 
-const request = {
-  input: "Verify provider failover.",
-  systemPrompt: "Be concise.",
-  maxOutputTokens: 64,
-  estimatedCostInr: 0
-};
+const request = { input: "Verify the NVIDIA-only CloudPilot inference path.", systemPrompt: "Be concise.", maxOutputTokens: 64, estimatedCostInr: 0 };
 
-function provider(id, complete, zeroCostAuthorized = true) {
-  return { id, model: id + "-model", zeroCostAuthorized, complete };
+function fakeDb({ quotaAvailable = true } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return { bind(...params) { return { async first() {
+        calls.push({ sql, params });
+        if (sql.includes("INSERT INTO inference_quota_daily")) return quotaAvailable ? { requests_reserved: 1, tokens_reserved: params[2] } : null;
+        if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1, tokens_used: 20 };
+        return null;
+      } }; } };
+    }
+  };
+}
+function verifiedEnv(DB) {
+  return { NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "mistralai/mistral-large-4-1t-a52b", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
 }
 
-test("real NIM and OpenAI-compatible adapters fail over without leaving the zero-cost allowlist", async () => {
-  const originalFetch = globalThis.fetch;
-  const calls = [];
-  const health = [];
-  const nimQuota = { reserve: async () => {} };
-  const secondaryQuota = { reserve: async () => {} };
+test("NVIDIA-only adapter sends one authenticated request and settles quota", async () => {
+  const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
   globalThis.fetch = async (url, init = {}) => {
-    const target = String(url);
-    calls.push({ url: target, init });
-    if (target === "https://nim.test/v1/models") {
-      return new Response(JSON.stringify({ data: [{ id: "nvidia/test-model" }] }), { status: 200 });
-    }
-    if (target === "https://nim.test/v1/chat/completions") {
-      return new Response(JSON.stringify({ error: { message: "simulated provider outage" } }), { status: 503 });
-    }
-    if (target === "https://secondary.test/v1/models") {
-      return new Response(JSON.stringify({ data: [{ id: "verified-model" }] }), { status: 200 });
-    }
-    if (target === "https://secondary.test/v1/chat/completions") {
-      return new Response(JSON.stringify({
-        choices: [{ message: { content: "secondary response" } }],
-        usage: { prompt_tokens: 12, completion_tokens: 8 }
-      }), { status: 200 });
-    }
-    throw new Error("Unexpected provider URL: " + target);
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "NVIDIA NIM response" } }], usage: { prompt_tokens: 12, completion_tokens: 8 } }), { status: 200, headers: { "content-type": "application/json" } });
   };
-
   try {
-    const nim = new NvidiaNimProvider({
-      apiKey: "nim-test-key",
-      model: "nvidia/test-model",
-      baseUrl: "https://nim.test",
-      freeTierVerifiedAt: new Date().toISOString(),
-      timeoutMs: 1000
-    }, nimQuota);
-    const secondary = new OpenAICompatibleProvider({
-      id: "secondary-free",
-      apiKey: "secondary-test-key",
-      model: "verified-model",
-      baseUrl: "https://secondary.test/v1",
-      freeTierVerifiedAt: new Date().toISOString(),
-      timeoutMs: 1000
-    }, secondaryQuota);
-    const router = new ProviderRouter([nim, secondary], {
-      onHealth: async (event) => { health.push(event); }
-    });
-
-    const result = await router.complete(request);
-    assert.equal(result.output, "secondary response");
-    assert.equal(result.provider, "secondary-free");
-    assert.deepEqual(calls.map((call) => call.url), [
-      "https://nim.test/v1/models",
-      "https://nim.test/v1/chat/completions",
-      "https://secondary.test/v1/models",
-      "https://secondary.test/v1/chat/completions"
-    ]);
-    assert.equal(calls[0].init.headers.authorization, "Bearer nim-test-key");
-    assert.equal(calls[1].init.headers.authorization, "Bearer nim-test-key");
-    assert.equal(calls[2].init.headers.authorization, "Bearer secondary-test-key");
-    assert.equal(calls[3].init.headers.authorization, "Bearer secondary-test-key");
-    assert.deepEqual(health.map((event) => [event.provider, event.status]), [
-      ["nvidia-nim", "degraded"],
-      ["secondary-free", "healthy"]
-    ]);
-    assert.equal(health[0].failureReason, "provider_request_failed");
-    assert.equal(JSON.stringify(health).includes("simulated provider outage"), false);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+    const result = await completeNvidiaNim(verifiedEnv(DB), request);
+    assert.equal(result.output, "NVIDIA NIM response");
+    assert.equal(result.provider, "nvidia-nim");
+    assert.equal(result.model, "mistralai/mistral-large-4-1t-a52b");
+    assert.deepEqual(result.usage, { inputTokens: 12, outputTokens: 8 });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://integrate.api.nvidia.com/v1/chat/completions");
+    assert.equal(calls[0].init.headers.authorization, "Bearer test-nvidia-key");
+    assert.equal(DB.calls.length, 2);
+    assert.match(DB.calls[0].sql, /INSERT INTO inference_quota_daily/);
+    assert.match(DB.calls[1].sql, /UPDATE inference_quota_daily/);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
+test("missing free-entitlement verification blocks before network access", async () => {
+  const originalFetch = globalThis.fetch; let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+  try {
+    const env = verifiedEnv(fakeDb()); delete env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
+    await assert.rejects(completeNvidiaNim(env, request), /free-tier entitlement has not been verified/);
+    assert.equal(fetchCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("quota exhaustion blocks before contacting NVIDIA", async () => {
+  const originalFetch = globalThis.fetch; let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+  try {
+    await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb({ quotaAvailable: false })), request), /zero-cost quota exhausted or paused/);
+    assert.equal(fetchCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("NVIDIA outage is not retried and never switches providers", async () => {
+  const originalFetch = globalThis.fetch, calls = [];
+  globalThis.fetch = async (url) => { calls.push(String(url)); return new Response("unavailable", { status: 503 }); };
+  try {
+    await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb()), request), /NVIDIA NIM inference failed with HTTP 503/);
+    assert.deepEqual(calls, ["https://integrate.api.nvidia.com/v1/chat/completions"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("positive estimated cost is rejected before reservation or network access", async () => {
+  const originalFetch = globalThis.fetch, DB = fakeDb(); let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+  try {
+    await assert.rejects(completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 }), /estimated cost must be exactly INR 0/);
+    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("NVIDIA limits remain bounded", () => {
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 10000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
+});
