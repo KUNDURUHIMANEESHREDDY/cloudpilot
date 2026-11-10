@@ -18,7 +18,7 @@ test("tool input validation restricts repository paths and deployment targets", 
 });
 
 test("approval action hashes are deterministic and bind tool plus exact input", async () => {
-  const step = { tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a" } };
+  const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a" } };
   const action = buildToolAction(step);
   assert.equal(action.version, 1);
   assert.equal(action.tool, "repository_write");
