@@ -27,7 +27,7 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
   const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
-    return new Response(JSON.stringify({ choices: [{ message: { content: "NVIDIA NIM response" } }], usage: { prompt_tokens: 12, completion_tokens: 8 } }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ model: "stepfun-ai/step-5-preview", choices: [{ message: { content: "NVIDIA NIM response" } }], usage: { prompt_tokens: 12, completion_tokens: 8 } }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
     const result = await completeNvidiaNim(verifiedEnv(DB), request);
@@ -71,7 +71,7 @@ test("NVIDIA NIM retries one explicit HTTP 429 rejection on the same model", asy
     const model = JSON.parse(init.body).model;
     calls.push(model);
     if (calls.length === 1) return new Response("rate limited", { status: 429 });
-    return new Response(JSON.stringify({ choices: [{ message: { content: "retried response" } }], usage: { prompt_tokens: 9, completion_tokens: 6 } }), { status: 200 });
+    return new Response(JSON.stringify({ model: "stepfun-ai/step-5-preview", choices: [{ message: { content: "retried response" } }], usage: { prompt_tokens: 9, completion_tokens: 6 } }), { status: 200 });
   };
   try {
     const result = await completeNvidiaNim(verifiedEnv(fakeDb()), request);
