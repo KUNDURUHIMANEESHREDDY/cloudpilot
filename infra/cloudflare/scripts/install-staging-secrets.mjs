@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 const config = "infra/cloudflare/wrangler.staging.toml";
-const secrets = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET"];
+const secrets = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "CLOUDPILOT_GITHUB_TOKEN"];
 
 function installSecret(name, value) {
   return new Promise((resolve, reject) => {
