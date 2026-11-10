@@ -11,7 +11,7 @@ const config = join(root, "wrangler.toml");
 const importFile = join(root, "restore-import.sql");
 
 function wrangler(args) {
-  const argv = ["dlx", "wrangler@4", "d1", "execute", "cloudpilot-d1-restore-drill", ...args, "--config", config, "--persist-to", state];
+  const argv = ["exec", "wrangler", "d1", "execute", "cloudpilot-d1-restore-drill", ...args, "--config", config, "--persist-to", state];
   const command = process.platform === "win32" ? "powershell.exe" : "pnpm";
   const commandArgs = process.platform === "win32"
     ? ["-NoProfile", "-NonInteractive", "-Command", "& pnpm " + argv.map((arg) => "'" + arg.replaceAll("'", "''") + "'").join(" ") + "; exit $LASTEXITCODE"]

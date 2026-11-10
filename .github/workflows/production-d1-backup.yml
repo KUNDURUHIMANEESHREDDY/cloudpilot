@@ -63,11 +63,11 @@ jobs:
           }
 
       - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile
 
       - name: Export production D1 without applying changes
         run: |
-          pnpm dlx wrangler@4 d1 export cloudpilot --remote --output production.sql --config infra/cloudflare/wrangler.toml
+          pnpm exec wrangler d1 export cloudpilot --remote --output production.sql --config infra/cloudflare/wrangler.toml
           if ($LASTEXITCODE -ne 0) { throw "Production D1 export failed." }
           if (-not (Test-Path "production.sql") -or (Get-Item "production.sql").Length -le 0) {
             throw "D1 export is missing or empty."
@@ -128,3 +128,10 @@ jobs:
           Write-Host "Plaintext SHA-256: $($manifest.plaintext_sha256)"
           Write-Host "Encrypted SHA-256: $($manifest.encrypted_sha256)"
           Write-Host "Retention: 30 days. This artifact is not a permanent archival backup."
+
+      - name: Remove local backup files
+        if: always()
+        run: |
+          @("production.sql", "backup-verification.sql", "production.sql.enc", "manifest.json") | ForEach-Object {
+            if (Test-Path $_) { Remove-Item $_ -Force }
+          }
