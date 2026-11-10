@@ -201,6 +201,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
       headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
       redirect: "error", signal: AbortSignal.timeout(15000),
     });
+    if (response.status === 404) return { tool, status: "not_found", output: JSON.stringify({ repository, path: input.path, exists: false, expected_sha: null }) };
     if (!response.ok) throw new Error("GitHub repository read returned HTTP " + response.status);
     const data = await response.json();
     if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") throw new Error("GitHub path is not a regular UTF-8 file");
