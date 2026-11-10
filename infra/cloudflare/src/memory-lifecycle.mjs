@@ -140,7 +140,7 @@ export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date(
 
 async function buildSummary(db, ownerId, now) {
   const since = "1970-01-01T00:00:00.000Z";
-  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskRuns, taskRunEvents, taskMemory, taskMemoryCount, taskStatusCounts, taskEventCounts, orchestratorEventCounts, taskRunStatusCounts, taskRunEventCounts, taskApprovals, stepApprovals] = await Promise.all([
+  const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskRuns, taskRunEvents, taskMemory, taskMemoryCount, taskStatusCounts, taskEventCounts, orchestratorEventCounts, taskRunStatusCounts, taskRunEventCounts, taskApprovalCounts, stepApprovalCounts, stepRunStatusCounts, jobStatusCounts, taskApprovals, stepApprovals] = await Promise.all([
     db.prepare("SELECT memory_key,memory_value,updated_at FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId), now).all(),
     db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
@@ -156,6 +156,10 @@ async function buildSummary(db, ownerId, now) {
     db.prepare("SELECT e.event_type,COUNT(*) AS total FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all(),
     db.prepare("SELECT r.state,COUNT(*) AS total FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.owner_id=? GROUP BY r.state ORDER BY r.state").bind(String(ownerId)).all(),
     db.prepare("SELECT e.event_type,COUNT(*) AS total FROM task_run_events e JOIN task_runs r ON r.id=e.run_id JOIN tasks t ON t.id=r.task_id WHERE t.owner_id=? GROUP BY e.event_type ORDER BY e.event_type").bind(String(ownerId)).all(),
+    db.prepare("SELECT a.status,COUNT(*) AS total FROM task_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? GROUP BY a.status ORDER BY a.status").bind(String(ownerId)).all(),
+    db.prepare("SELECT a.status,COUNT(*) AS total FROM orchestrator_step_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? GROUP BY a.status ORDER BY a.status").bind(String(ownerId)).all(),
+    db.prepare("SELECT s.status,COUNT(*) AS total FROM orchestrator_step_runs s JOIN tasks t ON t.id=s.task_id WHERE t.owner_id=? GROUP BY s.status ORDER BY s.status").bind(String(ownerId)).all(),
+    db.prepare("SELECT j.status,COUNT(*) AS total FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? GROUP BY j.status ORDER BY j.status").bind(String(ownerId)).all(),
     db.prepare("SELECT a.task_id,a.status,a.decision_reason,a.created_at,a.expires_at,a.decided_at FROM task_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? ORDER BY a.created_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT a.task_id,a.step_id,a.status,a.action_hash,a.decision_reason,a.created_at,a.expires_at,a.decided_at FROM orchestrator_step_approvals a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? ORDER BY a.created_at DESC LIMIT 100").bind(String(ownerId)).all()
   ]);
@@ -173,6 +177,10 @@ async function buildSummary(db, ownerId, now) {
   for (const row of orchestratorEventCounts.results || []) lines.push("- Orchestrator events " + row.event_type + ": " + row.total);
   for (const row of taskRunStatusCounts.results || []) lines.push("- Task runs " + row.state + ": " + row.total);
   for (const row of taskRunEventCounts.results || []) lines.push("- Task run events " + row.event_type + ": " + row.total);
+  for (const row of taskApprovalCounts.results || []) lines.push("- Task approvals " + row.status + ": " + row.total);
+  for (const row of stepApprovalCounts.results || []) lines.push("- Step approvals " + row.status + ": " + row.total);
+  for (const row of stepRunStatusCounts.results || []) lines.push("- Agent steps " + row.status + ": " + row.total);
+  for (const row of jobStatusCounts.results || []) lines.push("- Orchestrator jobs " + row.status + ": " + row.total);
   lines.push("", "## Task outcomes");
   for (const row of tasks.results || []) lines.push("- [" + row.status + "] " + row.id + ": " + safeText(row.description, 350) + " (updated " + row.updated_at + ")");
   lines.push("", "## Task run outcomes (latest 100)");
@@ -207,10 +215,10 @@ async function buildSummary(db, ownerId, now) {
       orchestrator_events: (orchestratorEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
       task_runs: (taskRunStatusCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
       task_run_events: (taskRunEventCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
-      approvals: taskApprovals.results?.length || 0,
-      step_approvals: stepApprovals.results?.length || 0,
-      steps: steps.results?.length || 0,
-      jobs: jobs.results?.length || 0
+      approvals: (taskApprovalCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      step_approvals: (stepApprovalCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      steps: (stepRunStatusCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0),
+      jobs: (jobStatusCounts.results || []).reduce((sum, row) => sum + Number(row.total || 0), 0)
     }
   };
 }
