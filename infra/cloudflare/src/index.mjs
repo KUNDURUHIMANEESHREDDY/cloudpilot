@@ -1,4 +1,4 @@
-import { completeNvidiaNim, isNvidiaNimProductionEntitlementConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
+import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
@@ -223,13 +223,13 @@ export async function makeReply(update,env){
   const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
   const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0;
   const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0;
-  const entitlement=isNvidiaNimProductionEntitlementConfirmed(env);
+  const entitlement=isNvidiaNimDeveloperAccessConfirmed(env);
   const day=new Date().toISOString().slice(0,10);
   const quota=await env.DB.prepare("SELECT requests_reserved,requests_used,tokens_reserved,tokens_used,max_requests,max_tokens,cost_microunits,max_cost_microunits,status FROM inference_quota_daily WHERE quota_date=? AND provider='nvidia-nim'").bind(day).first();
   return "NVIDIA NIM production status\nService: "+(enabled?"ON":"OFF (default; fail-closed)")+"\nEndpoint: https://integrate.api.nvidia.com\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel: "+(modelPresent?"configured":"missing")+"\nProduction entitlement: "+(entitlement?"owner-confirmed marker current (not independently verified by NVIDIA)":"missing or expired")+"\nDaily requests: Unlimited (provider/account governed)"+ "\nDaily reserved/used tokens: Usage tracked; no CloudPilot daily token cap (provider/account governed)"+"\nDaily spending ceiling: INR 0 (paid dispatch blocked; provider terms still apply)"+"\nQuota status: "+(quota?.status||"not yet initialized")+"\nAutomatic retries: disabled\nPaid fallback: none\nOwner approval: required for task execution. No inference was sent by this status command.";
  }
 
- if(command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0; const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0; const entitlement=isNvidiaNimProductionEntitlementConfirmed(env); return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel configured: "+(modelPresent?"yes":"no")+"\nZero-cost eligibility: "+(entitlement?"owner-confirmed (not independently verified by NVIDIA)":"not confirmed")+"\nInference: "+(enabled&&keyPresent&&modelPresent&&entitlement?"UNLOCKED by production runtime control":"LOCKED by a missing configuration or runtime gate")+"\nDaily spending ceiling: INR 0\nAutomatic retries: disabled\nPaid fallback: none. No inference was sent by this status command."; }
+ if(command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0; const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0; const entitlement=isNvidiaNimDeveloperAccessConfirmed(env); return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel configured: "+(modelPresent?"yes":"no")+"\nZero-cost eligibility: "+(entitlement?"owner-confirmed (not independently verified by NVIDIA)":"not confirmed")+"\nInference: "+(enabled&&keyPresent&&modelPresent&&entitlement?"UNLOCKED by production runtime control":"LOCKED by a missing configuration or runtime gate")+"\nDaily spending ceiling: INR 0\nAutomatic retries: disabled\nPaid fallback: none. No inference was sent by this status command."; }
  if(command==="/remember"){
   const parts=text.replace(/^\/remember(?:@\w+)?\s*/i,"");
   const split=parts.search(/\s/);
@@ -260,8 +260,8 @@ export async function makeReply(update,env){
   const memory=await env.DB.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?)").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).first();
   const steps=await env.DB.prepare("SELECT status,COUNT(*) AS total FROM orchestrator_step_runs GROUP BY status ORDER BY status").all();
   const stepCounts=(steps?.results||[]).map(r=>r.status+": "+r.total);
-  const gates="Agent execution: "+(env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED")+
-   "\nModel planning: "+(env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED");
+  const gates="Agent execution: "+(env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimDeveloperAccessConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED")+
+   "\nModel planning: "+(env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimDeveloperAccessConfirmed(env)?"enabled by configuration and entitlement marker":"LOCKED");
   return "CloudPilot orchestrator\n\nJobs: "+(counts.length?counts.join("\n"):"none")+
    "\nAgent steps: "+(stepCounts.length?stepCounts.join("\n"):"none")+
    "\nDead-letter jobs: "+(dead?.total||0)+"\nSaved memory items: "+(memory?.total||0)+
@@ -428,14 +428,14 @@ export async function makeReply(update,env){
   const ageMs=Number.isFinite(lastUpdate)?Math.max(0,Date.now()-lastUpdate):Infinity;
   const ageLabel=Number.isFinite(ageMs)?(ageMs<3600000?Math.floor(ageMs/60000)+" minutes ago":Math.floor(ageMs/3600000)+" hours ago"):"never";
   const webhookState=ageMs<=30*60*1000?"receiving updates":"stale; last update "+ageLabel;
-  const nimPlanningReady=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env)&&typeof env.NVIDIA_NIM_API_KEY==="string"&&Boolean(env.NVIDIA_NIM_API_KEY.trim())&&typeof env.NVIDIA_NIM_MODEL==="string"&&Boolean(env.NVIDIA_NIM_MODEL.trim());
-  const executionReady=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimProductionEntitlementConfirmed(env);
+  const nimPlanningReady=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true"&&isNvidiaNimDeveloperAccessConfirmed(env)&&typeof env.NVIDIA_NIM_API_KEY==="string"&&Boolean(env.NVIDIA_NIM_API_KEY.trim())&&typeof env.NVIDIA_NIM_MODEL==="string"&&Boolean(env.NVIDIA_NIM_MODEL.trim());
+  const executionReady=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true"&&isNvidiaNimDeveloperAccessConfirmed(env);
   const plannerLabel=isD1NativePlanner(env)?"D1-native; local approvals":(pipelineReady?"legacy bridge configured; live readiness not yet verified":"legacy bridge blocked");
   return "CloudPilot status\n\nWebhook: "+webhookState+"\nD1 event store: connected\nTelegram updates stored: "+(events?.total??0)+"\nLatest update: "+(events?.latest??"none")+(heartbeat?.scheduled_at?"\nScheduler heartbeat: "+heartbeat.scheduled_at:"\nScheduler heartbeat: not recorded") +"\n\nTask planner: "+plannerLabel+"\nNVIDIA planning: "+(nimPlanningReady?"configured; live inference not yet proven":"locked by configuration or entitlement") +"\nAgent execution: "+(executionReady?"enabled by configuration; acceptance still required":"LOCKED")+"\nExecution remains subject to owner approval and separate sensitive-operation approval.";
  }
  if(command.startsWith("/nvidia")||command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); return "NVIDIA NIM command router reached Cloudflare production, but no matching action was selected. Use /nvidia status, /nvidia on, /nvidia off, or /provider. Runtime is "+(enabled?"ON":"OFF")+"."; } if(command.startsWith("/"))return "That command is not connected to the Cloudflare Telegram runtime yet. Use /help for the commands currently available.";
  const chatEnabled=String(env.NVIDIA_NIM_EXECUTION_ENABLED||"").trim().toLowerCase()==="true";
- if(!chatEnabled||!isNvidiaNimProductionEntitlementConfirmed(env)||!(await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID))){
+ if(!chatEnabled||!isNvidiaNimDeveloperAccessConfirmed(env)||!(await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID))){
   return "I received your message, but NVIDIA NIM chat is paused by its service, entitlement, or execution gate. Check /nvidia status. No model request was sent and no paid fallback is configured.";
  }
  if(text.length>4000)return "Message is too long for the current safe chat limit (4,000 characters).";
