@@ -40,11 +40,12 @@ CREATE TABLE IF NOT EXISTS memory_sync_outbox (
   memory_value TEXT NOT NULL,
   agent_scope TEXT NOT NULL DEFAULT 'cloudpilot',
   status TEXT NOT NULL DEFAULT 'pending'
-    CHECK(status IN ('pending','leased','retry','done','dead_letter')),
+    CHECK(status IN ('pending','leased','processing','retry','done','dead_letter')),
   attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
   next_attempt_at TEXT NOT NULL,
   lease_token TEXT,
   lease_until TEXT,
+  provider_event_id TEXT,
   last_error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
