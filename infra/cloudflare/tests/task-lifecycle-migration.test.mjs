@@ -19,6 +19,8 @@ const migrationFiles = [
   "0009_d1_native_approvals.sql",
   "0010_orchestrator_step_runs.sql",
   "0011_orchestrator_step_approvals.sql",
+  "0012_telegram_business_message_outbox.sql",
+  "0013_memory_lifecycle.sql",
 ];
 
 test("task lifecycle migration preserves ledger data, bridge metadata, indexes and foreign keys", () => {
