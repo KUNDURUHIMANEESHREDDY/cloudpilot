@@ -5,6 +5,46 @@ const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repo
 const MAX_STEPS = 8;
 const MAX_DESCRIPTION = 4000;
 
+const SIDE_EFFECT_TOOLS = new Set(["repository_write", "cloudflare_staging", "telegram_notify"]);
+
+/**
+ * Validate the persisted plan again at dispatch time. The D1 row is durable
+ * state, not a trust boundary: it may be stale, malformed, or manually edited.
+ */
+export function validateApprovedExecutionPlan(plan) {
+  if (!plan || typeof plan !== "object" || !Array.isArray(plan.steps)
+      || plan.steps.length < 1 || plan.steps.length > MAX_STEPS) {
+    throw new Error("Stored execution plan failed step-count validation");
+  }
+  const steps = plan.steps.map((step, index) => {
+    const expectedId = "step-" + (index + 1);
+    if (!step || step.id !== expectedId || !AGENTS.has(step.agent) || !TOOLS.has(step.tool)
+        || typeof step.description !== "string" || !step.description.trim()
+        || step.description.length > 500
+        || typeof step.acceptance_criteria !== "string" || !step.acceptance_criteria.trim()
+        || step.acceptance_criteria.length > 500
+        || !["low", "medium", "high"].includes(step.risk)
+        || !Array.isArray(step.depends_on)
+        || new Set(step.depends_on).size !== step.depends_on.length
+        || step.depends_on.some((dependency) => !Number.isInteger(dependency)
+          || dependency < 1 || dependency > index)) {
+      throw new Error("Stored plan step " + (index + 1) + " failed agent, tool, dependency, or safety validation");
+    }
+    return {
+      ...step,
+      description: step.description.trim(),
+      acceptance_criteria: step.acceptance_criteria.trim(),
+      depends_on: [...step.depends_on],
+    };
+  });
+  return { ...plan, steps };
+}
+
+/** High-risk and side-effect steps always need a separate owner decision. */
+export function requiresOwnerStepApproval(step) {
+  return step?.risk === "high" || SIDE_EFFECT_TOOLS.has(step?.tool);
+}
+
 const SYSTEM_PROMPT = [
   "You are CloudPilot's task-planning controller. Return only a JSON object, no markdown.",
   "Convert the owner's objective into a safe, executable, ordered plan.",
@@ -113,6 +153,13 @@ export async function evaluateOrchestratorStep(env, db, input) {
     step: input?.step || {},
     result: String(input?.result || "").slice(0, 3000),
   };
+  if (requiresOwnerStepApproval(input?.step)) {
+    return {
+      decision: "human_review", accepted: false,
+      rationale: "High-risk or side-effect steps require a separate explicit owner approval; task-level approval is not sufficient.",
+      evidence_required: ["separate owner approval for this step", "step acceptance criteria", "verifiable result or artifact"],
+    };
+  }
   if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"
       || env.NVIDIA_NIM_EXECUTION_ENABLED !== "true"
       || !isNvidiaNimFreeEntitlementVerified(env)) {
