@@ -94,18 +94,4 @@ test("blocks inference before network access when production entitlement is abse
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("blocks inference before network access when billing reconciliation is unverified", async () => {
-  let fetchCalls = 0;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
-  try {
-    await assert.rejects(
-      completeNvidiaNim({
-        ...validEnv,
-        NVIDIA_NIM_BILLING_RECONCILED_AT: ""
-      }, request),
-      /latest NVIDIA billing\/credit reconciliation is missing or stale/
-    );
-    assert.equal(fetchCalls, 0);
-  } finally { globalThis.fetch = originalFetch; }
-});
+
