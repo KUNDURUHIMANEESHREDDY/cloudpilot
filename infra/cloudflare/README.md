@@ -121,7 +121,7 @@ Keep required reviewers and the `main`-only deployment branch rule on this envir
 ## Mem0-backed memory lifecycle (source committed; migration/deployment pending)
 
 - D1 remains the canonical source for owner memory, immutable task snapshots, execution/task/orchestrator events, compacted snapshots and retry state.
-- Mem0 Platform is an optional semantic retrieval index. The Worker calls the documented V3 add/search API using Authorization: Token ...; its API key is supplied only as the MEM0_API_KEY Worker secret.
+- Mem0 Platform is an optional semantic retrieval index. It is fail-closed: both MEM0_ENABLED=true and the MEM0_API_KEY Worker secret are required before any Mem0 API request. Both Wrangler configs default MEM0_ENABLED=false. The Worker calls the documented V3 add/search API using Authorization: Token ...; its API key is supplied only as the MEM0_API_KEY Worker secret.
 - Default local quota guards: 10,000 monthly additions, 1,000 monthly retrievals, and compaction at 70% of either allowance. These are configurable conservative defaults, not a guarantee of the current Mem0 plan; verify the account dashboard before enabling the secret.
 - /remember writes to D1 first, records a durable sync-outbox item, and dispatches memory.sync through Cloudflare Queues. A 15-minute Cron retries pending outbox rows with bounded exponential backoff and a dead-letter state.
 - D1-native task planning searches only the active Mem0 generation and merges those results with owner-scoped D1 memory. If Mem0 is not configured, unavailable, or reaches its threshold, planning falls back to D1.
@@ -134,6 +134,7 @@ Keep required reviewers and the `main`-only deployment branch rule on this envir
 
 1. Create/verify a Mem0 Platform free account and check the exact current monthly add/retrieval allowance.
 2. Add the API key as a Worker secret named MEM0_API_KEY in the staging environment first (for example, run pnpm exec wrangler secret put MEM0_API_KEY --config infra/cloudflare/wrangler.staging.toml and paste it only into Wrangler's hidden prompt); never add it to wrangler.toml, GitHub source, logs or Telegram.
-3. Verify MEM0_MONTHLY_ADDITION_LIMIT, MEM0_MONTHLY_RETRIEVAL_LIMIT and MEM0_COMPACTION_THRESHOLD_PERCENT against the account's actual plan. The committed defaults are 10000, 1000 and 70 respectively.
-4. Confirm usage-based billing and paid upgrades are disabled in the Mem0 account. The Worker itself never enables billing or upgrades.
-5. Run /memory-status, /remember, /memory, and the staging compaction acceptance test. Production remains untouched until staging passes.
+3. Keep MEM0_ENABLED=false until the Mem0 account dashboard confirms the actual free monthly limits and paid usage/automatic upgrades are disabled. Only then change MEM0_ENABLED=true in the staging config and set the two quota limits at or below the confirmed free allowances.
+4. Verify MEM0_MONTHLY_ADDITION_LIMIT, MEM0_MONTHLY_RETRIEVAL_LIMIT and MEM0_COMPACTION_THRESHOLD_PERCENT against the account's actual plan. The committed defaults are 10000, 1000 and 70 respectively.
+5. Confirm usage-based billing and paid upgrades are disabled in the Mem0 account. The Worker itself never enables billing or upgrades.
+6. Run /memory-status, /remember, /memory, and the staging compaction acceptance test. Production remains untouched until staging passes.
