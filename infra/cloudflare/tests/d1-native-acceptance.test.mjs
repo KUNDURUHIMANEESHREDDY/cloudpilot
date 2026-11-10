@@ -552,6 +552,21 @@ test("evidence-backed finalizer completes approved tasks even while agent execut
   } finally { close(); }
 });
 
+test("duplicate scheduler finalizers cannot claim or complete the same task twice", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    seedEvidenceFinalizationFixture(sqlite,"tg-finalize-concurrent",true);
+    const now = new Date().toISOString();
+    const [first,second] = await Promise.all([
+      finalizeD1NativeCompletedJobs({DB,TELEGRAM_OWNER_ID:OWNER},now),
+      finalizeD1NativeCompletedJobs({DB,TELEGRAM_OWNER_ID:OWNER},now),
+    ]);
+    assert.equal(first.finalized + second.finalized,1);
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get("tg-finalize-concurrent").status,"succeeded");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.completed'").get("tg-finalize-concurrent").total,1);
+  } finally { close(); }
+});
+
 test("evidence-backed finalizer refuses a succeeded step without accepted evaluator evidence", async () => {
   const { DB, sqlite, close } = createD1();
   try {
