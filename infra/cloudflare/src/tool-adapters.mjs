@@ -253,12 +253,8 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     const approvalId = boundedText(context.approvalId, "Step approval ID", 1, 80);
     const actionHash = boundedText(context.actionHash, "Approved action hash", 64, 64);
     const approvalDatabaseId = boundedText(env.CLOUDPILOT_D1_DATABASE_ID, "Approval database ID", 36, 36);
-    const allowedApprovalDatabases = new Set([
-      "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e",
-      "35047d34-b8f4-4a2a-9321-fb5b5e48e409",
-    ]);
-    if (!allowedApprovalDatabases.has(approvalDatabaseId)) {
-      throw new Error("Staging dispatch approval must come from an allowlisted CloudPilot D1 database");
+    if (approvalDatabaseId !== "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e") {
+      throw new Error("Staging dispatch is restricted to the dedicated cloudpilot-staging D1 database");
     }
     const result = await githubRequest(env, "/actions/workflows/deploy-staging.yml/dispatches", "POST", {
       ref: "main",
