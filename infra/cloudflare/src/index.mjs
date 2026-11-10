@@ -217,7 +217,7 @@ export async function makeReply(update,env){
   if(!isNvidiaNimConfigured(env))return "NVIDIA NIM remains OFF. Developer Program access, free-model allowlist, INR 0 policy, API secret, endpoint, or timeout configuration is missing or expired. No inference request was sent.";
   if(env.NVIDIA_NIM_EXECUTION_ENABLED!=="true"&&env.NVIDIA_NIM_PLANNING_ENABLED!=="true")return "NVIDIA NIM remains OFF because both planning and execution feature flags are disabled.";
   await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,true);
-  return "NVIDIA NIM service is ON. Production endpoint: https://integrate.api.nvidia.com. Owner-confirmed entitlement gate, zero-cost daily quota, INR 0 ceiling, no-retry/no-fallback policy, and task approval gates remain enforced. No test inference was sent.";
+  return "NVIDIA NIM service is ON for private development. Endpoint: https://integrate.api.nvidia.com. One retry on HTTP 429; model failover only after explicit 404/410 or repeated 429 rejection. Ambiguous failures are never replayed. Paid/external providers remain disabled; task approval gates remain enforced. No test inference was sent.";
  }
  if(nvidiaAction==="status"){
   const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
