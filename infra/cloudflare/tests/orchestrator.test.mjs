@@ -40,7 +40,7 @@ test("does not call inference when free entitlement is not verified", async () =
       NVIDIA_NIM_MODEL: "test-model",
     }, {}, "Analyze this project");
     assert.equal(plan.mode, "deterministic_fallback");
-    assert.match(plan.execution.reason, /zero-cost entitlement is not verified/);
+    assert.match(plan.execution.reason, /owner-confirmed production entitlement is not current/);
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
