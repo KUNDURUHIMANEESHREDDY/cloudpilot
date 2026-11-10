@@ -115,3 +115,28 @@ test("model evaluator cannot approve a high-risk step even when inference is ena
   assert.equal(result.accepted, false);
   assert.match(result.rationale, /separate explicit owner approval/);
 });
+
+test("approved side-effect result is accepted only when the adapter confirms completion", async () => {
+  const step = { risk: "high", tool: "repository_write" };
+  const accepted = await evaluateOrchestratorStep({}, {}, {
+    objective: "Write an approved source file",
+    step,
+    stepApprovalVerified: true,
+    result: JSON.stringify({ tool: "repository_write", adapter_status: "completed", adapter_output: '{"commit":"abc"}' }),
+  });
+  assert.equal(accepted.decision, "accepted");
+  const blocked = await evaluateOrchestratorStep({}, {}, {
+    objective: "Write an approved source file",
+    step,
+    stepApprovalVerified: true,
+    result: "The write probably succeeded",
+  });
+  assert.equal(blocked.decision, "human_review");
+});
+
+test("staging health verification is read-only and does not require a second approval", () => {
+  const verify = { tool: "cloudflare_staging", risk: "low", tool_input: { environment: "staging", operation: "verify" } };
+  const deploy = { tool: "cloudflare_staging", risk: "high", tool_input: { environment: "staging", operation: "deploy" } };
+  assert.equal(requiresOwnerStepApproval(verify), false);
+  assert.equal(requiresOwnerStepApproval(deploy), true);
+});
