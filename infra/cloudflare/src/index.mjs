@@ -447,6 +447,16 @@ export default {
      ]);
     }
     
+    const expiredStepApprovals=await env.DB.prepare("SELECT id,task_id,step_id FROM orchestrator_step_approvals WHERE status='pending' AND expires_at<=? LIMIT 25").bind(now).all();
+    for(const item of (expiredStepApprovals?.results||[])){
+     const expired=await env.DB.prepare("UPDATE orchestrator_step_approvals SET status='expired',decided_at=?,decision_reason='Owner step approval expired; no action was executed' WHERE id=? AND status='pending' AND expires_at<=?").bind(now,item.id,now).run();
+     if(Number(expired?.meta?.changes||0)!==1)continue;
+     await env.DB.batch([
+      env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',last_error='Owner step approval expired; submit a new task for a fresh review',updated_at=? WHERE task_id=? AND step_id=? AND status='needs_review'").bind(now,item.task_id,item.step_id),
+      env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Owner step approval expired; no tool was executed',updated_at=? WHERE task_id=? AND status='blocked'").bind(now,item.task_id),
+      env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,?,?,?,? FROM orchestrator_jobs WHERE task_id=?").bind("orchestrator.step_approval_expired",JSON.stringify({approval_id:item.id,step_id:item.step_id}),now,item.task_id)
+     ]);
+    }
     await processD1NativeApprovedJobs(env,controller.scheduledTime,now);
    return;
    }
