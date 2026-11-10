@@ -272,7 +272,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
         action_hash: actionHash, approval_database_id: approvalDatabaseId,
       },
     });
-    return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, workflow: "deploy-staging.yml", environment: "staging", dispatch: "accepted", ...result }) };
+    return { tool, status: "dispatched", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, workflow: "deploy-staging.yml", environment: "staging", dispatch: "accepted", deployment_complete: false, ...result }) };
   }
   if (tool === "telegram_notify") {
     const token = typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
