@@ -69,6 +69,64 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
   }
 });
 
+test("owner-only NVIDIA command toggles runtime control without sending inference", async () => {
+  let enabled = 0;
+  const db = {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled };
+          return null;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO nvidia_runtime_control")) enabled = Number(values[1]);
+          return { meta: { changes: 1 } };
+        }
+      };
+      return statement;
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("control commands must not call NVIDIA"); };
+  const env = {
+    TELEGRAM_OWNER_ID: "12345",
+    NVIDIA_NIM_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_API_KEY: "test-key",
+    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
+    DB: db
+  };
+  try {
+    const onReply = await makeReply({
+      update_id: 201,
+      message: { text: "/nvidia on", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
+    }, env);
+    assert.match(onReply, /service is ON/);
+    assert.equal(enabled, 1);
+
+    const offReply = await makeReply({
+      update_id: 202,
+      message: { text: "/nvidia off", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
+    }, env);
+    assert.match(offReply, /service is OFF/);
+    assert.equal(enabled, 0);
+
+    const unauthorized = await makeReply({
+      update_id: 203,
+      message: { text: "/nvidia on", from: { id: 99999 }, chat: { id: 99999, type: "private" } }
+    }, env);
+    assert.equal(unauthorized, null);
+    assert.equal(enabled, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("unknown slash commands remain control-plane messages, not model prompts", async () => {
   const reply = await makeReply({
     update_id: 102,

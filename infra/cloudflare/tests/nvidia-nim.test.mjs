@@ -76,6 +76,28 @@ test("does not impose daily request or token ceilings and retains per-request sa
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
 });
 
+test("owner runtime control OFF blocks inference before any provider request", async () => {
+  let fetchCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+  const db = {
+    prepare() {
+      const statement = {
+        bind() { return statement; },
+        async first() { return { enabled: 0 }; }
+      };
+      return statement;
+    }
+  };
+  try {
+    await assert.rejects(
+      completeNvidiaNim({ ...validEnv, DB: db }, request),
+      /NVIDIA NIM service is OFF/
+    );
+    assert.equal(fetchCalls, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("blocks inference before network access when production entitlement is absent", async () => {
   let fetchCalls = 0;
   const originalFetch = globalThis.fetch;

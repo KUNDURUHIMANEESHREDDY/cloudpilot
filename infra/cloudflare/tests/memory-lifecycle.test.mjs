@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compactOwnerMemory, getMemoryStatus, enqueueMem0Memory, processMemorySyncOutbox, searchMem0Memory } from "../src/memory-lifecycle.mjs";
+import { compactOwnerMemory, getMemoryStatus, enqueueMem0Memory, processMemorySyncOutbox, searchMem0Memory, forgetMem0Memory } from "../src/memory-lifecycle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
@@ -235,6 +235,91 @@ test("Mem0 key alone cannot enable provider calls without explicit free-tier opt
     const sync = await processMemorySyncOutbox(db, env, "2026-11-09T12:00:00.000Z", 5);
     assert.equal(sync.processed, 0);
     assert.equal(requestCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+});
+
+test("Mem0 retrieval returns scoped results and accounts for the retrieval", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://api.mem0.ai/v3/memories/search/");
+      assert.equal(init.headers.authorization, "Token m0-test-key");
+      const body = JSON.parse(init.body);
+      assert.equal(body.filters.user_id, "cloudpilot-owner-owner-1");
+      assert.equal(body.filters.agent_id, "cloudpilot-memory-g1");
+      return new Response(JSON.stringify({ results: [{ memory: "CloudPilot uses D1 as canonical storage.", score: 0.91 }] }), { status: 200 });
+    };
+    const result = await searchMem0Memory(db, { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" }, "owner-1", "where is canonical storage?", "2026-11-09T12:00:00.000Z");
+    assert.equal(result.source, "mem0");
+    assert.equal(result.memories[0].memory, "CloudPilot uses D1 as canonical storage.");
+    assert.equal(database.prepare("SELECT retrievals FROM memory_usage_monthly WHERE owner_id=? AND month_key=?").get("owner-1", "2026-11").retrievals, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+});
+
+test("forget waits for in-flight sync and then deletes only the scoped Mem0 key and D1 row", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  const env = { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" };
+  try {
+    await enqueueMem0Memory(db, "owner-1", "project.database", "value", "2026-11-09T12:00:00.000Z", "forget-event");
+    let fetchCalls = 0;
+    globalThis.fetch = async () => { fetchCalls++; throw new Error("delete must wait for sync"); };
+    const waiting = await forgetMem0Memory(db, env, "owner-1", "project.database");
+    assert.equal(waiting.reason, "sync_pending");
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND memory_key=?").get("owner-1", "project.database").total, 1);
+    assert.equal(fetchCalls, 0);
+
+    database.prepare("UPDATE memory_sync_outbox SET status='done' WHERE owner_id=? AND memory_key=?").run("owner-1", "project.database");
+    globalThis.fetch = async (url, init) => {
+      fetchCalls++;
+      assert.equal(init.method, "DELETE");
+      const parsed = new URL(String(url));
+      assert.equal(parsed.origin, "https://api.mem0.ai");
+      assert.equal(parsed.pathname, "/v1/memories/");
+      assert.equal(parsed.searchParams.get("user_id"), "cloudpilot-owner-owner-1");
+      assert.deepEqual(JSON.parse(parsed.searchParams.get("metadata")), { memory_key: "project.database" });
+      return new Response(JSON.stringify({ message: "Delete in progress. This may take some time.", event_id: "delete-event-123" }), { status: 200 });
+    };
+    const deleted = await forgetMem0Memory(db, env, "owner-1", "project.database");
+    assert.deepEqual(deleted, { deleted: 1, source: "d1+mem0_queued", provider_event_id: "delete-event-123" });
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=? AND memory_key=?").get("owner-1", "project.database").total, 0);
+    assert.equal(database.prepare("SELECT COUNT(*) AS total FROM task_memory WHERE memory_id=?").get("mem-1").total, 0);
+    assert.equal(fetchCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+});
+
+test("Mem0 transient failures enter bounded retry and later reach processing", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  const env = { MEM0_ENABLED: "true", MEM0_API_KEY: "m0-test-key" };
+  try {
+    const id = await enqueueMem0Memory(db, "owner-1", "retry.fact", "retry safely", "2026-11-09T12:00:00.000Z", "retry-event");
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) return new Response("temporary", { status: 503 });
+      return new Response(JSON.stringify({ event_id: "retry-event-id", status: "PENDING" }), { status: 200 });
+    };
+    await processMemorySyncOutbox(db, env, "2026-11-09T12:00:00.000Z", 5);
+    let row = database.prepare("SELECT status,attempt_count,last_error FROM memory_sync_outbox WHERE id=?").get(id);
+    assert.equal(row.status, "retry");
+    assert.equal(row.attempt_count, 1);
+    assert.match(row.last_error, /HTTP 503/);
+    await processMemorySyncOutbox(db, env, "2026-11-09T12:06:00.000Z", 5);
+    row = database.prepare("SELECT status,attempt_count,provider_event_id FROM memory_sync_outbox WHERE id=?").get(id);
+    assert.equal(row.status, "processing");
+    assert.equal(row.attempt_count, 2);
+    assert.equal(row.provider_event_id, "retry-event-id");
   } finally {
     globalThis.fetch = originalFetch;
     database.close();

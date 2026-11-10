@@ -154,6 +154,40 @@ export async function enqueueMem0Memory(db, ownerId, key, value, now = new Date(
   return id;
 }
 
+export async function forgetMem0Memory(db, env, ownerId, key) {
+  const memoryKey = String(key).toLowerCase();
+  const pending = await db.prepare(
+    "SELECT status FROM memory_sync_outbox WHERE owner_id=? AND memory_key=? AND status IN ('pending','leased','processing','retry') LIMIT 1"
+  ).bind(String(ownerId), memoryKey).first();
+  if (pending) return { deleted: false, reason: "sync_pending", status: pending.status };
+
+  const synced = await db.prepare(
+    "SELECT 1 AS present FROM memory_sync_outbox WHERE owner_id=? AND memory_key=? AND status='done' LIMIT 1"
+  ).bind(String(ownerId), memoryKey).first();
+  const remoteDeleteEnabled = mem0Enabled(env);
+  if (synced && !remoteDeleteEnabled) {
+    return { deleted: false, reason: "mem0_unavailable_for_remote_delete" };
+  }
+  if (remoteDeleteEnabled) {
+    const params = new URLSearchParams({
+      user_id: scopeId(ownerId),
+      metadata: JSON.stringify({ memory_key: memoryKey })
+    });
+    const deletion = await mem0Request(env, "/v1/memories/?" + params.toString(), "DELETE");
+    if (!deletion?.event_id) throw new Error("MEM0_DELETE_EVENT_NOT_CONFIRMED");
+    await db.prepare("DELETE FROM task_memory WHERE memory_id IN (SELECT id FROM agent_memory WHERE owner_id=? AND memory_key=?)")
+      .bind(String(ownerId), memoryKey).run();
+    const result = await db.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?")
+      .bind(String(ownerId), memoryKey).run();
+    return { deleted: Number(result?.meta?.changes || 0), source: "d1+mem0_queued", provider_event_id: String(deletion.event_id) };
+  }
+  await db.prepare("DELETE FROM task_memory WHERE memory_id IN (SELECT id FROM agent_memory WHERE owner_id=? AND memory_key=?)")
+    .bind(String(ownerId), memoryKey).run();
+  const result = await db.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?")
+    .bind(String(ownerId), memoryKey).run();
+  return { deleted: Number(result?.meta?.changes || 0), source: "d1" };
+}
+
 async function buildSummary(db, ownerId, now) {
   const since = "1970-01-01T00:00:00.000Z";
   const [memories, tasks, taskEvents, orchestratorEvents, steps, jobs, taskRuns, taskRunEvents, taskMemory, taskMemoryCount, taskStatusCounts, taskEventCounts, orchestratorEventCounts, taskRunStatusCounts, taskRunEventCounts, taskApprovalCounts, stepApprovalCounts, stepRunStatusCounts, jobStatusCounts, taskApprovals, stepApprovals] = await Promise.all([

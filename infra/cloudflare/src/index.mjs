@@ -1,7 +1,7 @@
 import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
-import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
+import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, forgetMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -288,8 +288,13 @@ export async function makeReply(update,env){
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
   if(!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(key))return "Usage: /forget <key>";
-  const result=await env.DB.prepare("DELETE FROM agent_memory WHERE owner_id=? AND memory_key=?").bind(String(env.TELEGRAM_OWNER_ID),key.toLowerCase()).run();
-  return Number(result?.meta?.changes||0)>0?"Deleted durable memory key: "+key:"No memory found for key: "+key;
+  try{
+   const result=await forgetMem0Memory(env.DB,env,String(env.TELEGRAM_OWNER_ID),key.toLowerCase());
+   if(!result.deleted&&result.reason==="sync_pending")return "Memory deletion is waiting for its in-flight Mem0 sync to settle. No local or remote copy was deleted. Retry /forget "+key+" shortly.";
+   if(!result.deleted&&result.reason==="mem0_unavailable_for_remote_delete")return "Memory was not deleted: Mem0 is unavailable, so CloudPilot cannot guarantee removal of the remote copy.";
+   if(result.source==="d1+mem0_queued")return "Removed durable memory key from CloudPilot D1; Mem0 remote deletion is queued (event "+result.provider_event_id+"). Verify completion in Mem0 events before treating remote erasure as complete.";
+   return result.deleted>0?"Deleted durable memory key from CloudPilot D1: "+key:"No memory found for key: "+key;
+  }catch(error){return "Memory was not deleted. Mem0 deletion could not be confirmed; retry after the provider recovers. Error: "+String(error?.message||"unknown").slice(0,120);}
  }
  if(command==="/task"&&isD1NativePlanner(env)){
   const description=text.replace(/^\/task(?:@\w+)?\s*/i,"").trim();
