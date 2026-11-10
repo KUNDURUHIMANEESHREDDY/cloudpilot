@@ -19,7 +19,7 @@ function nativeDb(){
       return insert?{id:insert.values[0],status:"pending",expires_at:insert.values[4]}:null;
      }
      if(sql.includes("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id"))return {id:entry.values[0],task_id:"tg-42",status:"pending",expires_at:"2099-01-01T00:00:00.000Z"};
-     if(sql.includes("sqlite_master"))return {total:15};
+     if(sql.includes("sqlite_master"))return {total:17};
      if(sql.includes("pragma_table_info('telegram_reply_outbox')"))return {total:1};
      if(sql.includes("pragma_table_info"))return {total:4};
      if(sql.includes("SELECT chat_id,thread_id,reply_text,status,business_connection_id")){
