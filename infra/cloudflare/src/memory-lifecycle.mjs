@@ -125,7 +125,7 @@ async function buildSummary(db, ownerId, now) {
     db.prepare("SELECT id,description,status,created_at,updated_at FROM tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT 100").bind(String(ownerId)).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
     db.prepare("SELECT e.task_id,e.event_type,e.detail,e.created_at FROM orchestrator_events e JOIN tasks t ON t.id=e.task_id WHERE t.owner_id=? AND e.created_at>=? ORDER BY e.created_at DESC LIMIT 200").bind(String(ownerId), since).all(),
-    db.prepare("SELECT s.task_id,s.step_id,s.agent_role,s.status,s.result_summary,s.last_error,s.updated_at FROM orchestrator_step_runs s JOIN tasks t ON t.id=s.task_id WHERE t.owner_id=? ORDER BY s.updated_at DESC LIMIT 100").bind(String(ownerId)).all().catch(() => ({ results: [] })),
+    db.prepare("SELECT s.task_id,s.step_id,s.agent,s.status,s.result_text,s.last_error,s.updated_at FROM orchestrator_step_runs s JOIN tasks t ON t.id=s.task_id WHERE t.owner_id=? ORDER BY s.updated_at DESC LIMIT 100").bind(String(ownerId)).all().catch(() => ({ results: [] })),
     db.prepare("SELECT j.task_id,j.status,j.attempt_count,j.max_attempts,j.last_error,j.updated_at FROM orchestrator_jobs j JOIN tasks t ON t.id=j.task_id WHERE t.owner_id=? ORDER BY j.updated_at DESC LIMIT 100").bind(String(ownerId)).all()
   ]);
   const lines = [
