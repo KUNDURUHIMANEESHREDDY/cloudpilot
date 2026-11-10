@@ -1,4 +1,4 @@
-import { completeNvidiaNim, isNvidiaNimProductionEntitlementConfirmed } from "./nvidia-nim.mjs";
+import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
 import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
@@ -133,7 +133,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
   const modelEnabled = env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED === "true"
     && env.NVIDIA_NIM_PLANNING_ENABLED === "true";
   if (!modelEnabled) return fallbackPlan(cleanObjective);
-  if (!isNvidiaNimProductionEntitlementConfirmed(env)) return fallbackPlan(cleanObjective, "Model planning is enabled by configuration but owner-confirmed production entitlement is not current; inference was not attempted.");
+  if (!isNvidiaNimDeveloperAccessConfirmed(env)) return fallbackPlan(cleanObjective, "Model planning is enabled by configuration but NVIDIA Developer Program access verification is not current; inference was not attempted.");
   const memory = memoryRows.slice(0, 8).map((item) =>
     String(item.memory_key).slice(0, 80) + ": " + String(item.memory_value).slice(0, 240)
   ).join("\n");
@@ -195,11 +195,11 @@ export async function evaluateOrchestratorStep(env, db, input) {
   }
   if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"
       || env.NVIDIA_NIM_EXECUTION_ENABLED !== "true"
-      || !isNvidiaNimProductionEntitlementConfirmed(env)) {
+      || !isNvidiaNimDeveloperAccessConfirmed(env)) {
     return {
       decision: "human_review",
       accepted: false,
-      rationale: "Model-based result evaluation is locked until explicit agent-execution flags and owner-confirmed production entitlement is current.",
+      rationale: "Model-based result evaluation is locked until explicit agent-execution flags and NVIDIA Developer Program access verification is current.",
       evidence_required: ["step acceptance criteria", "verifiable result or artifact"],
     };
   }
@@ -255,6 +255,6 @@ export const ORCHESTRATOR_POLICY = Object.freeze({
   allowedAgents: [...AGENTS],
   allowedTools: [...TOOLS],
   executionRequiresApproval: true,
-  modelPlanningRequiresVerifiedFreeEntitlement: true,
+  modelPlanningRequiresVerifiedDeveloperAccess: true,
   modelPlanningRequiresExplicitFlags: true,
 });
