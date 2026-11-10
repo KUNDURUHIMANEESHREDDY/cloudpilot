@@ -64,6 +64,22 @@ test("quota exhaustion blocks before contacting NVIDIA", async () => {
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+test("NVIDIA NIM retries one explicit HTTP 429 rejection on the same model", async () => {
+  const originalFetch = globalThis.fetch, calls = [];
+  globalThis.fetch = async (_url, init = {}) => {
+    const model = JSON.parse(init.body).model;
+    calls.push(model);
+    if (calls.length === 1) return new Response("rate limited", { status: 429 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "retried response" } }], usage: { prompt_tokens: 9, completion_tokens: 6 } }), { status: 200 });
+  };
+  try {
+    const result = await completeNvidiaNim(verifiedEnv(fakeDb()), request);
+    assert.equal(result.output, "retried response");
+    assert.deepEqual(calls, ["z-ai/glm-5-3-flash", "z-ai/glm-5-3-flash"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("NVIDIA outage is not retried and never switches providers", async () => {
   const originalFetch = globalThis.fetch, calls = [];
   globalThis.fetch = async (url) => { calls.push(String(url)); return new Response("unavailable", { status: 503 }); };
