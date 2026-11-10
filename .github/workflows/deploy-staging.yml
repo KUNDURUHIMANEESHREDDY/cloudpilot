@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   deploy-staging:
-    runs-on: [self-hosted, Windows, X64, cloudpilot]
+    runs-on: [self-hosted, Windows, X64]
     environment: cloudpilot-staging
     timeout-minutes: 35
     defaults:
