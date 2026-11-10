@@ -1,0 +1,229 @@
+const DEFAULT_REPOSITORY = "KUNDURUHIMANEESHREDDY/cloudpilot";
+const MAX_RESEARCH_RESULTS = 5;
+const MAX_REPOSITORY_FILE_BYTES = 128 * 1024;
+
+function boundedText(value, label, min = 1, max = 2000) {
+  if (typeof value !== "string" || value.trim().length < min || value.length > max) {
+    throw new Error(label + " must be a string between " + min + " and " + max + " characters");
+  }
+  return value.trim();
+}
+
+function validateRepositoryPath(value) {
+  const path = boundedText(value, "Repository path", 1, 240).replace(/^\/+/, "");
+  if (path.split("/").some((part) => !part || part === "." || part === "..")
+      || /[\\\\\u0000-\u001f]/.test(path)
+      || /(^|\/)(\.env(?:\.|$)|secrets?(?:\/|$)|credentials?(?:\/|$))/i.test(path)
+      || /\.(?:pem|key|p12|pfx)$/i.test(path)
+      || /^(?:infra\/cloudflare\/wrangler(?:\.staging)?\.toml|\.github\/workflows\/)/i.test(path)) {
+    throw new Error("Repository path is outside the approved source-file scope");
+  }
+  if (!/^(?:apps|packages|tests|infra\/cloudflare\/src|infra\/cloudflare\/tests|docs|scripts)\//.test(path)
+      && !/^(?:README\.md|CHANGELOG\.md)$/.test(path)) {
+    throw new Error("Repository path must be inside an approved source, test, documentation, or script directory");
+  }
+  return path;
+}
+
+export function validateToolInput(tool, raw = {}) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Tool input must be an object");
+  switch (tool) {
+    case "none":
+    case "data_analysis":
+      return {};
+    case "web_research":
+      return { query: boundedText(raw.query, "Research query", 3, 300) };
+    case "repository_read":
+      return { path: validateRepositoryPath(raw.path) };
+    case "repository_write": {
+      const path = validateRepositoryPath(raw.path);
+      const content = boundedText(raw.content, "Repository content", 1, MAX_REPOSITORY_FILE_BYTES);
+      const message = boundedText(raw.message, "Commit message", 5, 120);
+      if (raw.branch !== undefined && raw.branch !== "main") throw new Error("CloudPilot repository writes are restricted to main");
+      return { path, content, message, branch: "main" };
+    }
+    case "cloudflare_staging":
+      if (raw.environment !== "staging") throw new Error("Only the isolated staging environment can be dispatched");
+      return { environment: "staging" };
+    case "telegram_notify":
+      return { message: boundedText(raw.message, "Telegram message", 1, 1000) };
+    default:
+      throw new Error("No authorized tool adapter is registered for " + String(tool));
+  }
+}
+
+export async function hashToolAction(action) {
+  const bytes = new TextEncoder().encode(JSON.stringify(action));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function buildToolAction(step) {
+  return {
+    version: 1,
+    tool: step.tool,
+    input: validateToolInput(step.tool, step.tool_input || {}),
+  };
+}
+
+function githubRepository(env) {
+  const repository = String(env.CLOUDPILOT_GITHUB_REPOSITORY || DEFAULT_REPOSITORY).trim();
+  if (repository !== DEFAULT_REPOSITORY) throw new Error("GitHub adapter is restricted to the configured CloudPilot repository");
+  const token = typeof env.CLOUDPILOT_GITHUB_TOKEN === "string" ? env.CLOUDPILOT_GITHUB_TOKEN.trim() : "";
+  if (!token) throw new Error("CloudPilot GitHub token is not configured; repository adapter remains unavailable");
+  return { repository, token };
+}
+
+async function githubRequest(env, path, method = "GET", body) {
+  const { token } = githubRepository(env);
+  const response = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + path, {
+    method,
+    headers: {
+      authorization: "Bearer " + token,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 240);
+    throw new Error("GitHub API returned HTTP " + response.status + (detail ? ": " + detail : ""));
+  }
+  if (response.status === 204) return { accepted: true };
+  return response.json();
+}
+
+function decodeBase64Utf8(value) {
+  const binary = atob(value.replace(/\s/g, ""));
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+function encodeBase64Utf8(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function research(query) {
+  const url = new URL("https://en.wikipedia.org/w/rest.php/v1/search/page");
+  url.searchParams.set("q", query);
+  url.searchParams.set("limit", String(MAX_RESEARCH_RESULTS));
+  const response = await fetch(url, {
+    headers: { accept: "application/json", "user-agent": "CloudPilot/1.0 (read-only research adapter)" },
+    redirect: "error",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) throw new Error("Public research source returned HTTP " + response.status);
+  const data = await response.json();
+  const pages = Array.isArray(data.pages) ? data.pages.slice(0, MAX_RESEARCH_RESULTS) : [];
+  return {
+    source: "Wikimedia public search",
+    query,
+    results: pages.map((page) => ({
+      title: String(page.title || "").slice(0, 180),
+      excerpt: String(page.excerpt || page.description || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 900),
+      url: "https://en.wikipedia.org/wiki/" + encodeURIComponent(String(page.title || "").replace(/ /g, "_")),
+    })),
+    limitation: "Read-only public encyclopedia search; this adapter is not a general web search engine.",
+  };
+}
+
+async function readRepository(path) {
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  const data = await githubRequest({ CLOUDPILOT_GITHUB_TOKEN: globalThis.__unused }, "/contents/" + encodedPath + "?ref=main");
+  if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") {
+    throw new Error("GitHub path did not resolve to a regular UTF-8 file");
+  }
+  const content = decodeBase64Utf8(data.content);
+  if (new TextEncoder().encode(content).byteLength > MAX_REPOSITORY_FILE_BYTES) {
+    throw new Error("Repository file exceeds the 128 KiB read limit");
+  }
+  return { repository: DEFAULT_REPOSITORY, path, sha: data.sha, content: content.slice(0, MAX_REPOSITORY_FILE_BYTES) };
+}
+
+export async function executeToolAdapter(env, tool, rawInput, context = {}) {
+  const input = validateToolInput(tool, rawInput || {});
+  if (tool === "none") return { tool, status: "not_requested", output: "" };
+  if (tool === "data_analysis") {
+    const rows = (Array.isArray(context.priorResults) ? context.priorResults : []).slice(0, 6);
+    const normalized = rows.map((item) => ({
+      step_id: String(item.step_id || "").slice(0, 80),
+      result: String(item.result_text || "").slice(0, 700),
+    }));
+    const nonEmpty = normalized.filter((item) => item.result.trim());
+    return {
+      tool, status: "completed",
+      output: JSON.stringify({
+        evidence_items: normalized.length,
+        non_empty_results: nonEmpty.length,
+        total_characters: normalized.reduce((sum, item) => sum + item.result.length, 0),
+        completed_step_ids: nonEmpty.map((item) => item.step_id),
+        evidence_excerpt: nonEmpty.map((item) => ({ step_id: item.step_id, excerpt: item.result.slice(0, 240) })),
+        limitation: "Deterministic read-only analysis of supplied prior-step text only; no external data source was accessed.",
+      }),
+    };
+  }
+  if (tool === "web_research") return { tool, status: "completed", output: JSON.stringify(await research(input.query)) };
+  if (tool === "repository_read") {
+    const { repository, token } = githubRepository(env);
+    const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
+    const response = await fetch("https://api.github.com/repos/" + repository + "/contents/" + encodedPath + "?ref=main", {
+      headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error("GitHub repository read returned HTTP " + response.status);
+    const data = await response.json();
+    if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") throw new Error("GitHub path is not a regular UTF-8 file");
+    const content = decodeBase64Utf8(data.content);
+    if (new TextEncoder().encode(content).byteLength > MAX_REPOSITORY_FILE_BYTES) throw new Error("Repository file exceeds the 128 KiB read limit");
+    return { tool, status: "completed", output: JSON.stringify({ repository, path: input.path, sha: data.sha, content }) };
+  }
+  if (tool === "repository_write") {
+    const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
+    let sha;
+    const existing = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + "/contents/" + encodedPath + "?ref=main", {
+      headers: { authorization: "Bearer " + githubRepository(env).token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (existing.ok) {
+      const current = await existing.json();
+      if (current.type !== "file" || typeof current.sha !== "string") throw new Error("Existing GitHub path is not a regular file");
+      sha = current.sha;
+    } else if (existing.status !== 404) throw new Error("GitHub pre-write check returned HTTP " + existing.status);
+    const body = { message: "[CloudPilot approved] " + input.message, content: encodeBase64Utf8(input.content), branch: "main", ...(sha ? { sha } : {}) };
+    const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body);
+    return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit?.sha || null, html_url: result.content?.html_url || null }) };
+  }
+  if (tool === "cloudflare_staging") {
+    const taskId = boundedText(context.taskId, "Task ID", 1, 120);
+    const stepId = boundedText(context.stepId, "Step ID", 1, 80);
+    const approvalId = boundedText(context.approvalId, "Step approval ID", 1, 80);
+    const actionHash = boundedText(context.actionHash, "Approved action hash", 64, 64);
+    const result = await githubRequest(env, "/actions/workflows/deploy-staging.yml/dispatches", "POST", {
+      ref: "main",
+      inputs: { task_id: taskId, step_id: stepId, approval_id: approvalId, action_hash: actionHash },
+    });
+    return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, workflow: "deploy-staging.yml", environment: "staging", dispatch: "accepted", ...result }) };
+  }
+  if (tool === "telegram_notify") {
+    const token = typeof env.TELEGRAM_BOT_TOKEN === "string" ? env.TELEGRAM_BOT_TOKEN.trim() : "";
+    const ownerId = typeof env.TELEGRAM_OWNER_ID === "string" ? env.TELEGRAM_OWNER_ID.trim() : "";
+    if (!token || !ownerId) throw new Error("Owner-only Telegram notification credentials are unavailable");
+    const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: ownerId, text: input.message, disable_web_page_preview: true }),
+      redirect: "error", signal: AbortSignal.timeout(12000),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.ok !== true) throw new Error("Owner Telegram notification failed with HTTP " + response.status);
+    return { tool, status: "completed", output: JSON.stringify({ delivered_to_owner: true, message_id: data.result?.message_id || null }) };
+  }
+  throw new Error("No authorized tool adapter is registered for " + String(tool));
+}
