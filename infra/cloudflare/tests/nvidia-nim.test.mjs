@@ -3,21 +3,18 @@ import assert from "node:assert/strict";
 import {
   completeNvidiaNim,
   getNvidiaNimReadiness,
-  isNvidiaNimProductionEntitlementConfirmed,
+  isNvidiaNimDeveloperAccessConfirmed,
   isNvidiaNimZeroCostConfirmed,
-  isNvidiaNimBillingReconciled,
   NVIDIA_NIM_LIMITS
 } from "../src/nvidia-nim.mjs";
 
 const now = Date.parse("2026-11-10T12:00:00.000Z");
 const validEnv = {
-  NVIDIA_NIM_AI_ENTERPRISE_LICENSE_ID: "verified-license-reference",
-  NVIDIA_NIM_AI_ENTERPRISE_LICENSE_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
+  NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
-  NVIDIA_NIM_ZERO_COST_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
-  NVIDIA_NIM_BILLING_RECONCILED_AT: "2026-11-10T11:00:00.000Z",
+  NVIDIA_NIM_FALLBACK_MODELS: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   NVIDIA_NIM_API_KEY: "test",
-  NVIDIA_NIM_MODEL: "test-model",
+  NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
   NVIDIA_NIM_EXECUTION_ENABLED: "true",
   TELEGRAM_OWNER_ID: "owner",
   DB: { prepare() { throw new Error("must not reach D1 in blocked tests"); } }
@@ -25,17 +22,15 @@ const validEnv = {
 
 const request = { input: "hello", maxOutputTokens: 100, estimatedCostInr: 0 };
 
-test("rejects free Developer Program markers as production entitlement", () => {
-  assert.equal(isNvidiaNimProductionEntitlementConfirmed({
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-11-10T11:00:00.000Z"
-  }, now), false);
+test("accepts a fresh Developer Program marker for private development access", () => {
+  assert.equal(isNvidiaNimDeveloperAccessConfirmed(validEnv, now), true);
 });
 
-test("requires a fresh AI Enterprise entitlement reference", () => {
-  assert.equal(isNvidiaNimProductionEntitlementConfirmed(validEnv, now), true);
-  assert.equal(isNvidiaNimProductionEntitlementConfirmed({
+test("requires a fresh Developer Program access attestation", () => {
+  assert.equal(isNvidiaNimDeveloperAccessConfirmed(validEnv, now), true);
+  assert.equal(isNvidiaNimDeveloperAccessConfirmed({
     ...validEnv,
-    NVIDIA_NIM_AI_ENTERPRISE_LICENSE_VERIFIED_AT: "2026-09-01T00:00:00.000Z"
+    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-09-01T00:00:00.000Z"
   }, now), false);
 });
 
@@ -54,20 +49,12 @@ test("requires independently verified zero-cost account terms and a zero INR cei
 test("readiness reports the exact blocking reason and never infers readiness from a secret alone", () => {
   const readiness = getNvidiaNimReadiness({
     NVIDIA_NIM_API_KEY: "present",
-    NVIDIA_NIM_MODEL: "model",
+    NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
     NVIDIA_NIM_EXECUTION_ENABLED: "true"
   }, true, now);
   assert.equal(readiness.status, "disabled");
-  assert.equal(readiness.reason, "production_entitlement_unverified");
+  assert.equal(readiness.reason, "developer_access_unverified");
   assert.equal(readiness.configured, false);
-});
-
-test("requires a recent billing reconciliation before production readiness", () => {
-  assert.equal(isNvidiaNimBillingReconciled(validEnv, now), true);
-  assert.equal(isNvidiaNimBillingReconciled({
-    ...validEnv,
-    NVIDIA_NIM_BILLING_RECONCILED_AT: ""
-  }, now), false);
 });
 
 test("readiness remains disabled until the runtime switch is enabled", () => {
@@ -80,9 +67,8 @@ test("reports ready only when entitlement, zero-cost terms, configuration, flags
   const readiness = getNvidiaNimReadiness(validEnv, true, now);
   assert.equal(readiness.status, "ready");
   assert.equal(readiness.reason, null);
-  assert.equal(readiness.production_entitlement_verified, true);
+  assert.equal(readiness.developer_access_verified, true);
   assert.equal(readiness.zero_cost_verified, true);
-  assert.equal(readiness.billing_reconciled, true);
 });
 
 test("does not impose daily request or token ceilings and retains per-request safety bounds", () => {
