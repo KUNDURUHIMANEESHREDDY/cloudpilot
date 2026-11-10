@@ -102,9 +102,14 @@ jobs:
           node-version: 22
 
       - name: Require explicit production credentials and resource identity
+        env:
+          CLOUDFLARE_WORKERS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the protected cloudpilot-production environment."
+            throw "Add CLOUDFLARE_API_TOKEN with D1 migration permissions to the protected cloudpilot-production environment."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_WORKERS_DEPLOY_TOKEN)) {
+            throw "Add CLOUDFLARE_WORKERS_DEPLOY_TOKEN with Editor access to the cloudpilot-edge Worker in the protected cloudpilot-production environment."
           }
           $uri = [Uri]$env:CLOUDFLARE_PRODUCTION_BASE_URL
           if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
@@ -130,6 +135,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Production D1 migration failed; Worker deploy stopped." }
 
       - name: Deploy production Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_DEPLOY_TOKEN }}
         run: |
           pnpm exec wrangler deploy --config infra/cloudflare/wrangler.toml
           if ($LASTEXITCODE -ne 0) { throw "Production Worker deployment failed." }

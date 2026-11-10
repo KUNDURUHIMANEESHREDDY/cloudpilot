@@ -21,3 +21,9 @@ test("production release gate is independent of staging and enforces planning-on
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
 });
+
+test("production release isolates D1 migration and Worker deployment credentials", () => {
+  assert.match(release, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
+  assert.match(release, /CLOUDFLARE_WORKERS_DEPLOY_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_WORKERS_DEPLOY_TOKEN\s*\}\}/);
+  assert.match(release, /Deploy production Worker[\s\S]*?CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_WORKERS_DEPLOY_TOKEN\s*\}\}/);
+});
