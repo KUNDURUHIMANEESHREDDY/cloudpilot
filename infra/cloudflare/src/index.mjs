@@ -167,7 +167,7 @@ export async function makeReply(update,env){
   if(/(?:sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/.test(value))return "This looks like a credential. Do not store API keys, bot tokens, or passwords in agent memory.";
   const now=new Date().toISOString(), id="mem-"+crypto.randomUUID();
   await env.DB.prepare("INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at").bind(id,String(env.TELEGRAM_OWNER_ID),key,value,"telegram",now,now).run();
-  await enqueueMem0Memory(env.DB,String(env.TELEGRAM_OWNER_ID),key,value,now);
+  await enqueueMem0Memory(env.DB,String(env.TELEGRAM_OWNER_ID),key,value,now,"telegram:"+String(update.update_id));
   if(typeof env.EVENTS?.send==="function")await env.EVENTS.send({type:"memory.sync",ownerId:String(env.TELEGRAM_OWNER_ID),queuedAt:now});
   return "Saved durable memory: "+key+"\nStored in CloudPilot D1. The value will be included as context for subsequently submitted tasks.";
  }
