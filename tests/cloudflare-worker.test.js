@@ -152,7 +152,16 @@ test("D1-native readiness requires the complete local schema and configured bind
       service: "cloudpilot-edge",
       ready: true,
       planner: "d1-native",
-      inference: "disabled",
+      inference: {
+        status: "disabled",
+        configured: false,
+        runtime_enabled: false,
+        developer_access_verified: false,
+        zero_cost_verified: false,
+        billing_mode: "nvidia_developer_program_free_endpoint",
+        models: [],
+        reason: "developer_access_unverified",
+      },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
 
@@ -667,7 +676,7 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   assert.match(sent[0].text, /Model configured: no/);
   assert.match(sent[0].text, /Zero-cost eligibility: not confirmed/);
   assert.match(sent[0].text, /Inference: LOCKED by a missing configuration or runtime gate/);
-  assert.match(sent[0].text, /Paid fallback: none/);
+  assert.match(sent[0].text, /Paid\/external fallback: none/);
 });
 
 
@@ -697,7 +706,7 @@ test("owner /nvidia_status reports secret presence without revealing its value o
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /API key secret: present/);
   assert.match(sent[0].text, /Model: configured/);
-  assert.match(sent[0].text, /Production entitlement: missing or expired/);
+  assert.match(sent[0].text, /Developer access review: missing or expired/);
   assert.match(sent[0].text, /Service: OFF \(default; fail-closed\)/);
   assert.doesNotMatch(sent[0].text, new RegExp(secret));
 });
