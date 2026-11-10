@@ -50,7 +50,7 @@ test("missing free-entitlement verification blocks before network access", async
   globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
   try {
     const env = verifiedEnv(fakeDb()); delete env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT;
-    await assert.rejects(completeNvidiaNim(env, request), /owner-confirmed production entitlement marker is missing or expired/);
+    await assert.rejects(completeNvidiaNim(env, request), /fresh NVIDIA Developer Program access verification is required/);
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -59,7 +59,7 @@ test("quota exhaustion blocks before contacting NVIDIA", async () => {
   const originalFetch = globalThis.fetch; let fetchCalls = 0;
   globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
   try {
-    await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb({ quotaAvailable: false })), request), /zero-cost quota exhausted or paused/);
+    await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb({ quotaAvailable: false })), request), /zero-cost quota is paused or unavailable/);
     assert.equal(fetchCalls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
