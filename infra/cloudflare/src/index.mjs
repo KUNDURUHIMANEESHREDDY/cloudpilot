@@ -115,7 +115,7 @@ async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now
  ];
  const result=await env.DB.batch(statements);
  if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Approval was concurrently changed or expired; no further state changes were applied."};
- return {ok:true,taskId:approval.task_id};
+ return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
 }
 async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPrefix,reason,now){
  const approval=await env.DB.prepare("SELECT a.id,a.task_id,a.step_id,a.status,a.action_hash,a.expires_at,s.status AS step_status FROM orchestrator_step_approvals a JOIN orchestrator_step_runs s ON s.task_id=a.task_id AND s.step_id=a.step_id WHERE a.id=? AND a.owner_id=?").bind(approvalId,ownerId).first();
