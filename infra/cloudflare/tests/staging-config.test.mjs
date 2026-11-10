@@ -49,7 +49,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.doesNotMatch(deployWorkflow, /^  push:/m, "staging deploy must never run automatically on every main push");
   assert.doesNotMatch(deployWorkflow, /35047d34-b8f4-4a2a-9321-fb5b5e48e409/, "staging deployment must never query or write production D1");
   assert.match(deployWorkflow, /2d9e4f2f-2f3c-4f50-93d1-eed89890f80e/);
-  assert.doesNotMatch(staging, /TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_GITHUB_TOKEN|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");
+  assert.doesNotMatch(staging, /MEM0_API_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_GITHUB_TOKEN|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");
   assert.match(staging, /Cloudflare Free.*owner-attested|owner-attested.*Cloudflare Free/i);
   assert.match(staging, /billing.*not.*API-verified|API-verified.*billing/i);
 });
