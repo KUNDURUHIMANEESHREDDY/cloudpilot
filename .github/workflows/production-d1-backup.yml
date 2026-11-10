@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        shell: pwsh
+        shell: powershell -ExecutionPolicy Bypass -File {0}
     env:
       CLOUDFLARE_ACCOUNT_ID: e15f135fd5ae49e30f892777aebec675
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -15,6 +15,7 @@ test("production D1 backup is manual, main-only, and protected by the production
   assert.match(workflow, /confirm_backup == 'BACKUP'/);
   assert.match(workflow, /environment: cloudpilot-production/);
   assert.ok(workflow.includes("runs-on: [self-hosted, Windows, X64, cloudpilot]"));
+  assert.ok(workflow.includes('shell: powershell -ExecutionPolicy Bypass -File {0}'));
   assert.ok(workflow.includes("d1-restore-drill.mjs"));
   assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /secrets\.D1_BACKUP_ENCRYPTION_PASSPHRASE/);
