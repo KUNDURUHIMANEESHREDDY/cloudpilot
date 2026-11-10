@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { compactOwnerMemory, getMemoryStatus, enqueueMem0Memory, processMemorySyncOutbox } from "../src/memory-lifecycle.mjs";
+import { compactOwnerMemory, getMemoryStatus, enqueueMem0Memory, processMemorySyncOutbox, searchMem0Memory } from "../src/memory-lifecycle.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
@@ -177,6 +177,27 @@ test("Mem0 batch stops at the compaction threshold without sending the next queu
     assert.equal(database.prepare("SELECT additions FROM memory_usage_monthly WHERE owner_id=? AND month_key=?").get("owner-1", "2026-11").additions, 7000);
     assert.equal(database.prepare("SELECT active_generation,mem0_paused_month FROM memory_compaction_state WHERE owner_id=?").get("owner-1").active_generation, 2);
     assert.equal(database.prepare("SELECT status FROM memory_sync_outbox WHERE memory_key=?").get("fact.two").status, "done");
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+});
+
+test("Mem0 key alone cannot enable provider calls without explicit free-tier opt-in", async () => {
+  const { database, db } = fixture();
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  try {
+    await enqueueMem0Memory(db, "owner-1", "fact.disabled", "D1-only mode", "2026-11-09T12:00:00.000Z", "disabled-test");
+    globalThis.fetch = async () => { requestCount += 1; throw new Error("Mem0 must remain disabled"); };
+    const env = { MEM0_ENABLED: "false", MEM0_API_KEY: "m0-test-key" };
+    const status = await getMemoryStatus(db, env, "owner-1", "2026-11-09T12:00:00.000Z");
+    assert.equal(status.mem0Configured, false);
+    const search = await searchMem0Memory(db, env, "owner-1", "D1-only mode", "2026-11-09T12:00:00.000Z");
+    assert.equal(search.source, "d1");
+    const sync = await processMemorySyncOutbox(db, env, "2026-11-09T12:00:00.000Z", 5);
+    assert.equal(sync.processed, 0);
+    assert.equal(requestCount, 0);
   } finally {
     globalThis.fetch = originalFetch;
     database.close();
