@@ -16,8 +16,8 @@ async function notifyStepApprovalOwner(env, approval, job, step, actionHash, now
     "Action hash: " + actionHash,
     "Inspect with /step-approvals and /step-approval " + approval.id,
     "Approve only after inspecting the exact action: /approve-step " + approval.id + " " + actionHash.slice(0, 16) + " <reason>",
-    "Reject: /reject-step " + approval.id + " <reason>",
-  ].join("\\n");
+    "Reject: /reject-step " + approval.id + " " + actionHash.slice(0, 16) + " <reason>",
+  ].join("\n");
   try {
     const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
       method: "POST", headers: { "content-type": "application/json" },
