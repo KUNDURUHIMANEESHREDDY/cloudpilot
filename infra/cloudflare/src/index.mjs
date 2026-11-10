@@ -96,7 +96,7 @@ async function createD1NativeTask(update,env,description,taskId,now){
  return {approval};
 }
 async function decideD1NativeApproval(env,approvalId,ownerId,decision,reason,now){
- const approval=await env.DB.prepare("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id=? AND owner_id=?").bind(approvalId,ownerId).first();
+ const approval=await env.DB.prepare("SELECT id,task_id,status,expires_at FROM task_approvals WHERE a.id=? AND a.owner_id=?").bind(approvalId,ownerId).first();
  if(!approval)return {ok:false,message:"Approval not found for this owner."};
  if(approval.status!=="pending")return {ok:false,message:"Approval already "+approval.status+"; no state was changed."};
  if(approval.expires_at<=now)return {ok:false,message:"Approval expired; submit the task again for a fresh review."};
