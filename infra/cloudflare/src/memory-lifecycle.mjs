@@ -196,44 +196,31 @@ export async function compactOwnerMemory(db, env, ownerId, now = new Date().toIS
   if (state.last_compacted_month === usage.month) return { compacted: false, reason: "already_compacted_this_month", usage };
   const nextGeneration = Number(state.active_generation || 1) + 1;
   const built = await buildSummary(db, ownerId, now);
-  const digest = hashText(built.summary);
-  const archiveId = "marchive-" + crypto.randomUUID();
-  await db.prepare(
-    "INSERT INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)"
-  ).bind(archiveId, String(ownerId), nextGeneration, built.summary, digest, JSON.stringify(built.counts), now).run();
+  // Reuse an existing archive if a prior attempt failed partway through compaction.
+  const existingArchive = await db.prepare(
+    "SELECT id,summary,summary_hash,source_counts_json FROM memory_archives WHERE owner_id=? AND generation=?"
+  ).bind(String(ownerId), nextGeneration).first();
+  const summary = existingArchive?.summary || built.summary;
+  const digest = existingArchive?.summary_hash || hashText(summary);
+  const archiveId = existingArchive?.id || ("marchive-" + crypto.randomUUID());
+  if (!existingArchive) {
+    await db.prepare(
+      "INSERT INTO memory_archives (id,owner_id,generation,summary,summary_hash,source_counts_json,created_at) VALUES (?,?,?,?,?,?,?)"
+    ).bind(archiveId, String(ownerId), nextGeneration, summary, digest, JSON.stringify(built.counts), now).run();
+  }
   await db.prepare(
     "INSERT INTO agent_memory (id,owner_id,memory_key,memory_value,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?) " +
     "ON CONFLICT(owner_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,source=excluded.source,updated_at=excluded.updated_at"
-  ).bind("mem-summary-" + nextGeneration, String(ownerId), "cloudpilot.compacted_summary", built.summary, "automatic_compaction", now, now).run();
+  ).bind("mem-summary-" + nextGeneration, String(ownerId), "cloudpilot.compacted_summary", summary, "automatic_compaction", now, now).run();
   await db.prepare("UPDATE memory_sync_outbox SET status='done',last_error='Superseded by the compacted D1 snapshot',lease_token=NULL,lease_until=NULL,updated_at=? WHERE owner_id=? AND status IN ('pending','retry')").bind(now,String(ownerId)).run();
   await db.prepare(
     "UPDATE memory_compaction_state SET active_generation=?,last_compacted_at=?,last_compacted_month=?,last_summary_hash=?,mem0_paused_month=?,updated_at=? WHERE owner_id=?"
   ).bind(nextGeneration, now, usage.month, digest, usage.month, now, String(ownerId)).run();
 
-  // The archive and D1 snapshot are authoritative. Mem0 is best-effort and is
-  // paused for the rest of this month to prevent accidental quota exhaustion.
-  // The next month's first sync can seed the new generation without deleting
-  // any older Mem0 records; old generations are no longer queried.
-  let mem0Seed = "deferred";
-  if (env.MEM0_API_KEY && usage.additions < limits(env).additions) {
-    try {
-      await mem0Request(env, "/v3/memories/add/", "POST", {
-        messages: [{ role: "assistant", content: built.summary }],
-        user_id: scopeId(ownerId),
-        agent_id: agentId(nextGeneration),
-        metadata: { app: "cloudpilot", generation: nextGeneration, summary_hash: digest, source: "d1_compaction" },
-        infer: false
-      });
-      await incrementUsage(db, ownerId, "addition", now);
-      mem0Seed = "submitted";
-    } catch (error) {
-      mem0Seed = "queued";
-      await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now, "compaction:" + nextGeneration);
-    }
-  } else {
-    mem0Seed = "queued";
-    await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", built.summary, now);
-  }
+  // Keep this generation paused for the remainder of the month.
+  // Queue the snapshot for next month instead of spending more Mem0 quota now.
+  const mem0Seed = "queued_for_next_month";
+  await enqueueMem0Memory(db, ownerId, "cloudpilot.compacted_summary", summary, now, "compaction:" + nextGeneration);
   return { compacted: true, archiveId, generation: nextGeneration, summaryHash: digest, counts: built.counts, mem0Seed };
 }
 
