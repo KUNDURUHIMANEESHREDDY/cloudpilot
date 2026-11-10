@@ -173,7 +173,11 @@ export async function makeReply(update,env){
   const rows=await env.DB.prepare("SELECT memory_key,updated_at,length(memory_value) AS value_length FROM agent_memory WHERE owner_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY memory_key LIMIT 50").bind(String(env.TELEGRAM_OWNER_ID),new Date().toISOString()).all();
   const items=rows?.results||[];
   if(!items.length)return "No saved memory yet. Use /remember <key> <value> to save durable context.";
-  return "Saved CloudPilot memory keys\n\n"+items.map((r,i)=>(i+1)+". "+r.memory_key+" ("+r.value_length+" chars; updated "+r.updated_at+")").join("\n");
+  const status=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID));
+  return "Saved CloudPilot memory keys\n\n"+items.map((r,i)=>(i+1)+". "+r.memory_key+" ("+r.value_length+" chars; updated "+r.updated_at+")").join("\n")+
+   "\n\nMem0 usage: "+status.usage.additions+"/"+status.limits.additions+" additions; "+status.usage.retrievals+"/"+status.limits.retrievals+" retrievals"+
+   "\nCompaction threshold: "+status.limits.threshold+"%; generation: "+status.activeGeneration+"; archives: "+status.archives+
+   (status.mem0Paused?"\nMem0 paused for this month; D1 fallback active.":"");
  }
  if(command==="/orchestrator"){
   const rows=await env.DB.prepare("SELECT status,COUNT(*) AS total FROM orchestrator_jobs GROUP BY status ORDER BY status").all();
@@ -194,13 +198,13 @@ export async function makeReply(update,env){
  if(command==="/memory-status"){
   const status=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID));
   const outbox=(status.outbox||[]).map((row)=>row.status+": "+row.total).join(", ")||"empty";
-  return "CloudPilot memory status\\nMem0 configured: "+(status.mem0Configured?"yes":"no; D1-only fallback")+
-   "\\nMonthly additions: "+status.usage.additions+"/"+status.limits.additions+" ("+status.additionsPercent+"%)"+
-   "\\nMonthly retrievals: "+status.usage.retrievals+"/"+status.limits.retrievals+" ("+status.retrievalsPercent+"%)"+
-   "\\nCompaction threshold: "+status.limits.threshold+"%"+
-   "\\nMem0 paused this month: "+(status.mem0Paused?"yes":"no")+
-   "\\nActive generation: "+status.activeGeneration+"\\nArchived snapshots: "+status.archives+"\\nSync outbox: "+outbox+
-   "\\nD1 remains canonical; no automatic paid upgrade or billing is enabled.";
+  return "CloudPilot memory status\nMem0 configured: "+(status.mem0Configured?"yes":"no; D1-only fallback")+
+   "\nMonthly additions: "+status.usage.additions+"/"+status.limits.additions+" ("+status.additionsPercent+"%)"+
+   "\nMonthly retrievals: "+status.usage.retrievals+"/"+status.limits.retrievals+" ("+status.retrievalsPercent+"%)"+
+   "\nCompaction threshold: "+status.limits.threshold+"%"+
+   "\nMem0 paused this month: "+(status.mem0Paused?"yes":"no")+
+   "\nActive generation: "+status.activeGeneration+"\nArchived snapshots: "+status.archives+"\nSync outbox: "+outbox+
+   "\nD1 remains canonical; no automatic paid upgrade or billing is enabled.";
  }
  if(command==="/forget"){
   const key=text.split(/\s+/)[1]||"";
