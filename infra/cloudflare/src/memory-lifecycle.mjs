@@ -273,6 +273,7 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
   let processed = 0;
   for (const owner of ownerRows.results || []) {
     const state = await ensureState(db, owner.owner_id, now);
+    const usage = await readUsage(db, owner.owner_id, now);
     const pendingEvents = await db.prepare(
       "SELECT id,provider_event_id,attempt_count FROM memory_sync_outbox WHERE owner_id=? AND status='processing' AND next_attempt_at<=? AND provider_event_id IS NOT NULL ORDER BY updated_at LIMIT 5"
     ).bind(owner.owner_id, now).all();
@@ -304,7 +305,6 @@ export async function processMemorySyncOutbox(db, env, now = new Date().toISOStr
         }
       }
     }
-    const usage = await readUsage(db, owner.owner_id, now);
     if (state.mem0_paused_month === usage.month || isOverThreshold(usage, env)) {
       await compactOwnerMemory(db, env, owner.owner_id, now, true);
       continue;
