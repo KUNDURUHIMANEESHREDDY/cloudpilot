@@ -64,7 +64,7 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 11. Start the control plane: `npm run start:api`.
 12. Start the worker separately: `npm run start:worker`.
 13. Start the daily/48-hour scheduler: `npm run start:scheduler`.
-14. Configure an allowlisted Telegram bot and start the control channel: `npm run start:telegram` (see [docs/TELEGRAM.md](docs/TELEGRAM.md)).
+14. Configure production Telegram delivery through the Cloudflare Worker only (see [docs/TELEGRAM.md](docs/TELEGRAM.md)); do not start the legacy long-polling service.
 15. Configure WhatsApp Business Cloud credentials, an allowlisted sender, and the signed webhook callback before starting `npm run start:whatsapp`.
 16. For isolated code execution, configure a dedicated Linux Docker host and a pre-pulled, digest-pinned sandbox image in `CLOUDPILOT_SANDBOX_IMAGE`. The runner uses `--pull=never` and has not yet been integrated into the GitHub engineering loop.
 17. For encrypted database backups, configure `BACKUP_DIR`, `BACKUP_ENCRYPTION_RECIPIENT`, and `DATABASE_URL`, then run `bash infra/scripts/backup-postgres.sh`. Restore is destructive and requires the explicit confirmation documented in [infra/scripts/README.md](infra/scripts/README.md).
