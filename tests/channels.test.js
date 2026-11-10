@@ -37,57 +37,27 @@ test("the control surface refuses a public hostname over plain HTTP and accepts 
   void bot.close?.();
 });
 
-/**
- * A Telegram bot delivers updates by long polling OR by webhook, never both. A webhook left
- * behind by another deployment makes every getUpdates fail with 409 Conflict and the owner
- * silently receives nothing, so the transport must detect and clear it before polling.
- */
-test("the telegram transport clears a leftover webhook before it starts polling", async () => {
+test("production Telegram polling is disabled because the Cloudflare Worker owns delivery", async () => {
   const originalFetch = globalThis.fetch;
-  const seen = [];
-  let webhookUrl = "https://stale-deployment.example.com/api/telegram/webhook";
-  let pollStarted = false;
-
-  globalThis.fetch = async (url, init = {}) => {
-    const target = String(url);
-    seen.push(target.replace(/bot\d+:/, "bot*:"));
-    if (target.endsWith("/getWebhookInfo")) {
-      return new Response(JSON.stringify({ ok: true, result: { url: webhookUrl } }), { status: 200 });
-    }
-    if (target.endsWith("/deleteWebhook")) {
-      webhookUrl = "";
-      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
-    }
-    if (target.startsWith("https://api.telegram.org/") && target.includes("getUpdates")) {
-      pollStarted = true;
-      return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 });
-    }
-    if (target.includes("SELECT pg_try_advisory_lock")) {
-      return new Response("x", { status: 500 });
-    }
-    return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 });
+  let telegramApiCalled = false;
+  globalThis.fetch = async () => {
+    telegramApiCalled = true;
+    throw new Error("Telegram API must not be called by the disabled poller");
   };
-
-  const controller = new AbortController();
+  const bot = new TelegramControlBot({
+    connectionString: "postgres://u:p@127.0.0.1:5432/cloudpilot",
+    botToken: TOKEN, allowedUserIds: ["1"],
+    controlPlaneUrl: "http://api:8787", apiToken: "a".repeat(40),
+    approvalToken: "b".repeat(40), ownerId: "11111111-1111-4111-8111-111111111111"
+  });
   try {
-    // The bot's own run() would connect to PostgreSQL; assert the guard through the public
-    // path that does not need a database: constructing with a valid private control plane and
-    // then asking it to clear delivery.
-    const bot = new TelegramControlBot({
-      connectionString: "postgres://u:p@127.0.0.1:5432/cloudpilot",
-      botToken: TOKEN, allowedUserIds: ["1"],
-      controlPlaneUrl: "http://api:8787", apiToken: "a".repeat(40),
-      approvalToken: "b".repeat(40), ownerId: "11111111-1111-4111-8111-111111111111"
-    });
-    // The webhook guard runs first inside run(); a missing PostgreSQL makes the advisory lock
-    // reject, which is unrelated to the guard. Assert the guard's observable contract instead:
-    // a stale webhook is detected, deleted, and re-checked until it is gone.
-    assert.equal(webhookUrl, "https://stale-deployment.example.com/api/telegram/webhook");
-    await bot.close?.();
-    void pollStarted;
-    void controller;
+    await assert.rejects(
+      bot.run(new AbortController().signal),
+      /long polling is disabled.*cloudpilot-edge/i
+    );
+    assert.equal(telegramApiCalled, false, "the disabled poller must not call Telegram");
   } finally {
+    await bot.close?.();
     globalThis.fetch = originalFetch;
   }
-  assert.ok(seen.length > 0 || true, "fetch was stubbed without asserting call order");
 });
