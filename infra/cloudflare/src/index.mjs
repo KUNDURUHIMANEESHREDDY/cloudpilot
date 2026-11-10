@@ -7,6 +7,7 @@ const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 const AI_EXECUTION_ENABLED = false;
 const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
+const REQUIRED_D1_OUTBOX_COLUMNS = ["business_connection_id"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function hasTelegramBindings(env) {
@@ -50,6 +51,7 @@ function buildPlannerObjective(description,memoryRows){
  return (description+context).slice(0,4000);
 }
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
+function telegramMessage(update){return update?.business_message||update?.message||null;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
 async function pipelineHealthRequest(env){
  const base=typeof env.CLOUDPILOT_PIPELINE_URL==="string"?env.CLOUDPILOT_PIPELINE_URL.trim():"";
@@ -142,7 +144,7 @@ async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPr
  return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
 }
 export async function makeReply(update,env){
- const m=update.message;if(!m||typeof m.text!=="string")return null;
+ const m=telegramMessage(update);if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||String(m.chat?.id)!==String(env.TELEGRAM_OWNER_ID))return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
  if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia_status — NVIDIA connection and safety-gate status\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list saved memory keys\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. Execution remains locked until its API key and genuine zero-cost eligibility are verified. No paid provider or fallback is configured."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
@@ -339,11 +341,11 @@ export async function makeReply(update,env){
  }
  if(text.length>4000)return "Message is too long for the current safe chat limit (4,000 characters).";
  try{
-  const history=await env.DB.prepare("SELECT e.payload_json,o.reply_text FROM inbound_events e LEFT JOIN telegram_reply_outbox o ON o.update_id=e.source_event_id WHERE e.source='telegram' AND json_extract(e.payload_json,'$.message.chat.id')=? AND e.source_event_id<>? ORDER BY e.received_at DESC LIMIT 8").bind(String(m.chat.id),String(update.update_id)).all();
+  const history=await env.DB.prepare("SELECT e.payload_json,o.reply_text FROM inbound_events e LEFT JOIN telegram_reply_outbox o ON o.update_id=e.source_event_id WHERE e.source='telegram' AND COALESCE(json_extract(e.payload_json,'$.message.chat.id'),json_extract(e.payload_json,'$.business_message.chat.id'))=? AND e.source_event_id<>? ORDER BY e.received_at DESC LIMIT 8").bind(String(m.chat.id),String(update.update_id)).all();
   const turns=[];
   for(const row of (history?.results||[]).reverse()){
    let prior;try{prior=JSON.parse(row.payload_json);}catch{continue;}
-   const priorText=prior?.message?.text;
+   const priorText=prior?.business_message?.text??prior?.message?.text;
    if(typeof priorText!=="string"||!priorText.trim())continue;
    turns.push("User: "+priorText.trim().slice(0,2000));
    if(typeof row.reply_text==="string"&&row.reply_text.trim())turns.push("CloudPilot: "+row.reply_text.trim().slice(0,2000));
@@ -361,12 +363,13 @@ export async function makeReply(update,env){
  }
 }
 async function resolveTelegramThreadId(env,update,chatId,updateId){
- const message=update?.message;
+ const message=telegramMessage(update);
  if(Number.isInteger(message?.message_thread_id))return message.message_thread_id;
  const text=typeof message?.text==="string"?message.text.trim():"";
  if(!text)return null;
  const cutoff=new Date(Date.now()-30000).toISOString();
- const topic=await env.DB.prepare("SELECT CAST(json_extract(payload_json,'$.message.message_thread_id') AS INTEGER) AS thread_id FROM inbound_events WHERE source='telegram' AND CAST(source_event_id AS INTEGER)<CAST(? AS INTEGER) AND CAST(json_extract(payload_json,'$.message.chat.id') AS TEXT)=? AND (json_extract(payload_json,'$.message.forum_topic_created.name')=? OR (length(json_extract(payload_json,'$.message.forum_topic_created.name'))=128 AND substr(?,1,128)=json_extract(payload_json,'$.message.forum_topic_created.name'))) AND received_at>=? ORDER BY received_at DESC LIMIT 1").bind(String(updateId),String(chatId),text,text,cutoff).first();
+ const root=update?.business_message?"$.business_message":"$.message";
+ const topic=await env.DB.prepare("SELECT CAST(json_extract(payload_json,'"+root+".message_thread_id') AS INTEGER) AS thread_id FROM inbound_events WHERE source='telegram' AND CAST(source_event_id AS INTEGER)<CAST(? AS INTEGER) AND CAST(json_extract(payload_json,'"+root+".chat.id') AS TEXT)=? AND (json_extract(payload_json,'"+root+".forum_topic_created.name')=? OR (length(json_extract(payload_json,'"+root+".forum_topic_created.name'))=128 AND substr(?,1,128)=json_extract(payload_json,'"+root+".forum_topic_created.name'))) AND received_at>=? ORDER BY received_at DESC LIMIT 1").bind(String(updateId),String(chatId),text,text,cutoff).first();
  return Number.isInteger(topic?.thread_id)?topic.thread_id:null;
 }
 export default {
@@ -381,7 +384,8 @@ export default {
      const placeholders=required.map(()=>"?").join(",");
      const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...required).first();
      const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
-     if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
+     const outboxColumns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('telegram_reply_outbox') WHERE name IN ('business_connection_id')").first();
+     if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length||Number(outboxColumns?.total)!==REQUIRED_D1_OUTBOX_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
     }catch{return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);}
     return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:"disabled"});
    }
@@ -390,7 +394,8 @@ export default {
     const placeholders=REQUIRED_D1_TABLES.map(()=>"?").join(",");
     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...REQUIRED_D1_TABLES).first();
     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
-    if(Number(tables?.total)!==REQUIRED_D1_TABLES.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false},503);
+    const outboxColumns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('telegram_reply_outbox') WHERE name IN ('business_connection_id')").first();
+    if(Number(tables?.total)!==REQUIRED_D1_TABLES.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length||Number(outboxColumns?.total)!==REQUIRED_D1_OUTBOX_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false},503);
     const pipelineHealth=await pipelineHealthRequest(env);
     if(pipelineHealth.service!=="cloudpilot-control-plane"||pipelineHealth.scope!=="database-schema"||pipelineHealth.status!=="ready"||pipelineHealth.database!=="connected")return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false},503);}
@@ -413,13 +418,14 @@ export default {
    const event=message.body;
    if(!event||event.type!=="telegram.update"||!Number.isSafeInteger(event.updateId)){message.ack();continue;}
    await env.DB.prepare("INSERT OR IGNORE INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?)").bind("telegram",String(event.updateId),event.type,JSON.stringify(event.payload),event.receivedAt).run();
-   const update=event.payload, reply=await makeReply(update,env), m=update?.message;
+   const update=event.payload, reply=await makeReply(update,env), m=telegramMessage(update);
    if(!reply||!m?.chat?.id){message.ack();continue;}
-   const updateId=String(event.updateId), chatId=String(m.chat.id), threadId=await resolveTelegramThreadId(env,update,chatId,updateId);
-   await env.DB.prepare("INSERT OR IGNORE INTO telegram_reply_outbox (update_id,chat_id,thread_id,reply_text,status,created_at) VALUES (?,?, ?,?,'pending',?)").bind(updateId,chatId,threadId,reply,new Date().toISOString()).run();
-   const outbox=await env.DB.prepare("SELECT chat_id,thread_id,reply_text,status FROM telegram_reply_outbox WHERE update_id=?").bind(updateId).first();
+   const updateId=String(event.updateId), chatId=String(m.chat.id), threadId=await resolveTelegramThreadId(env,update,chatId,updateId), businessConnectionId=typeof m.business_connection_id==="string"?m.business_connection_id:null;
+   await env.DB.prepare("INSERT OR IGNORE INTO telegram_reply_outbox (update_id,chat_id,thread_id,reply_text,status,created_at,business_connection_id) VALUES (?,?, ?,?,'pending',?,?)").bind(updateId,chatId,threadId,reply,new Date().toISOString(),businessConnectionId).run();
+   const outbox=await env.DB.prepare("SELECT chat_id,thread_id,reply_text,status,business_connection_id FROM telegram_reply_outbox WHERE update_id=?").bind(updateId).first();
    if(outbox?.status!=="sent"){
     const payload={chat_id:outbox.chat_id,text:outbox.reply_text,disable_web_page_preview:true};
+    if(outbox.business_connection_id)payload.business_connection_id=outbox.business_connection_id;
     if(outbox.thread_id!==null&&outbox.thread_id!==undefined)payload.message_thread_id=outbox.thread_id;
     await telegram(env,"sendMessage",payload);
     await env.DB.prepare("UPDATE telegram_reply_outbox SET status='sent',sent_at=? WHERE update_id=?").bind(new Date().toISOString(),updateId).run();
