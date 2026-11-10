@@ -20,7 +20,7 @@ function fakeDb({ quotaAvailable = true } = {}) {
   };
 }
 function verifiedEnv(DB) {
-  return { TELEGRAM_OWNER_ID: "test-owner", NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "mistralai/mistral-large-4-1t-a52b", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
+  return { TELEGRAM_OWNER_ID: "test-owner", NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash", NVIDIA_NIM_FALLBACK_MODELS: "nvidia/nemotron-3.5-super-vl-120b-a12b", NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
 }
 
 test("NVIDIA-only adapter sends one authenticated request and settles quota", async () => {
@@ -33,7 +33,7 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
     const result = await completeNvidiaNim(verifiedEnv(DB), request);
     assert.equal(result.output, "NVIDIA NIM response");
     assert.equal(result.provider, "nvidia-nim");
-    assert.equal(result.model, "mistralai/mistral-large-4-1t-a52b");
+    assert.equal(result.model, "z-ai/glm-5-3-flash");
     assert.deepEqual(result.usage, { inputTokens: 12, outputTokens: 8 });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://integrate.api.nvidia.com/v1/chat/completions");
@@ -70,6 +70,23 @@ test("NVIDIA outage is not retried and never switches providers", async () => {
   try {
     await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb()), request), /NVIDIA NIM inference failed with HTTP 503/);
     assert.deepEqual(calls, ["https://integrate.api.nvidia.com/v1/chat/completions"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test("NVIDIA NIM model failover occurs only after an explicit model-not-found rejection", async () => {
+  const originalFetch = globalThis.fetch, calls = [];
+  globalThis.fetch = async (_url, init = {}) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.model);
+    if (calls.length === 1) return new Response("model unavailable", { status: 404 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "fallback response" } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }), { status: 200 });
+  };
+  try {
+    const result = await completeNvidiaNim(verifiedEnv(fakeDb()), request);
+    assert.equal(result.output, "fallback response");
+    assert.equal(result.model, "nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.deepEqual(calls, ["z-ai/glm-5-3-flash", "nvidia/nemotron-3.5-super-vl-120b-a12b"]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
