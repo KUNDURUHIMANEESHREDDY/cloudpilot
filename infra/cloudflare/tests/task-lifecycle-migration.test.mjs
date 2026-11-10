@@ -16,6 +16,9 @@ const migrationFiles = [
   "0006_pipeline_bridge.sql",
   "0007_task_lifecycle_states.sql",
   "0008_orchestrator_memory_recovery.sql",
+  "0009_d1_native_approvals.sql",
+  "0010_orchestrator_step_runs.sql",
+  "0011_orchestrator_step_approvals.sql",
 ];
 
 test("task lifecycle migration preserves ledger data, bridge metadata, indexes and foreign keys", () => {
@@ -107,4 +110,29 @@ test("orchestrator and memory migration supports durable context, idempotent job
   } finally {
     db.close();
   }
+});
+
+
+test("step approval migration binds owner decisions to immutable durable actions", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys = ON;");
+    for (const file of migrationFiles) db.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
+    db.prepare(`INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at)
+      VALUES ('task-step','telegram','event-step','owner-1','step approval fixture','awaiting_provider','2026-01-01','2026-01-01')`).run();
+    db.prepare(`INSERT INTO orchestrator_step_runs
+      (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at)
+      VALUES ('task-step:step-1','task-step','step-1',1,'builder','repository_write','needs_review',0,'{}','2026-01-01','2026-01-01')`).run();
+    db.prepare(`INSERT INTO orchestrator_step_approvals
+      (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at)
+      VALUES ('approval-step-1','task-step','step-1','owner-1','pending',?,'{"version":1,"tool":"repository_write","input":{"path":"packages/example.ts"}}','2026-01-01','2026-01-02')`).run("a".repeat(64));
+    assert.equal(db.prepare("SELECT status FROM orchestrator_step_approvals WHERE id='approval-step-1'").get().status, "pending");
+    assert.throws(() => db.prepare(`INSERT INTO orchestrator_step_approvals
+      (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at)
+      VALUES ('approval-step-duplicate','task-step','step-1','owner-1','pending',?,'{}','2026-01-01','2026-01-02')`).run("b".repeat(64)), /UNIQUE constraint failed/);
+    assert.throws(() => db.prepare(`INSERT INTO orchestrator_step_approvals
+      (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at)
+      VALUES ('approval-step-invalid','task-step','step-missing','owner-1','pending',?,'{}','2026-01-01','2026-01-02')`).run("c".repeat(64)), /FOREIGN KEY constraint failed/);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally { db.close(); }
 });
