@@ -26,6 +26,11 @@ crons = ["*/15 * * * *"]
 
 [vars]
 CLOUDPILOT_ENV = "production"
+CLOUDPILOT_D1_DATABASE_ID = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
+CLOUDPILOT_STAGING_BASE_URL = "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev"
+CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false"
+CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "false"
+NVIDIA_NIM_PLANNING_ENABLED = "false"
 TELEGRAM_OWNER_ID = "8593447241"
 # Non-secret NVIDIA NIM configuration. These are declared here so `wrangler deploy`
 # reconciles them instead of dropping variables that were previously created only
