@@ -60,6 +60,8 @@ test("production Worker remains bound only to its production D1 and queues", () 
   assert.equal(scalar(production, "MEM0_ENABLED"), "true", "production Mem0 synchronization is intentionally enabled after the live outbox-to-provider acceptance test");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
+  assert.equal(scalar(production, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false", "production agent execution stays locked until live inference, approval, bounded execution and recovery gates pass");
+  assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "false", "production NIM execution stays locked until the release gates pass");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
   assert.deepEqual(configuredQueues, ["cloudpilot-events", "cloudpilot-events"]);
   assert.match(production, /dead_letter_queue = "cloudpilot-events-dlq"/);
