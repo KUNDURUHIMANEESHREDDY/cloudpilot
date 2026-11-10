@@ -472,7 +472,8 @@ export default {
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();
    if(env.TELEGRAM_OWNER_ID){
-    await compactOwnerMemory(env.DB,env,String(env.TELEGRAM_OWNER_ID),now,false);
+    const memoryStatus=await getMemoryStatus(env.DB,env,String(env.TELEGRAM_OWNER_ID),now);
+    await compactOwnerMemory(env.DB,env,String(env.TELEGRAM_OWNER_ID),now,memoryStatus.mem0Paused||memoryStatus.thresholdReached);
     await processMemorySyncOutbox(env.DB,env,now,5);
    }
    if(isD1NativePlanner(env)){
