@@ -124,6 +124,7 @@ Before production rollout of the Mem0/D1 memory lifecycle:
 - Apply migration 0013 to the isolated staging D1 and deploy only the staging Worker.
 - Verify D1 readiness, owner-scoped memory writes/search, immutable task snapshots, archive creation, compaction idempotency, outbox retry/lease recovery and D1 fallback.
 - If Mem0 Platform is enabled, verify the actual account free allowance and confirm usage-based billing/paid upgrades are disabled. Store MEM0_API_KEY only as a Worker secret.
+- Keep MEM0_ENABLED=false by default. Require both owner verification of the free-tier allowance and the MEM0_API_KEY secret before changing it to true; otherwise production must remain D1-only.
 - Trigger a controlled 70% threshold test in staging. The archive must be committed before the active summary changes; prior D1 events and archives must remain readable.
 - Confirm Mem0 is paused after threshold/429/402 and D1 continues serving memory. Verify no paid model or fallback is called.
 - Run an isolated D1 backup/restore rehearsal that includes memory_usage_monthly, memory_compaction_state, memory_archives and memory_sync_outbox.
