@@ -1,29 +1,35 @@
 name: CloudPilot Staging Deploy
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
-      task_id:
-        description: "D1-native task ID that received owner approval."
+      mode:
+        description: "bootstrap deploy or execute one D1-approved staging action"
         required: true
+        type: choice
+        options:
+          - bootstrap
+          - approved_action
+        default: bootstrap
+      task_id:
+        description: "D1-native task ID (required for approved_action)."
+        required: false
         type: string
       step_id:
-        description: "Approved orchestrator step ID."
-        required: true
+        description: "Approved orchestrator step ID (required for approved_action)."
+        required: false
         type: string
       approval_id:
-        description: "Single-use D1 step approval UUID."
-        required: true
+        description: "Single-use D1 step approval UUID (required for approved_action)."
+        required: false
         type: string
       action_hash:
-        description: "SHA-256 hash of the exact approved staging action."
-        required: true
+        description: "SHA-256 hash of the exact approved action (required for approved_action)."
+        required: false
         type: string
       approval_database_id:
-        description: "D1 database containing the immutable step approval."
-        required: true
+        description: "Staging D1 database ID containing the immutable approval."
+        required: false
         type: string
 
 permissions:
@@ -50,6 +56,7 @@ jobs:
       TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
       TELEGRAM_OWNER_ID: "8593447241"
       CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
+      CLOUDPILOT_DEPLOY_MODE: ${{ inputs.mode }}
       CLOUDPILOT_APPROVAL_TASK_ID: ${{ inputs.task_id }}
       CLOUDPILOT_APPROVAL_STEP_ID: ${{ inputs.step_id }}
       CLOUDPILOT_APPROVAL_ID: ${{ inputs.approval_id }}
@@ -71,50 +78,34 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Require isolated staging configuration
+      - name: Require isolated staging configuration and credentials
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) {
-            throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDPILOT_GITHUB_TOKEN)) {
-            throw "Add a repository-scoped CLOUDPILOT_GITHUB_TOKEN with Contents read/write and Actions write permissions to the cloudpilot-staging GitHub environment."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) {
-            throw "Add a dedicated staging bot TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET to the cloudpilot-staging GitHub environment secrets."
-          }
-          $stagingBotId = 0L
-          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$stagingBotId) -or $stagingBotId -le 0) {
-            throw "Set TELEGRAM_STAGING_BOT_ID as a GitHub environment variable to the dedicated staging bot numeric ID."
-          }
-          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_STAGING_BASE_URL)) {
-            throw "Staging URL is fixed to the isolated cloudpilot-edge-staging workers.dev hostname."
-          }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDFLARE_API_TOKEN)) { throw "Add CLOUDFLARE_API_TOKEN to the cloudpilot-staging GitHub environment secrets." }
+          if ([string]::IsNullOrWhiteSpace($env:CLOUDPILOT_GITHUB_TOKEN)) { throw "Add a repository-scoped CLOUDPILOT_GITHUB_TOKEN with Contents read/write and Actions write permissions." }
+          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_BOT_TOKEN) -or [string]::IsNullOrWhiteSpace($env:TELEGRAM_WEBHOOK_SECRET)) { throw "Add the dedicated staging Telegram bot token and webhook secret." }
+          $botId = 0L
+          if (-not [long]::TryParse($env:TELEGRAM_STAGING_BOT_ID, [ref]$botId) -or $botId -le 0) { throw "Set TELEGRAM_STAGING_BOT_ID to the dedicated staging bot numeric ID." }
           $stagingUri = [Uri]$env:CLOUDFLARE_STAGING_BASE_URL
-          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") {
-            throw "Staging base URL must be an HTTPS workers.dev URL."
-          }
+          if ($stagingUri.Scheme -ne "https" -or $stagingUri.Host -notmatch "workers\.dev$") { throw "Staging URL must be an HTTPS workers.dev URL." }
           $config = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
-          if ($config -notmatch 'TELEGRAM_OWNER_ID\s*=\s*"8593447241"' -or
-              $config -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $config -notmatch 'database_name\s*=\s*"cloudpilot-staging"' -or
-              $config -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
-              $config -notmatch 'queue\s*=\s*"cloudpilot-events-staging"' -or
-              $config -notmatch 'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"') {
-            throw "Staging config safety check failed. Refusing deployment."
-          }
-          if ($config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or
-              $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') {
-            throw "Production resource reference found in staging config. Refusing deployment."
-          }
-          if ($config -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"' -or
-              $config -notmatch 'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"') {
-            throw "Staging inference and agent execution gates must remain explicitly false. Refusing deployment."
-          }
+          foreach ($required in @(
+            'name\s*=\s*"cloudpilot-edge-staging"',
+            'database_name\s*=\s*"cloudpilot-staging"',
+            'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"',
+            'CLOUDPILOT_D1_DATABASE_ID\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"',
+            'queue\s*=\s*"cloudpilot-events-staging"',
+            'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"',
+            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"',
+            'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"'
+          )) { if ($config -notmatch $required) { throw "Staging config safety check failed on $required. Refusing deployment." } }
+          if ($config -match 'NVIDIA_NIM_FREE_TIER_VERIFIED_AT' -or $config -match 'database_name\s*=\s*"cloudpilot"\s*(\r?\n|$)' -or $config -match 'queue\s*=\s*"cloudpilot-events"\s*(\r?\n|$)') { throw "Staging config contains an unverified inference marker or production resource reference." }
+          if ($env:CLOUDPILOT_DEPLOY_MODE -notin @("bootstrap","approved_action")) { throw "Unknown staging deployment mode." }
 
-      - name: Verify immutable owner-approved staging dispatch
-        if: github.event_name == 'workflow_dispatch'
+      - name: Verify consumed owner approval in staging D1
+        id: approval
+        if: inputs.mode == 'approved_action'
         run: |
           if ($env:GITHUB_REF -ne "refs/heads/main") { throw "Staging deployment must be dispatched from main." }
           $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
@@ -122,562 +113,12 @@ jobs:
           $approvalId = $env:CLOUDPILOT_APPROVAL_ID
           $actionHash = $env:CLOUDPILOT_APPROVAL_HASH
           $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
-          if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}
-        run: |
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          if ([string]::IsNullOrWhiteSpace($botToken)) {
-            throw "Add a valid dedicated staging TELEGRAM_BOT_TOKEN before any remote staging change."
+          if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}$' -or $stepId -notmatch '^step-[1-8]$' -or
+              $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' -or
+              $actionHash -notmatch '^[0-9a-fA-F]{64}$' -or
+              $databaseId -ne "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+            throw "Approved staging dispatch metadata failed validation."
           }
-          $meUri = "https://api.telegram.org/bot" + $botToken + "/getMe"
-          try {
-            $bot = Invoke-RestMethod -Uri $meUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            Write-Host "Telegram staging bot-token preflight failed (HTTP $status)."
-            throw "Telegram rejected the staging bot token. No staging migrations or Worker deployment were attempted."
-          }
-          $expectedBotId = [string]$env:TELEGRAM_STAGING_BOT_ID
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne $expectedBotId) {
-            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
-          Write-Host "Staging Telegram bot credential validated with Telegram."
-
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run build, workforce, security and regression gates
-        run: |
-          pnpm test
-          if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
-          pnpm test:cloudflare-nim
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
-          pnpm audit --audit-level high
-          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
-          node scripts/security-gate.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
-
-      - name: Apply migrations to staging D1 only
-        run: |
-          pnpm dlx wrangler@4 d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging D1 migration failed; Worker deployment stopped." }
-
-      - name: Deploy staging Worker only
-        run: |
-          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
-
-      - name: Install dedicated staging Telegram secrets on the staging Worker
-        run: node infra/cloudflare/scripts/install-staging-secrets.mjs
-      - name: Verify staging health and readiness
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          foreach ($path in @('/health', '/ready')) {
-            $uri = "$base$path"
-            try {
-              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
-              $status = [int]$response.StatusCode
-              $body = [string]$response.Content
-            } catch {
-              $status = 0
-              $body = $_.Exception.Message
-              if ($_.Exception.Response) {
-                $status = [int]$_.Exception.Response.StatusCode
-                try {
-                  $stream = $_.Exception.Response.GetResponseStream()
-                  if ($stream) {
-                    $reader = New-Object System.IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                  }
-                } catch {}
-              }
-            }
-            Write-Host "$path returned HTTP $status"
-            Write-Host "$path response: $body"
-            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
-            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
-            if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $data.ready -ne $true) {
-              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
-            }
-          }
-      - name: Register and verify the dedicated staging Telegram webhook
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
-          $expected = "$base/telegram/webhook"
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
-          }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
-          }
-          $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            $description = "request failed before Telegram returned a response"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            if ($_.ErrorDetails.Message) {
-              try {
-                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
-                if ($telegramError.description) { $description = [string]$telegramError.description }
-              } catch {}
-            }
-            $description = $description.Replace($botToken, "[REDACTED]")
-            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
-            throw "Telegram rejected staging webhook registration. The safe diagnostic is printed above; the bot token was not printed."
-          }
-          if ($set.ok -ne $true) {
-            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
-            throw "Telegram rejected staging webhook registration."
-          }
-          try {
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
-            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
-            throw "Could not verify the staging webhook with Telegram."
-          }
-          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
-            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
-            throw "Telegram webhook URL verification failed."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
- -or
-              $stepId -notmatch '^step-[1-8]
-        run: |
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          if ([string]::IsNullOrWhiteSpace($botToken)) {
-            throw "Add a valid dedicated staging TELEGRAM_BOT_TOKEN before any remote staging change."
-          }
-          $meUri = "https://api.telegram.org/bot" + $botToken + "/getMe"
-          try {
-            $bot = Invoke-RestMethod -Uri $meUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            Write-Host "Telegram staging bot-token preflight failed (HTTP $status)."
-            throw "Telegram rejected the staging bot token. No staging migrations or Worker deployment were attempted."
-          }
-          $expectedBotId = [string]$env:TELEGRAM_STAGING_BOT_ID
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne $expectedBotId) {
-            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
-          Write-Host "Staging Telegram bot credential validated with Telegram."
-
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run build, workforce, security and regression gates
-        run: |
-          pnpm test
-          if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
-          pnpm test:cloudflare-nim
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
-          pnpm audit --audit-level high
-          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
-          node scripts/security-gate.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
-
-      - name: Apply migrations to staging D1 only
-        run: |
-          pnpm dlx wrangler@4 d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging D1 migration failed; Worker deployment stopped." }
-
-      - name: Deploy staging Worker only
-        run: |
-          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
-
-      - name: Install dedicated staging Telegram secrets on the staging Worker
-        run: node infra/cloudflare/scripts/install-staging-secrets.mjs
-      - name: Verify staging health and readiness
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          foreach ($path in @('/health', '/ready')) {
-            $uri = "$base$path"
-            try {
-              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
-              $status = [int]$response.StatusCode
-              $body = [string]$response.Content
-            } catch {
-              $status = 0
-              $body = $_.Exception.Message
-              if ($_.Exception.Response) {
-                $status = [int]$_.Exception.Response.StatusCode
-                try {
-                  $stream = $_.Exception.Response.GetResponseStream()
-                  if ($stream) {
-                    $reader = New-Object System.IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                  }
-                } catch {}
-              }
-            }
-            Write-Host "$path returned HTTP $status"
-            Write-Host "$path response: $body"
-            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
-            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
-            if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $data.ready -ne $true) {
-              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
-            }
-          }
-      - name: Register and verify the dedicated staging Telegram webhook
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
-          $expected = "$base/telegram/webhook"
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
-          }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
-          }
-          $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            $description = "request failed before Telegram returned a response"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            if ($_.ErrorDetails.Message) {
-              try {
-                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
-                if ($telegramError.description) { $description = [string]$telegramError.description }
-              } catch {}
-            }
-            $description = $description.Replace($botToken, "[REDACTED]")
-            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
-            throw "Telegram rejected staging webhook registration. The safe diagnostic is printed above; the bot token was not printed."
-          }
-          if ($set.ok -ne $true) {
-            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
-            throw "Telegram rejected staging webhook registration."
-          }
-          try {
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
-            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
-            throw "Could not verify the staging webhook with Telegram."
-          }
-          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
-            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
-            throw "Telegram webhook URL verification failed."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
- -or
-              $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}
-        run: |
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          if ([string]::IsNullOrWhiteSpace($botToken)) {
-            throw "Add a valid dedicated staging TELEGRAM_BOT_TOKEN before any remote staging change."
-          }
-          $meUri = "https://api.telegram.org/bot" + $botToken + "/getMe"
-          try {
-            $bot = Invoke-RestMethod -Uri $meUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            Write-Host "Telegram staging bot-token preflight failed (HTTP $status)."
-            throw "Telegram rejected the staging bot token. No staging migrations or Worker deployment were attempted."
-          }
-          $expectedBotId = [string]$env:TELEGRAM_STAGING_BOT_ID
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne $expectedBotId) {
-            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
-          Write-Host "Staging Telegram bot credential validated with Telegram."
-
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run build, workforce, security and regression gates
-        run: |
-          pnpm test
-          if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
-          pnpm test:cloudflare-nim
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
-          pnpm audit --audit-level high
-          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
-          node scripts/security-gate.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
-
-      - name: Apply migrations to staging D1 only
-        run: |
-          pnpm dlx wrangler@4 d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging D1 migration failed; Worker deployment stopped." }
-
-      - name: Deploy staging Worker only
-        run: |
-          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
-
-      - name: Install dedicated staging Telegram secrets on the staging Worker
-        run: node infra/cloudflare/scripts/install-staging-secrets.mjs
-      - name: Verify staging health and readiness
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          foreach ($path in @('/health', '/ready')) {
-            $uri = "$base$path"
-            try {
-              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
-              $status = [int]$response.StatusCode
-              $body = [string]$response.Content
-            } catch {
-              $status = 0
-              $body = $_.Exception.Message
-              if ($_.Exception.Response) {
-                $status = [int]$_.Exception.Response.StatusCode
-                try {
-                  $stream = $_.Exception.Response.GetResponseStream()
-                  if ($stream) {
-                    $reader = New-Object System.IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                  }
-                } catch {}
-              }
-            }
-            Write-Host "$path returned HTTP $status"
-            Write-Host "$path response: $body"
-            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
-            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
-            if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $data.ready -ne $true) {
-              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
-            }
-          }
-      - name: Register and verify the dedicated staging Telegram webhook
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
-          $expected = "$base/telegram/webhook"
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
-          }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
-          }
-          $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            $description = "request failed before Telegram returned a response"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            if ($_.ErrorDetails.Message) {
-              try {
-                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
-                if ($telegramError.description) { $description = [string]$telegramError.description }
-              } catch {}
-            }
-            $description = $description.Replace($botToken, "[REDACTED]")
-            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
-            throw "Telegram rejected staging webhook registration. The safe diagnostic is printed above; the bot token was not printed."
-          }
-          if ($set.ok -ne $true) {
-            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
-            throw "Telegram rejected staging webhook registration."
-          }
-          try {
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
-            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
-            throw "Could not verify the staging webhook with Telegram."
-          }
-          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
-            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
-            throw "Telegram webhook URL verification failed."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
- -or
-              $actionHash -notmatch '^[0-9a-fA-F]{64}
-        run: |
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          if ([string]::IsNullOrWhiteSpace($botToken)) {
-            throw "Add a valid dedicated staging TELEGRAM_BOT_TOKEN before any remote staging change."
-          }
-          $meUri = "https://api.telegram.org/bot" + $botToken + "/getMe"
-          try {
-            $bot = Invoke-RestMethod -Uri $meUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            Write-Host "Telegram staging bot-token preflight failed (HTTP $status)."
-            throw "Telegram rejected the staging bot token. No staging migrations or Worker deployment were attempted."
-          }
-          $expectedBotId = [string]$env:TELEGRAM_STAGING_BOT_ID
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne $expectedBotId) {
-            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
-          Write-Host "Staging Telegram bot credential validated with Telegram."
-
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run build, workforce, security and regression gates
-        run: |
-          pnpm test
-          if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
-          pnpm test:cloudflare-nim
-          if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
-          pnpm audit --audit-level high
-          if ($LASTEXITCODE -ne 0) { throw "Dependency audit failed." }
-          node scripts/security-gate.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Secret scan failed." }
-
-      - name: Apply migrations to staging D1 only
-        run: |
-          pnpm dlx wrangler@4 d1 migrations apply cloudpilot-staging --remote --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging D1 migration failed; Worker deployment stopped." }
-
-      - name: Deploy staging Worker only
-        run: |
-          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
-          if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
-
-      - name: Install dedicated staging Telegram secrets on the staging Worker
-        run: node infra/cloudflare/scripts/install-staging-secrets.mjs
-      - name: Verify staging health and readiness
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          foreach ($path in @('/health', '/ready')) {
-            $uri = "$base$path"
-            try {
-              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
-              $status = [int]$response.StatusCode
-              $body = [string]$response.Content
-            } catch {
-              $status = 0
-              $body = $_.Exception.Message
-              if ($_.Exception.Response) {
-                $status = [int]$_.Exception.Response.StatusCode
-                try {
-                  $stream = $_.Exception.Response.GetResponseStream()
-                  if ($stream) {
-                    $reader = New-Object System.IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                  }
-                } catch {}
-              }
-            }
-            Write-Host "$path returned HTTP $status"
-            Write-Host "$path response: $body"
-            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
-            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
-            if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $data.ready -ne $true) {
-              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
-            }
-          }
-      - name: Register and verify the dedicated staging Telegram webhook
-        run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
-          $expected = "$base/telegram/webhook"
-          $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
-          }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
-          }
-          $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
-          $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
-          $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            $description = "request failed before Telegram returned a response"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            if ($_.ErrorDetails.Message) {
-              try {
-                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
-                if ($telegramError.description) { $description = [string]$telegramError.description }
-              } catch {}
-            }
-            $description = $description.Replace($botToken, "[REDACTED]")
-            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
-            throw "Telegram rejected staging webhook registration. The safe diagnostic is printed above; the bot token was not printed."
-          }
-          if ($set.ok -ne $true) {
-            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
-            throw "Telegram rejected staging webhook registration."
-          }
-          try {
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
-            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
-            throw "Could not verify the staging webhook with Telegram."
-          }
-          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
-            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
-            throw "Telegram webhook URL verification failed."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
-
-      - name: Run live staging Telegram task acceptance tests
-        run: |
-          node infra/cloudflare/scripts/staging-acceptance.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
-) {
-            throw "Staging approval metadata failed format validation."
-          }
-          $allowedDatabases = @("35047d34-b8f4-4a2a-9321-fb5b5e48e409", "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e")
-          if ($databaseId -notin $allowedDatabases) { throw "Approval database is not an allowlisted CloudPilot D1 database." }
           $sql = "SELECT id,task_id,step_id,owner_id,status,action_hash,action_json,expires_at,consumed_at FROM orchestrator_step_approvals WHERE id = ?"
           $body = @{ sql = $sql; params = @($approvalId) } | ConvertTo-Json -Compress -Depth 8
           $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
@@ -685,55 +126,37 @@ jobs:
           $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $body -TimeoutSec 25
           if ($response.success -ne $true) { throw "Cloudflare D1 approval lookup failed; staging deployment is blocked." }
           $rows = @($response.result[0].results)
-          if ($rows.Count -ne 1) { throw "The requested immutable step approval does not exist in the selected D1 database." }
+          if ($rows.Count -ne 1) { throw "The requested immutable step approval does not exist in staging D1." }
           $row = $rows[0]
           if ([string]$row.task_id -ne $taskId -or [string]$row.step_id -ne $stepId -or
               [string]$row.owner_id -ne "8593447241" -or [string]$row.status -ne "consumed" -or
               [string]$row.action_hash -ne $actionHash -or [string]::IsNullOrWhiteSpace([string]$row.consumed_at)) {
-            throw "D1 approval is not a consumed owner approval for this exact staging step."
+            throw "D1 approval is not a consumed owner approval for this exact staging action."
           }
-          if ([DateTimeOffset]::Parse([string]$row.expires_at) -le [DateTimeOffset]::UtcNow) {
-            throw "The owner approval expired before staging deployment."
-          }
+          if ([DateTimeOffset]::Parse([string]$row.expires_at) -le [DateTimeOffset]::UtcNow) { throw "The owner approval expired before staging deployment." }
           $action = ConvertFrom-Json -InputObject ([string]$row.action_json)
           if ($action.tool -ne "cloudflare_staging" -or $action.input.environment -ne "staging" -or $action.input.operation -ne "deploy" -or $action.risk -ne "high") {
             throw "The immutable approved action is not a high-risk staging deployment."
           }
           $sha = [System.Security.Cryptography.SHA256]::Create()
-          try {
-            $computedHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$row.action_json))).ToLowerInvariant()
-          } finally { $sha.Dispose() }
+          try { $computedHash = [Convert]::ToHexString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$row.action_json))).ToLowerInvariant() }
+          finally { $sha.Dispose() }
           if ($computedHash -ne $actionHash.ToLowerInvariant()) { throw "The D1 action JSON does not match its approved SHA-256 hash." }
-          "CLOUDPILOT_APPROVAL_VERIFIED=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Verified the consumed, owner-approved staging action in Cloudflare D1."
+          "verified=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Verified the consumed owner-approved staging action in the isolated staging D1 database."
 
-      - name: Validate staging Telegram bot credential before deployment
+      - name: Validate dedicated staging Telegram bot credential
         run: |
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
-          if ([string]::IsNullOrWhiteSpace($botToken)) {
-            throw "Add a valid dedicated staging TELEGRAM_BOT_TOKEN before any remote staging change."
+          $bot = Invoke-RestMethod -Uri ("https://api.telegram.org/bot" + $botToken + "/getMe") -Method Get -TimeoutSec 20
+          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne [string]$env:TELEGRAM_STAGING_BOT_ID) {
+            throw "Telegram token identity does not match the dedicated staging bot. No staging migrations or Worker deployment were attempted."
           }
-          $meUri = "https://api.telegram.org/bot" + $botToken + "/getMe"
-          try {
-            $bot = Invoke-RestMethod -Uri $meUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            Write-Host "Telegram staging bot-token preflight failed (HTTP $status)."
-            throw "Telegram rejected the staging bot token. No staging migrations or Worker deployment were attempted."
-          }
-          $expectedBotId = [string]$env:TELEGRAM_STAGING_BOT_ID
-          if ($bot.ok -ne $true -or $bot.result.is_bot -ne $true -or [string]$bot.result.id -ne $expectedBotId) {
-            throw "Telegram token identity does not match the configured dedicated staging bot. No staging migrations or Worker deployment were attempted."
-          }
-          Write-Host "Staging Telegram bot credential validated with Telegram."
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Run build, workforce, security and regression gates
+      - name: Run build, regression, Cloudflare and security gates
         run: |
           pnpm test
           if ($LASTEXITCODE -ne 0) { throw "Application tests failed." }
@@ -754,98 +177,44 @@ jobs:
           pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
           if ($LASTEXITCODE -ne 0) { throw "Staging Worker deployment failed." }
 
-      - name: Install dedicated staging Telegram secrets on the staging Worker
+      - name: Install staging Worker secrets
         run: node infra/cloudflare/scripts/install-staging-secrets.mjs
+
       - name: Verify staging health and readiness
         run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
-          foreach ($path in @('/health', '/ready')) {
-            $uri = "$base$path"
-            try {
-              $response = Invoke-WebRequest -Uri $uri -Method Get -UseBasicParsing -TimeoutSec 25
-              $status = [int]$response.StatusCode
-              $body = [string]$response.Content
-            } catch {
-              $status = 0
-              $body = $_.Exception.Message
-              if ($_.Exception.Response) {
-                $status = [int]$_.Exception.Response.StatusCode
-                try {
-                  $stream = $_.Exception.Response.GetResponseStream()
-                  if ($stream) {
-                    $reader = New-Object System.IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                  }
-                } catch {}
-              }
-            }
-            Write-Host "$path returned HTTP $status"
-            Write-Host "$path response: $body"
-            if ($status -ne 200) { throw "Staging $path must return HTTP 200." }
-            try { $data = $body | ConvertFrom-Json } catch { throw "Staging $path returned invalid JSON." }
+          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
+          foreach ($path in @("/health","/ready")) {
+            $response = Invoke-WebRequest -Uri ($base + $path) -Method Get -UseBasicParsing -TimeoutSec 25
+            if ([int]$response.StatusCode -ne 200) { throw "Staging $path did not return HTTP 200." }
+            $data = [string]$response.Content | ConvertFrom-Json
             if ($data.ok -ne $true) { throw "Staging $path did not report ok=true." }
-            if ($path -eq '/ready' -and $data.ready -ne $true) {
-              throw "Staging readiness gate failed. See the safe response above; no production action was taken."
+            if ($path -eq "/ready" -and ($data.ready -ne $true -or $data.planner -ne "d1-native" -or $data.inference -ne "disabled")) {
+              throw "Staging readiness must report D1-native planner and disabled inference."
             }
           }
-      - name: Register and verify the dedicated staging Telegram webhook
+
+      - name: Register and verify dedicated staging Telegram webhook
         run: |
           $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd("/")
           $expected = "$base/telegram/webhook"
           $botToken = $env:TELEGRAM_BOT_TOKEN.Trim()
           $webhookSecret = $env:TELEGRAM_WEBHOOK_SECRET.Trim()
-          if ($botToken -notmatch '^\d+:[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_BOT_TOKEN has an invalid format. Use the dedicated staging bot token from BotFather; never use the production bot token."
-          }
-          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') {
-            throw "Staging TELEGRAM_WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, underscore or hyphen."
-          }
+          if ($webhookSecret.Length -lt 1 -or $webhookSecret.Length -gt 256 -or $webhookSecret -notmatch '^[A-Za-z0-9_-]+$') { throw "Staging webhook secret format is invalid." }
           $setUri = "https://api.telegram.org/bot" + $botToken + "/setWebhook"
           $infoUri = "https://api.telegram.org/bot" + $botToken + "/getWebhookInfo"
           $body = @{ url = $expected; secret_token = $webhookSecret; allowed_updates = @("message"); drop_pending_updates = $false } | ConvertTo-Json -Compress
-          try {
-            $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            $description = "request failed before Telegram returned a response"
-            if ($_.Exception.Response) {
-              try { $status = [string][int]$_.Exception.Response.StatusCode } catch {}
-            }
-            if ($_.ErrorDetails.Message) {
-              try {
-                $telegramError = $_.ErrorDetails.Message | ConvertFrom-Json
-                if ($telegramError.description) { $description = [string]$telegramError.description }
-              } catch {}
-            }
-            $description = $description.Replace($botToken, "[REDACTED]")
-            Write-Host "Telegram setWebhook failed (HTTP $status): $description"
-            throw "Telegram rejected staging webhook registration. The safe diagnostic is printed above; the bot token was not printed."
-          }
-          if ($set.ok -ne $true) {
-            Write-Host "Telegram setWebhook returned ok=false: $($set.description)"
-            throw "Telegram rejected staging webhook registration."
-          }
-          try {
-            $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
-          } catch {
-            $status = "unknown"
-            if ($_.Exception.Response) { try { $status = [string][int]$_.Exception.Response.StatusCode } catch {} }
-            Write-Host "Telegram getWebhookInfo failed (HTTP $status)."
-            throw "Could not verify the staging webhook with Telegram."
-          }
-          if ($info.ok -ne $true -or $info.result.url -ne $expected) {
-            Write-Host "Telegram webhook verification mismatch. ok=$($info.ok); urlMatches=$($info.result.url -eq $expected)"
-            throw "Telegram webhook URL verification failed."
-          }
-          Write-Host "Dedicated staging Telegram webhook registered and verified."
+          $set = Invoke-RestMethod -Uri $setUri -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
+          if ($set.ok -ne $true) { throw "Telegram rejected staging webhook registration." }
+          $info = Invoke-RestMethod -Uri $infoUri -Method Get -TimeoutSec 20
+          if ($info.ok -ne $true -or $info.result.url -ne $expected) { throw "Staging Telegram webhook URL verification failed." }
 
       - name: Run live staging Telegram task acceptance tests
         run: |
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
-      - name: Record successful staging acceptance against the approved step
-        if: success() && env.CLOUDPILOT_APPROVAL_VERIFIED == 'true'
+
+      - name: Record successful approved staging action in D1
+        if: success() && steps.approval.outputs.verified == 'true'
         run: |
           $now = [DateTimeOffset]::UtcNow.ToString("o")
           $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
@@ -859,22 +228,15 @@ jobs:
           $body = @{ sql = $sql; params = @($resultText,$now,$now,$taskId,$stepId) } | ConvertTo-Json -Compress -Depth 8
           $response = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $body -TimeoutSec 25
           if ($response.success -ne $true) { throw "Could not persist the verified staging deployment result to D1." }
-          if ([int]$response.result[0].meta.changes -lt 1) {
-            $check = @{ sql = "SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id=?"; params = @($taskId,$stepId) } | ConvertTo-Json -Compress
-            $state = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $check -TimeoutSec 25
-            if ([string]$state.result[0].results[0].status -ne "succeeded") { throw "The staging step ledger did not reach succeeded." }
-          }
           $jobBody = @{ sql = "UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=NULL,updated_at=? WHERE task_id=?"; params = @($now,$taskId) } | ConvertTo-Json -Compress
-          $jobResult = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $jobBody -TimeoutSec 25
-          if ($jobResult.success -ne $true) { throw "Could not release the orchestrator job after verified staging acceptance." }
+          Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $jobBody -TimeoutSec 25 | Out-Null
           $eventSql = "INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,'orchestrator.staging_deployment_verified',?,? FROM orchestrator_jobs WHERE task_id=? AND NOT EXISTS (SELECT 1 FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.staging_deployment_verified')"
           $eventBody = @{ sql = $eventSql; params = @($resultText,$now,$taskId,$taskId) } | ConvertTo-Json -Compress
-          $eventResult = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $eventBody -TimeoutSec 25
-          if ($eventResult.success -ne $true) { throw "Could not record the staging acceptance event." }
-          Write-Host "Staging deployment and acceptance result recorded in D1."
+          Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $eventBody -TimeoutSec 25 | Out-Null
+          Write-Host "Staging deployment and acceptance result recorded in staging D1."
 
-      - name: Hold failed staging step for owner review
-        if: failure() && env.CLOUDPILOT_APPROVAL_VERIFIED == 'true'
+      - name: Hold failed approved staging action for owner review
+        if: failure() && steps.approval.outputs.verified == 'true'
         run: |
           $now = [DateTimeOffset]::UtcNow.ToString("o")
           $taskId = $env:CLOUDPILOT_APPROVAL_TASK_ID
@@ -890,4 +252,3 @@ jobs:
           $eventBody = @{ sql = "INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) SELECT id,task_id,'orchestrator.staging_deployment_failed',?,? FROM orchestrator_jobs WHERE task_id=?"; params = @($reason,$now,$taskId) } | ConvertTo-Json -Compress
           Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -ContentType "application/json" -Body $eventBody -TimeoutSec 25 | Out-Null
           Write-Host "Failed staging action held for owner review; its consumed approval cannot be replayed."
-
