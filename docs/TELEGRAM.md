@@ -1,40 +1,38 @@
 # Telegram control channel
 
-CloudPilot's Telegram process uses the official Bot API through long polling. It does not expose a public webhook.
+Production Telegram delivery is owned exclusively by the Cloudflare Worker
+`cloudpilot-edge`. Telegram sends updates to the Worker webhook, the Worker validates
+Telegram's secret-token header, queues each update, persists it in production D1, and sends
+the owner reply through the Telegram Bot API.
 
-## Setup
+## Production ownership
 
-1. Create a bot through Telegram's BotFather and store its token as `TELEGRAM_BOT_TOKEN`.
-2. Obtain your numeric Telegram user ID and set it in `TELEGRAM_ALLOWED_USER_IDS`. Only private chats from those user IDs are accepted; group chats are ignored.
-3. Set `CONTROL_PLANE_URL` to the local control-plane URL or an HTTPS URL. Plain HTTP is accepted only for loopback addresses.
-4. Configure `CONTROL_PLANE_API_TOKEN` and the separate `CONTROL_PLANE_APPROVAL_TOKEN`.
-5. Apply database migrations, then run `npm run start:api` and `npm run start:telegram`.
+- Webhook endpoint: `https://cloudpilot-edge.himaneeshreddyk.workers.dev/telegram/webhook`.
+- Production secrets are held by the Cloudflare Worker: `TELEGRAM_BOT_TOKEN` and
+  `TELEGRAM_WEBHOOK_SECRET`.
+- The Worker is the only production webhook registrar and receiver.
+- Do not configure AppDeploy, a VM, or another service to call `setWebhook` or
+  `deleteWebhook` for the production bot.
+- Do not run the legacy `npm run start:telegram` long-polling transport. It is disabled
+  and exits without calling Telegram.
+- The staging deployment workflow may configure only its separate staging bot. It must
+  never receive the production bot token.
 
-## Commands
+## Delivery path
 
-- `/status` — control-plane/database readiness.
-- `/tasks` — recent task statuses and departments.
-- `/approvals` — pending approvals.
-- `/approve <approval-id> <reason>` — approve using the separate step-up credential.
-- `/reject <approval-id> <reason>` — reject a pending approval.
-- `/help` — command reference.
-
-Pending approvals are proactively sent to every allowlisted user. The bot does not expose raw approval inputs or code in notifications.
+1. Telegram posts an update to `POST /telegram/webhook`.
+2. The Worker validates `X-Telegram-Bot-Api-Secret-Token` before accepting the body.
+3. The Worker enqueues the update on `cloudpilot-events` and acknowledges the webhook.
+4. The production Queue consumer writes the idempotent inbound event to D1.
+5. The consumer writes the owner reply to `telegram_reply_outbox`, calls
+   `sendMessage`, and marks the outbox row sent.
 
 ## Security and operations
 
-- Telegram updates are accepted only from allowlisted private-chat user IDs.
-- A PostgreSQL advisory lock prevents multiple pollers from consuming the same bot token.
-- Update offsets are persisted so restarts resume polling.
-- Approval decisions require the separate approval token; the ordinary control-plane API token is not sufficient.
-- Do not expose the bot token in logs or commit it to Git.
-- The control-plane URL must use HTTPS when it is not loopback.
-
-WhatsApp Business Cloud API and rich proactive task-result notifications remain separate implementation work.
-
-
-## Telegram Business updates
-
-The Cloudflare edge webhook accepts both ordinary `message` updates and Telegram Business `business_message` updates. For Business messages, the worker persists the `business_connection_id` in the durable reply outbox and includes that same ID when calling `sendMessage`; retries therefore retain the original authorized reply route. The D1 migration `0012_telegram_business_message_outbox.sql` adds this nullable field without changing existing outbox rows.
-
-Only the configured owner ID is accepted. Business connection metadata does not expand the owner allowlist. Live production ingress must still be verified against a fresh Telegram update and matching D1 event/outbox records; unit tests alone do not certify the webhook.
+- Only private-chat messages from the configured owner ID are accepted by command handling.
+- Never expose the bot token or webhook secret in logs, source files, diagnostics, or chat.
+- Verify the live webhook with Telegram `getWebhookInfo` using the Cloudflare-held token.
+- A production acceptance test requires a fresh real Telegram command, its matching D1
+  inbound event, a sent reply-outbox row, and confirmation that the reply arrived in Telegram.
+- Mem0 synchronization is a separate acceptance check; a healthy Telegram round trip does
+  not prove that a memory was synchronized to Mem0.
