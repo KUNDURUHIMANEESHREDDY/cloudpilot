@@ -122,10 +122,10 @@ export class MemoryStore {
         `SELECT id,project_id,content,source_type,source_ref,sensitivity,created_at,
                 ts_rank(to_tsvector('simple',content),websearch_to_tsquery('simple',$2)) AS rank
          FROM memory_items
-         WHERE owner_id=$1 AND (retention_until IS NULL OR retention_until>now()) AND ($4::text IS NULL OR project_id=$4)
+         WHERE owner_id=$1 AND (retention_until IS NULL OR retention_until>now()) AND ($3::text IS NULL OR project_id=$3)
            AND to_tsvector('simple',content) @@ websearch_to_tsquery('simple',$2)
          ORDER BY rank DESC, created_at DESC LIMIT 100`,
-        [ownerId,query,limit,projectFilter]
+        [ownerId,query,projectFilter]
       ),
       this.#pool.query<VectorRow>(
         `SELECT m.id,m.project_id,m.content,m.source_type,m.source_ref,m.sensitivity,m.created_at,e.vector

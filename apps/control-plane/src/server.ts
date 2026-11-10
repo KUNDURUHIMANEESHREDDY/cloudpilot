@@ -85,7 +85,12 @@ function textField(body: Record<string, unknown>, key: string, max: number): str
   const value = body[key];
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new ApiError(400, key + " is required and must be at most " + max + " characters");
   const normalized = value.trim();
-  assertNoLikelySecrets(normalized, key);
+  try {
+    assertNoLikelySecrets(normalized, key);
+  } catch (error) {
+    // A client-supplied credential is a request error, not a server fault.
+    throw new ApiError(400, error instanceof Error ? error.message : key + " is not accepted");
+  }
   return normalized;
 }
 function uuid(value: string): boolean { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
