@@ -77,6 +77,7 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
   globalThis.fetch = async (_url, options) => {
     requestBody = JSON.parse(options.body);
     return new Response(JSON.stringify({
+      model: "stepfun-ai/step-5-preview",
       choices: [{ message: { content: "Evidence summary: one prior result." } }],
       usage: { prompt_tokens: 20, completion_tokens: 8 },
     }), { status: 200, headers: { "content-type": "application/json" } });

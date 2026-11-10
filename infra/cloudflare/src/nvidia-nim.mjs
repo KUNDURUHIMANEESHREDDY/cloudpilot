@@ -171,6 +171,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
     let retry429 = true;
     while (true) {
       const reservation = await reserveDailyQuota(env.DB, provider, inputBytes + outputTokens, new Date(now));
+      const requestStartedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
       let response;
@@ -194,13 +195,22 @@ export async function completeNvidiaNim(env, request, options = {}) {
           }),
           signal: controller.signal
         });
-      } catch {
+      } catch (error) {
         // A network error/timeout can happen after NVIDIA accepted the request.
         // Retain its reservation and stop: never replay an ambiguous dispatch.
+        console.error(JSON.stringify({
+          event: "nvidia_nim_transport_failure",
+          model,
+          endpoint: config.base.origin,
+          timeout_ms: config.timeout,
+          latency_ms: Date.now() - requestStartedAt,
+          error_name: error instanceof Error ? error.name : "unknown"
+        }));
         throw new Error("NVIDIA NIM request failed or timed out; reservation retained and replay blocked");
       } finally {
         clearTimeout(timer);
       }
+      const responseReceivedAt = Date.now();
 
       if (response.status === 429 && retry429) {
         // HTTP 429 is an explicit rejection. Release the unused token reservation,
@@ -224,8 +234,12 @@ export async function completeNvidiaNim(env, request, options = {}) {
       let payload;
       try { payload = await response.json(); }
       catch { throw new Error("NVIDIA NIM returned invalid JSON; reservation retained"); }
+      const returnedModel = payload?.model;
+      if (typeof returnedModel !== "string" || returnedModel !== model) {
+        throw new Error("NVIDIA NIM returned an unverified model identifier; reservation retained");
+      }
       const output = payload?.choices?.[0]?.message?.content;
-      if (typeof output !== "string") throw new Error("NVIDIA NIM returned no text completion; reservation retained");
+      if (typeof output !== "string" || !output.trim()) throw new Error("NVIDIA NIM returned no text completion; reservation retained");
       const promptTokens = payload?.usage?.prompt_tokens;
       const completionTokens = payload?.usage?.completion_tokens;
       if (!Number.isSafeInteger(promptTokens) || promptTokens < 0
@@ -236,7 +250,8 @@ export async function completeNvidiaNim(env, request, options = {}) {
       return {
         output,
         provider: PROVIDER,
-        model,
+        model: returnedModel,
+        latencyMs: responseReceivedAt - requestStartedAt,
         usage: { inputTokens: promptTokens, outputTokens: completionTokens }
       };
     }
