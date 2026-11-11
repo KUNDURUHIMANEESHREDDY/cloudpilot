@@ -44,3 +44,19 @@ TELEGRAM_OWNER_ID = "8593447241"
 
 [triggers]
 crons = ["*/15 * * * *"]
+
+# Persist Worker logs and traces for staging incident investigation.
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1.0
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1.0
+persist = true

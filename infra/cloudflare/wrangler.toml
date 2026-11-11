@@ -46,3 +46,19 @@ NVIDIA_NIM_TIMEOUT_MS = "120000"
 
 [ai]
 binding = "AI"
+
+# Keep production observability under source control; match the live Worker settings.
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1.0
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1.0
+persist = true

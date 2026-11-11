@@ -97,3 +97,11 @@ test("staging migration directory contains the complete reviewed sequence", () =
   assert.match(stepEvidence, /ALTER TABLE orchestrator_step_runs/);
   assert.match(stepEvidence, /evaluation_json TEXT\s+CHECK \(evaluation_json IS NULL OR json_valid\(evaluation_json\)\)/);
 });
+
+test("staging and production Workers persist logs and traces for failure investigation", () => {
+  for (const [name, config] of [["staging", staging], ["production", production]]) {
+    assert.match(config, /^\[observability\]\s*\nenabled = true\s*\nhead_sampling_rate = 1\.0/m, name + " Worker observability must be enabled and fully sampled");
+    assert.match(config, /^\[observability\.logs\]\s*\nenabled = true\s*\nhead_sampling_rate = 1\.0\s*\npersist = true\s*\ninvocation_logs = true/m, name + " Worker logs must be persisted");
+    assert.match(config, /^\[observability\.traces\]\s*\nenabled = true\s*\nhead_sampling_rate = 1\.0\s*\npersist = true/m, name + " Worker traces must be persisted");
+  }
+});
