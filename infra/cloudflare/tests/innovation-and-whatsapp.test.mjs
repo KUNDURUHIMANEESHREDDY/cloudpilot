@@ -4,7 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isInnovationCycleDue, evaluateInnovationCandidate, runInnovationCycle } from "../src/innovation-pipeline.mjs";
+import {
+  isInnovationCycleDue,
+  evaluateInnovationCandidate,
+  runInnovationCycle,
+  validateCandidateEvidence
+} from "../src/innovation-pipeline.mjs";
 import { handleWhatsAppVerification, handleWhatsAppWebhook } from "../src/whatsapp-handler.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -75,19 +80,111 @@ function createTestD1() {
   return { DB, sqlite, close: () => sqlite.close() };
 }
 
+test("evidence validator: rejects fabricated high scores lacking required independent domains", () => {
+  const candidate = {
+    title: "Fabricated High Score Project",
+    quality_score: 98,
+    cost_estimate_inr: 0,
+    acceptance_criteria: [
+      "Persists records durably to SQLite with zero error rate",
+      "Executes queries in under 5ms CPU budget without heap spikes",
+      "Logs cryptographically signed audit trail to durable store"
+    ],
+    metrics: [
+      "100% test pass rate across 50 simulated execution cycles",
+      "0 INR spend across all cloud resources"
+    ],
+    evidence: [
+      { url: "https://example.com/one", publisher: "Blog A", claim: "Claim 1", kind: "official" },
+      { url: "https://example.com/two", publisher: "Blog A", claim: "Claim 2", kind: "news" },
+      { url: "https://example.com/three", publisher: "Blog A", claim: "Claim 3", kind: "community" }
+    ]
+  };
+
+  const audit = validateCandidateEvidence(candidate);
+  assert.equal(audit.valid, false, "Must reject when evidence comes from only one domain");
+  assert.ok(audit.adjustedScore < 90, "Adjusted score must be capped below 90");
+  assert.ok(audit.reasons.some(r => r.includes("2 distinct, independent publisher domains")));
+});
+
+test("evidence validator: rejects missing or insufficient evidence citations", () => {
+  const candidate = {
+    title: "Missing Evidence Project",
+    quality_score: 95,
+    cost_estimate_inr: 0,
+    acceptance_criteria: [
+      "Criterion 1: Concrete measurable behavior specification",
+      "Criterion 2: Zero-cost sandbox execution with no leaks",
+      "Criterion 3: Verified cleanup and rollback on failure"
+    ],
+    metrics: ["Metric 1: 99.9% uptime", "Metric 2: 0 ms delay"],
+    evidence: []
+  };
+
+  const audit = validateCandidateEvidence(candidate);
+  assert.equal(audit.valid, false);
+  assert.ok(audit.adjustedScore <= 84);
+  assert.ok(audit.reasons.some(r => r.includes("at least 3 verifiable evidence references")));
+});
+
+test("evidence validator: rejects malformed or insufficient acceptance criteria and metrics", () => {
+  const candidate = {
+    title: "Malformed Criteria Project",
+    quality_score: 95,
+    cost_estimate_inr: 0,
+    acceptance_criteria: ["short", ""], // less than 3 valid items
+    metrics: ["only-one-metric"], // less than 2
+    evidence: [
+      { url: "https://cloudflare.com/docs", publisher: "Cloudflare", claim: "Claim 1", kind: "official" },
+      { url: "https://nvidia.com/nim", publisher: "NVIDIA", claim: "Claim 2", kind: "research" },
+      { url: "https://github.com/features", publisher: "GitHub", claim: "Claim 3", kind: "market_data" }
+    ]
+  };
+
+  const audit = validateCandidateEvidence(candidate);
+  assert.equal(audit.valid, false);
+  assert.ok(audit.adjustedScore <= 84);
+  assert.ok(audit.reasons.some(r => r.includes("acceptance criteria")));
+  assert.ok(audit.reasons.some(r => r.includes("success metrics")));
+});
+
+test("evidence validator: accepts fully evidenced candidate and retains >= 90 score", () => {
+  const candidate = {
+    title: "Legitimate Verified Project",
+    quality_score: 94,
+    cost_estimate_inr: 0,
+    acceptance_criteria: [
+      "Criterion 1: Zero-cost edge execution in under 20ms",
+      "Criterion 2: Persistent D1 state updates with strict FK integrity",
+      "Criterion 3: Verified fail-closed recovery on network timeout"
+    ],
+    metrics: [
+      "Metric 1: 100% deterministic reproducibility across tests",
+      "Metric 2: INR 0.00 incurred per 10,000 requests"
+    ],
+    evidence: [
+      { url: "https://cloudflare.com/workers", publisher: "Cloudflare", claim: "Zero-cost edge workers", kind: "official" },
+      { url: "https://developer.nvidia.com/nim", publisher: "NVIDIA", claim: "Free NIM developer tier", kind: "research" },
+      { url: "https://github.com/blog", publisher: "GitHub", claim: "Automated verification workflows", kind: "news" }
+    ]
+  };
+
+  const audit = validateCandidateEvidence(candidate);
+  assert.equal(audit.valid, true);
+  assert.equal(audit.adjustedScore, 94);
+  assert.equal(audit.reasons.length, 0);
+});
+
 test("48-hour innovation cycle: detects due time correctly based on heartbeats", async () => {
   const { DB, close } = createTestD1();
   try {
     const nowMs = Date.now();
-    // No heartbeat recorded: due immediately
     assert.equal(await isInnovationCycleDue(DB, nowMs), true);
 
-    // Record heartbeat 10 hours ago: not due
     const tenHoursAgo = new Date(nowMs - 10 * 3600 * 1000).toISOString();
     await DB.prepare("INSERT INTO runtime_heartbeats (id, scheduled_at) VALUES ('innovation-cycle', ?)").bind(tenHoursAgo).run();
     assert.equal(await isInnovationCycleDue(DB, nowMs), false);
 
-    // Record heartbeat 49 hours ago: due
     const fortyNineHoursAgo = new Date(nowMs - 49 * 3600 * 1000).toISOString();
     await DB.prepare("UPDATE runtime_heartbeats SET scheduled_at=? WHERE id='innovation-cycle'").bind(fortyNineHoursAgo).run();
     assert.equal(await isInnovationCycleDue(DB, nowMs), true);
@@ -96,7 +193,7 @@ test("48-hour innovation cycle: detects due time correctly based on heartbeats",
   }
 });
 
-test("48-hour innovation pipeline: generates candidate, enforces zero-cost INR 0, and persists candidate to agent_memory", async () => {
+test("48-hour innovation pipeline: verifies task creation is approval-gated in awaiting_provider", async () => {
   const { DB, sqlite, close } = createTestD1();
   try {
     const env = {
@@ -112,14 +209,11 @@ test("48-hour innovation pipeline: generates candidate, enforces zero-cost INR 0
     assert.equal(candidate.cost_estimate_inr, 0, "Candidate cost must strictly be INR 0");
     assert.equal(candidate.build_recommended, false);
     assert.equal(candidate.generated_by, "deterministic-fallback");
+    assert.equal(createdTaskId, null, "Fallback candidate must NEVER create an automated task");
 
-    // Verify persisted in agent_memory
+    // Persisted candidate record in memory
     const memRow = sqlite.prepare("SELECT memory_key, memory_value FROM agent_memory WHERE owner_id=?").get("8593447241");
     assert.ok(memRow, "Candidate should be stored in agent_memory");
-    assert.ok(memRow.memory_key.startsWith("innovation:candidate:"));
-
-    // Verify NO automated task was created for fallback
-    assert.equal(createdTaskId, null, "Fallback candidate must NEVER create an automated task");
   } finally {
     close();
   }

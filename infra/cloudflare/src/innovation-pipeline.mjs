@@ -1,7 +1,7 @@
 import { completeNvidiaNim, isNvidiaNimConfigured, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
 
-const CANDIDATE_CYCLE_HOURS = 48;
-const MINIMUM_EVIDENCE_SCORE = 90;
+export const CANDIDATE_CYCLE_HOURS = 48;
+export const MINIMUM_EVIDENCE_SCORE = 90;
 
 /**
  * Checks if 48 hours have elapsed since the last innovation proposal cycle.
@@ -16,6 +16,87 @@ export async function isInnovationCycleDue(db, nowMs) {
 }
 
 /**
+ * Validates whether a candidate strictly satisfies independent evidence requirements:
+ * 1. Must cite at least 3 distinct evidence items with valid URLs, publishers, and claims.
+ * 2. Evidence must span at least 2 independent domains (no self-referential or single-domain claims).
+ * 3. Must have at least 1 primary/official/research source.
+ * 4. At least 3 non-empty acceptance criteria and at least 2 measurable metrics.
+ * 5. Cost estimate must strictly equal 0 INR (zero-cost mandate).
+ * 6. Claimed score cannot bypass component weighting.
+ */
+export function validateCandidateEvidence(candidate) {
+  const reasons = [];
+
+  if (!candidate || typeof candidate !== "object") {
+    return { valid: false, adjustedScore: 0, reasons: ["Candidate is not a valid object."] };
+  }
+
+  // Cost check
+  if (candidate.cost_estimate_inr !== 0) {
+    reasons.push("Cost estimate is not INR 0.");
+  }
+
+  // Acceptance criteria check
+  if (!Array.isArray(candidate.acceptance_criteria) ||
+      candidate.acceptance_criteria.filter(c => typeof c === "string" && c.trim().length >= 10).length < 3) {
+    reasons.push("At least 3 concrete acceptance criteria (minimum 10 characters each) are required.");
+  }
+
+  // Metrics check
+  if (!Array.isArray(candidate.metrics) ||
+      candidate.metrics.filter(m => typeof m === "string" && m.trim().length >= 5).length < 2) {
+    reasons.push("At least 2 measurable success metrics are required.");
+  }
+
+  // Evidence validation
+  const evidenceList = Array.isArray(candidate.evidence) ? candidate.evidence : [];
+  if (evidenceList.length < 3) {
+    reasons.push("Candidate must provide at least 3 verifiable evidence references.");
+  }
+
+  const validDomains = new Set();
+  let primaryCount = 0;
+
+  for (const item of evidenceList) {
+    if (!item || typeof item !== "object") continue;
+    if (typeof item.url !== "string" || !/^https?:\/\//i.test(item.url)) continue;
+    if (typeof item.publisher !== "string" || !item.publisher.trim()) continue;
+    if (typeof item.claim !== "string" || !item.claim.trim()) continue;
+
+    try {
+      const u = new URL(item.url);
+      const hostParts = u.hostname.toLowerCase().replace(/^www\./, "").split(".");
+      const domain = hostParts.slice(-2).join(".");
+      if (domain) validDomains.add(domain);
+    } catch {
+      continue;
+    }
+
+    if (["official", "research", "market_data"].includes(item.kind)) {
+      primaryCount++;
+    }
+  }
+
+  if (validDomains.size < 2) {
+    reasons.push("Evidence must span at least 2 distinct, independent publisher domains.");
+  }
+  if (primaryCount < 1) {
+    reasons.push("At least 1 primary source (official, research, or market_data) is required.");
+  }
+
+  // Bounded score adjustment: If validation fails, cap score below threshold
+  const rawScore = Number.isFinite(candidate.quality_score) ? Math.min(100, Math.max(0, candidate.quality_score)) : 0;
+  const valid = reasons.length === 0 && rawScore >= MINIMUM_EVIDENCE_SCORE;
+  const adjustedScore = valid ? rawScore : Math.min(rawScore, 84);
+
+  return {
+    valid,
+    adjustedScore,
+    reasons
+  };
+}
+
+/**
  * System prompt for candidate idea generation and scoring.
  * Enforces zero-cost INR 0, private repo, measurable criteria, and evidence scoring.
  */
@@ -26,10 +107,11 @@ const INNOVATION_SYSTEM_PROMPT = [
   "1. Zero cost: Must operate entirely within free tiers or open-source local/edge tools (INR 0.00).",
   "2. Repository: Scoped exclusively to private repository KUNDURUHIMANEESHREDDY/cloudpilot.",
   "3. Safe and bounded: Must not require paid APIs, must include clear rollback strategy, and must define at least 3 concrete acceptance criteria and 2 measurable success metrics.",
-  "4. Evaluation: Score the candidate objectively from 0 to 100 based on utility, safety, zero-cost feasibility, and evidence basis.",
-  "5. Output format: Return ONLY valid JSON with no markdown formatting.",
+  "4. Evidence: Provide at least 3 evidence citations with url (http/https), publisher, claim, and kind ('official'|'research'|'market_data'|'news'|'community') across at least 2 independent domains.",
+  "5. Evaluation: Score the candidate objectively from 0 to 100 based on utility, safety, zero-cost feasibility, and evidence basis.",
+  "6. Output format: Return ONLY valid JSON with no markdown formatting.",
   "JSON Schema:",
-  "{\"title\": string, \"problem_statement\": string, \"solution\": string, \"quality_score\": number (0-100), \"quality_rationale\": string, \"acceptance_criteria\": string[], \"metrics\": string[], \"cost_estimate_inr\": 0, \"build_recommended\": boolean}"
+  "{\"title\": string, \"problem_statement\": string, \"solution\": string, \"quality_score\": number (0-100), \"quality_rationale\": string, \"acceptance_criteria\": string[], \"metrics\": string[], \"evidence\": [{\"url\": string, \"publisher\": string, \"claim\": string, \"kind\": string}], \"cost_estimate_inr\": 0, \"build_recommended\": boolean}"
 ].join(" ");
 
 /**
@@ -53,11 +135,17 @@ export async function evaluateInnovationCandidate(env, promptOverride = null) {
       });
       const parsed = JSON.parse(completion.output.trim());
       if (parsed && typeof parsed.title === "string" && typeof parsed.quality_score === "number") {
+        const audit = validateCandidateEvidence(parsed);
         return {
           ...parsed,
           generated_by: "nvidia-step-5-preview",
           cost_estimate_inr: 0,
-          build_recommended: parsed.quality_score >= MINIMUM_EVIDENCE_SCORE
+          quality_score: audit.adjustedScore,
+          evidence_audit: {
+            valid: audit.valid,
+            reasons: audit.reasons
+          },
+          build_recommended: audit.valid && audit.adjustedScore >= MINIMUM_EVIDENCE_SCORE
         };
       }
     } catch {
@@ -82,21 +170,26 @@ export async function evaluateInnovationCandidate(env, promptOverride = null) {
       "100% scheduled run completion without uncaught exceptions",
       "0 INR incurred across all telemetry cycles"
     ],
+    evidence: [],
     cost_estimate_inr: 0,
     build_recommended: false,
-    generated_by: "deterministic-fallback"
+    generated_by: "deterministic-fallback",
+    evidence_audit: {
+      valid: false,
+      reasons: ["Deterministic fallback does not provide live external evidence."]
+    }
   };
 }
 
 /**
  * Runs the 48-hour autonomous innovation cycle:
- * 1. Generates/evaluates candidate
+ * 1. Generates/evaluates candidate with independent evidence validation
  * 2. Persists candidate to D1 agent_memory
  * 3. Records heartbeat
- * 4. Notifies owner via Telegram if bot token is present
+ * 4. Strictly creates draft task in awaiting_provider ONLY if verified score >= 90
+ * 5. Notifies owner via Telegram if bot token is present
  */
 export async function runInnovationCycle(env, nowIso) {
-  const nowMs = Date.parse(nowIso);
   const candidate = await evaluateInnovationCandidate(env);
   
   // Persist candidate into agent_memory
@@ -121,13 +214,16 @@ export async function runInnovationCycle(env, nowIso) {
     .bind(nowIso)
     .run();
 
-  // Only model-evaluated candidates with independently verified evidence and score >= 90 can recommend a build task
-  // Fallbacks (generated_by === 'deterministic-fallback') are strictly excluded from automated task creation
+  // Only candidates with verified independent evidence and score >= 90 can generate an approval-gated task
   let createdTaskId = null;
-  if (candidate.generated_by !== "deterministic-fallback" && candidate.quality_score >= MINIMUM_EVIDENCE_SCORE && candidate.build_recommended) {
+  if (candidate.generated_by !== "deterministic-fallback" &&
+      candidate.evidence_audit?.valid === true &&
+      candidate.quality_score >= MINIMUM_EVIDENCE_SCORE &&
+      candidate.build_recommended) {
     const taskId = "innov-task-" + Date.now();
     const taskDesc = "[Autonomous Innovation Score " + candidate.quality_score + "/100] " + candidate.title + ": " + candidate.solution;
     
+    // Task is strictly stored as 'awaiting_provider'; requires owner approval
     await env.DB.batch([
       env.DB.prepare("INSERT OR IGNORE INTO tasks (id, source, source_event_id, owner_id, description, status, created_at, updated_at) VALUES (?, 'telegram', ?, ?, ?, 'awaiting_provider', ?, ?)")
         .bind(taskId, memoryKey, String(env.TELEGRAM_OWNER_ID), taskDesc, nowIso, nowIso),
@@ -144,8 +240,9 @@ export async function runInnovationCycle(env, nowIso) {
       "Title: " + candidate.title,
       "Score: " + candidate.quality_score + "/100 (" + (candidate.build_recommended ? "RECOMMENDED (>= 90)" : "BELOW THRESHOLD (< 90)") + ")",
       "Rationale: " + candidate.quality_rationale,
+      "Evidence Valid: " + (candidate.evidence_audit?.valid ? "YES" : "NO (" + (candidate.evidence_audit?.reasons?.join("; ") || "unverified") + ")"),
       "Estimated Cost: INR " + candidate.cost_estimate_inr,
-      createdTaskId ? "Draft task created: " + createdTaskId + " (awaits owner approval)" : "No task created (score < 90)",
+      createdTaskId ? "Draft task created: " + createdTaskId + " (status: awaiting_provider; requires owner approval)" : "No task created (fails evidence or score threshold)",
       "Inspect details with /memory or /tasks."
     ].join("\n");
 
