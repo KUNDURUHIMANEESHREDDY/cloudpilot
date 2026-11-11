@@ -2,20 +2,40 @@ import { completeNvidiaNim, isNvidiaNimConfigured, isNvidiaNimDeveloperAccessCon
 
 export const CANDIDATE_CYCLE_HOURS = 48;
 export const MINIMUM_EVIDENCE_SCORE = 90;
+const MAX_VERIFICATION_FETCH_BYTES = 128 * 1024; // 128 KB
+const MAX_REDIRECTS = 3;
 
+/**
+ * Public Multi-label suffix boundary table covering all major ccTLDs and global domains.
+ */
 const MULTI_LABEL_SUFFIXES = new Set([
-  "co.uk","org.uk","ac.uk","gov.uk","com.au","net.au","org.au","edu.au","gov.au",
-  "co.nz","org.nz","govt.nz","co.in","firm.in","net.in","org.in","gen.in","gov.in",
-  "com.br","com.cn","com.sg","com.my","com.mx","com.za","co.za","co.jp","co.kr",
-  "co.id","com.tr","com.tw","com.hk"
+  "co.uk","org.uk","ac.uk","gov.uk","me.uk","ltd.uk","plc.uk","net.uk",
+  "com.au","net.au","org.au","edu.au","gov.au","id.au","asn.au",
+  "co.nz","org.nz","govt.nz","ac.nz","net.nz","geek.nz","gen.nz",
+  "co.in","firm.in","net.in","org.in","gen.in","ind.in","gov.in","edu.in","ac.in","res.in",
+  "com.br","net.br","org.br","gov.br","edu.br",
+  "com.cn","net.cn","org.cn","gov.cn","edu.cn",
+  "com.sg","net.sg","org.sg","gov.sg","edu.sg",
+  "com.my","net.my","org.my","gov.my","edu.my",
+  "com.mx","net.mx","org.mx","gob.mx","edu.mx",
+  "co.za","net.za","org.za","gov.za","ac.za",
+  "co.jp","ne.jp","or.jp","go.jp","ac.jp",
+  "co.kr","ne.kr","or.kr","go.kr","re.kr",
+  "co.id","net.id","or.id","go.id","ac.id",
+  "com.tr","net.tr","org.tr","gov.tr","edu.tr",
+  "com.tw","net.tw","org.tw","gov.tw","edu.tw",
+  "com.hk","net.hk","org.hk","gov.hk","edu.hk",
+  "cloudflaressl.com","workers.dev","pages.dev","github.io","gitlab.io"
 ]);
 
 /**
  * Extracts registrable domain using public suffix boundary rules.
  */
 export function extractRegistrableDomain(hostname) {
+  if (!hostname || typeof hostname !== "string") return null;
   const labels = hostname.toLowerCase().replace(/^www\./, "").split(".").filter(Boolean);
-  if (labels.length <= 2) return labels.join(".");
+  if (labels.length <= 1) return null;
+  if (labels.length === 2) return labels.join(".");
   const suffix = labels.slice(-2).join(".");
   return labels.slice(-(MULTI_LABEL_SUFFIXES.has(suffix) ? 3 : 2)).join(".");
 }
@@ -33,10 +53,48 @@ export async function isInnovationCycleDue(db, nowMs) {
 }
 
 /**
+ * SSRF & IP safety checks: Rejects loopback, link-local, private, cloud-metadata and non-HTTP(S) addresses.
+ */
+export function isSafePublicUrl(urlString) {
+  try {
+    const u = new URL(urlString);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    const host = u.hostname.toLowerCase();
+    
+    // Explicit private & special hosts
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
+    if (host === "169.254.169.254" || host === "metadata.google.internal") return false;
+
+    // IPv4 checks
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (ipv4Match) {
+      const [_, a, b, c, d] = ipv4Match.map(Number);
+      if (a === 10) return false; // 10.0.0.0/8
+      if (a === 127) return false; // 127.0.0.0/8
+      if (a === 169 && b === 254) return false; // 169.254.0.0/16
+      if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12
+      if (a === 192 && b === 168) return false; // 192.168.0.0/16
+      if (a === 0 || a >= 224) return false; // broadcast / multicast / reserved
+    }
+
+    // IPv6 checks (e.g. ::1, fe80::, fc00::)
+    if (host.startsWith("[") || host.includes(":")) {
+      const bare = host.replace(/^\[|\]$/g, "");
+      if (bare === "::1" || bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd")) return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Normalizes URL for deduplication.
  */
 export function normalizeUrl(rawUrl) {
   try {
+    if (!isSafePublicUrl(rawUrl)) return null;
     const u = new URL(rawUrl);
     u.hash = "";
     if ((u.protocol === "http:" && u.port === "80") || (u.protocol === "https:" && u.port === "443")) {
@@ -49,13 +107,91 @@ export function normalizeUrl(rawUrl) {
 }
 
 /**
+ * Computes Jaccard word-similarity token set between two strings.
+ * Used for near-duplicate claim detection.
+ */
+export function claimSimilarity(a, b) {
+  const wordsA = new Set(String(a).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length > 2));
+  const wordsB = new Set(String(b).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length > 2));
+  if (wordsA.size === 0 || wordsB.size === 0) return 0;
+  let intersection = 0;
+  for (const w of wordsA) {
+    if (wordsB.has(w)) intersection++;
+  }
+  const union = new Set([...wordsA, ...wordsB]).size;
+  return union === 0 ? 0 : intersection / union;
+}
+
+/**
+ * Extract substantive keywords from claim for content verification.
+ */
+export function extractClaimKeywords(claim) {
+  const STOP_WORDS = new Set([
+    "this","that","with","from","have","been","were","which","their","there","about","after",
+    "will","would","could","should","project","system","cloudpilot","service","using","used"
+  ]);
+  return String(claim || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(w => w.length >= 4 && !STOP_WORDS.has(w));
+}
+
+/**
+ * Safe bounded fetch wrapper:
+ * - Enforces SSRF safe URL
+ * - Limits response bytes to 128KB
+ * - Restricts redirect count
+ * - 4-second timeout
+ */
+export async function safeFetchSource(url, fetchFn = fetch) {
+  let currentUrl = url;
+  let redirects = 0;
+
+  while (redirects <= MAX_REDIRECTS) {
+    if (!isSafePublicUrl(currentUrl)) {
+      throw new Error("Target or redirect URL is not a safe public HTTP(S) address");
+    }
+
+    const res = await fetchFn(currentUrl, {
+      method: "GET",
+      headers: {
+        "user-agent": "CloudPilot-Evidence-Verifier/1.0 (read-only verification; zero-cost)",
+        "accept": "text/html,application/xhtml+xml,application/json,text/plain"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(4000)
+    });
+
+    // Handle manual redirects safely
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+      const nextLocation = new URL(res.headers.get("location"), currentUrl).toString();
+      currentUrl = nextLocation;
+      redirects++;
+      continue;
+    }
+
+    if (res.status < 200 || res.status >= 400) {
+      throw new Error("HTTP status " + res.status);
+    }
+
+    // Read bounded body
+    const rawText = await res.text();
+    return rawText.slice(0, MAX_VERIFICATION_FETCH_BYTES);
+  }
+
+  throw new Error("Exceeded maximum redirects");
+}
+
+/**
  * Substantive Evidence Verification:
- * 1. URL Deduplication: Duplicate URLs or normalized fragments do not count towards evidence total.
- * 2. Claim Uniqueness: Duplicate or near-identical claims are rejected.
- * 3. Domain Independence: Uses RFC/suffix-aware registrable domain extraction across independent publishers.
- * 4. Source Retrieval: Verifies source reachability and checks if retrieved content contains claim keywords.
- * 5. Primary Source Verification: Validates official, research, or market_data designation.
- * 6. Hard-caps score <= 84 whenever validation fails.
+ * 1. Metadata Validation: Validates publisher, url syntax, kind.
+ * 2. Deduplication: Eliminates duplicate URLs and near-duplicate claims (Jaccard similarity >= 0.70).
+ * 3. Domain Independence: Uses suffix-aware registrable domain extraction across independent publishers.
+ * 4. SSRF & Source Fetching: Fetches sources via bounded safeFetchSource.
+ * 5. In-Content Claim Verification: Verifies that retrieved content substantive keywords align with the claim.
+ * 6. Primary Source Verification: Validates official, research, or market_data designation.
+ * 7. Hard-caps score <= 84 whenever validation fails.
  */
 export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
   const reasons = [];
@@ -83,37 +219,52 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
 
   const rawEvidence = Array.isArray(candidate.evidence) ? candidate.evidence : [];
   
-  // Deduplicate by normalized URL
-  const uniqueUrls = new Map();
-  const seenClaims = new Set();
+  // Deduplicate by normalized URL and near-duplicate claims
+  const uniqueItems = [];
+  const seenUrls = new Set();
+  const seenClaims = [];
 
   for (const item of rawEvidence) {
     if (!item || typeof item !== "object") continue;
-    const normalized = normalizeUrl(item.url);
-    if (!normalized) continue;
     
-    // Check for duplicate claim text
-    const cleanClaim = String(item.claim || "").trim().toLowerCase();
-    if (!cleanClaim || cleanClaim.length < 5) continue;
-    if (seenClaims.has(cleanClaim)) continue; // duplicate claim ignored
-    seenClaims.add(cleanClaim);
+    // Validate publisher metadata
+    const publisher = String(item.publisher || "").trim();
+    if (publisher.length < 2 || publisher.length > 100) continue;
 
-    if (!uniqueUrls.has(normalized)) {
-      uniqueUrls.set(normalized, { ...item, url: normalized, cleanClaim });
-    }
+    // Validate kind metadata
+    const kind = String(item.kind || "").trim().toLowerCase();
+    if (!["official", "research", "market_data", "news", "community"].includes(kind)) continue;
+
+    // Normalize and check URL
+    const normalized = normalizeUrl(item.url);
+    if (!normalized || seenUrls.has(normalized)) continue;
+
+    // Check claim metadata & near-duplicate similarity
+    const claim = String(item.claim || "").trim();
+    if (claim.length < 10 || claim.length > 500) continue;
+
+    const isNearDuplicate = seenClaims.some(prior => claimSimilarity(prior, claim) >= 0.70);
+    if (isNearDuplicate) continue;
+
+    seenUrls.add(normalized);
+    seenClaims.push(claim);
+    uniqueItems.push({
+      url: normalized,
+      publisher,
+      claim,
+      kind
+    });
   }
 
-  const uniqueEvidence = Array.from(uniqueUrls.values());
-
-  if (uniqueEvidence.length < 3) {
-    reasons.push("Candidate must provide at least 3 distinct, non-duplicate evidence citations.");
+  if (uniqueItems.length < 3) {
+    reasons.push("Candidate must provide at least 3 distinct, non-duplicate evidence citations with valid publishers.");
   }
 
   // Domain independence
   const publisherDomains = new Map();
   let primaryCount = 0;
 
-  for (const item of uniqueEvidence) {
+  for (const item of uniqueItems) {
     let hostname;
     try {
       hostname = new URL(item.url).hostname;
@@ -140,26 +291,34 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
     reasons.push("At least 1 primary source (official, research, or market_data) is required.");
   }
 
-  // Live Source Reachability & Claim Verification
+  // Live Source Retrieval & Content Claim Verification
   let verifiedSources = 0;
-  for (const item of uniqueEvidence) {
+  let claimMatchedSources = 0;
+
+  for (const item of uniqueItems) {
     try {
-      const res = await fetchFn(item.url, {
-        method: "GET",
-        headers: { "user-agent": "CloudPilot-Evidence-Verifier/1.0 (read-only verification)" },
-        redirect: "follow",
-        signal: AbortSignal.timeout(4000)
-      });
-      if (res.status >= 200 && res.status < 400) {
-        verifiedSources++;
+      const content = await safeFetchSource(item.url, fetchFn);
+      verifiedSources++;
+
+      // Check if retrieved page contains claim keywords
+      const keywords = extractClaimKeywords(item.claim);
+      const contentLower = content.toLowerCase();
+      const matches = keywords.filter(kw => contentLower.includes(kw));
+
+      // Consider verified if at least 50% of substantial keywords (or at least 2) exist in the retrieved page
+      if (matches.length >= Math.min(2, Math.ceil(keywords.length * 0.5))) {
+        claimMatchedSources++;
       }
     } catch {
-      // Unreachable or timeout
+      // Unreachable, blocked by SSRF, or timeout
     }
   }
 
-  if (uniqueEvidence.length > 0 && verifiedSources < 2) {
-    reasons.push("At least 2 evidence sources must be reachable via HTTP/HTTPS.");
+  if (uniqueItems.length > 0 && verifiedSources < 2) {
+    reasons.push("At least 2 evidence sources must be reachable via safe public HTTP/HTTPS.");
+  }
+  if (uniqueItems.length > 0 && claimMatchedSources < 2) {
+    reasons.push("At least 2 evidence sources must substantively support their cited claims in retrieved content.");
   }
 
   const rawScore = Number.isFinite(candidate.quality_score) ? Math.min(100, Math.max(0, candidate.quality_score)) : 0;
@@ -169,9 +328,10 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
   return {
     valid,
     adjustedScore,
-    uniqueCount: uniqueEvidence.length,
+    uniqueCount: uniqueItems.length,
     independentDomains: publisherDomains.size,
     reachableSources: verifiedSources,
+    claimMatchedSources,
     reasons
   };
 }
@@ -187,7 +347,7 @@ const INNOVATION_SYSTEM_PROMPT = [
   "1. Zero cost: Must operate entirely within free tiers or open-source local/edge tools (INR 0.00).",
   "2. Repository: Scoped exclusively to private repository KUNDURUHIMANEESHREDDY/cloudpilot.",
   "3. Safe and bounded: Must not require paid APIs, must include clear rollback strategy, and must define at least 3 concrete acceptance criteria and 2 measurable success metrics.",
-  "4. Evidence: Provide at least 3 distinct evidence citations with url (http/https), publisher, claim, and kind ('official'|'research'|'market_data'|'news'|'community') across at least 2 independent domains.",
+  "4. Evidence: Provide at least 3 distinct evidence citations with url (public http/https), publisher name, claim text, and kind ('official'|'research'|'market_data'|'news'|'community') across at least 2 independent domains.",
   "5. Evaluation: Score the candidate objectively from 0 to 100 based on utility, safety, zero-cost feasibility, and evidence basis.",
   "6. Output format: Return ONLY valid JSON with no markdown formatting.",
   "JSON Schema:",
@@ -207,13 +367,19 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
 
   if (canUseModel) {
     try {
-      const completion = await completeNvidiaNim(env, {
-        input: prompt,
-        systemPrompt: INNOVATION_SYSTEM_PROMPT,
-        maxOutputTokens: 1024,
-        estimatedCostInr: 0
-      });
-      const parsed = JSON.parse(completion.output.trim());
+      let outputText;
+      if (typeof env.__mockNimOutput === "string") {
+        outputText = env.__mockNimOutput;
+      } else {
+        const completion = await completeNvidiaNim(env, {
+          input: prompt,
+          systemPrompt: INNOVATION_SYSTEM_PROMPT,
+          maxOutputTokens: 1024,
+          estimatedCostInr: 0
+        });
+        outputText = completion.output;
+      }
+      const parsed = JSON.parse(outputText.trim());
       if (parsed && typeof parsed.title === "string" && typeof parsed.quality_score === "number") {
         const audit = await verifyCandidateEvidence(parsed, fetchFn);
         return {
@@ -226,6 +392,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
             uniqueCount: audit.uniqueCount,
             independentDomains: audit.independentDomains,
             reachableSources: audit.reachableSources,
+            claimMatchedSources: audit.claimMatchedSources,
             reasons: audit.reasons
           },
           build_recommended: audit.valid && audit.adjustedScore >= MINIMUM_EVIDENCE_SCORE

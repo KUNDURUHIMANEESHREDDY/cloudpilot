@@ -10,7 +10,10 @@ import {
   runInnovationCycle,
   verifyCandidateEvidence,
   extractRegistrableDomain,
-  normalizeUrl
+  normalizeUrl,
+  isSafePublicUrl,
+  claimSimilarity,
+  extractClaimKeywords
 } from "../src/innovation-pipeline.mjs";
 import { handleWhatsAppVerification, handleWhatsAppWebhook } from "../src/whatsapp-handler.mjs";
 
@@ -87,15 +90,32 @@ test("domain extractor: correctly extracts multi-label ccTLD registrable domains
   assert.equal(extractRegistrableDomain("docs.developer.gov.in"), "developer.gov.in");
   assert.equal(extractRegistrableDomain("www.cloudflare.com"), "cloudflare.com");
   assert.equal(extractRegistrableDomain("sub.deepmind.google"), "deepmind.google");
+  assert.equal(extractRegistrableDomain("worker.himaneesh.workers.dev"), "himaneesh.workers.dev");
+  assert.equal(extractRegistrableDomain("invalid"), null);
 });
 
-test("url normalizer: strips fragments, trailing slashes, and default ports", () => {
+test("url normalizer & SSRF protection: strictly rejects loopback, link-local and internal hosts", () => {
+  assert.equal(isSafePublicUrl("http://localhost:8080/admin"), false);
+  assert.equal(isSafePublicUrl("http://127.0.0.1/secrets"), false);
+  assert.equal(isSafePublicUrl("http://169.254.169.254/latest/meta-data"), false);
+  assert.equal(isSafePublicUrl("http://10.0.0.1/private"), false);
+  assert.equal(isSafePublicUrl("http://192.168.1.1/router"), false);
+  assert.equal(isSafePublicUrl("http://172.16.0.5/internal"), false);
+  assert.equal(isSafePublicUrl("https://cloudflare.com/docs"), true);
   assert.equal(normalizeUrl("https://example.com:443/docs/#section"), "https://example.com/docs");
-  assert.equal(normalizeUrl("http://example.com:80/path/"), "http://example.com/path");
-  assert.equal(normalizeUrl("not-a-valid-url"), null);
+  assert.equal(normalizeUrl("http://127.0.0.1:80/path/"), null);
 });
 
-test("evidence validator: rejects duplicate URLs and identical claims even if array length >= 3", async () => {
+test("near-duplicate claim detection: identifies semantic overlap using Jaccard similarity", () => {
+  const claim1 = "Cloudflare Workers support zero-cost edge execution with deterministic isolation";
+  const claim2 = "Cloudflare Workers offer zero-cost edge execution with deterministic isolation guarantees";
+  const claim3 = "Postgres connection pooling reduces database memory overhead";
+  
+  assert.ok(claimSimilarity(claim1, claim2) >= 0.70, "Near identical claims should have similarity >= 0.70");
+  assert.ok(claimSimilarity(claim1, claim3) < 0.20, "Different topics should have low similarity");
+});
+
+test("evidence validator: rejects duplicate URLs and near-duplicate claims", async () => {
   const candidate = {
     title: "Duplicate URLs Candidate",
     quality_score: 95,
@@ -107,9 +127,9 @@ test("evidence validator: rejects duplicate URLs and identical claims even if ar
     ],
     metrics: ["Metric 1: 99.9% uptime", "Metric 2: 0 ms delay"],
     evidence: [
-      { url: "https://example.com/path#1", publisher: "Example A", claim: "Identical claim text", kind: "official" },
-      { url: "https://example.com/path#2", publisher: "Example A", claim: "Identical claim text", kind: "official" },
-      { url: "https://example.com/path/", publisher: "Example A", claim: "Identical claim text", kind: "official" }
+      { url: "https://example.com/path#1", publisher: "Example A", claim: "Zero-cost edge execution with deterministic isolation", kind: "official" },
+      { url: "https://example.com/path#2", publisher: "Example A", claim: "Zero-cost edge execution with deterministic isolation guarantees", kind: "official" },
+      { url: "https://example.com/path/", publisher: "Example A", claim: "Zero-cost edge execution with deterministic isolation", kind: "official" }
     ]
   };
 
@@ -119,7 +139,34 @@ test("evidence validator: rejects duplicate URLs and identical claims even if ar
   assert.ok(audit.adjustedScore <= 84);
 });
 
-test("evidence validator: rejects candidate when evidence sources are unreachable", async () => {
+test("evidence validator: rejects candidate when evidence claims do not match retrieved content", async () => {
+  const candidate = {
+    title: "Unmatched Content Claims Project",
+    quality_score: 95,
+    cost_estimate_inr: 0,
+    acceptance_criteria: [
+      "Criterion 1: Concrete measurable behavior specification",
+      "Criterion 2: Zero-cost sandbox execution with no leaks",
+      "Criterion 3: Verified cleanup and rollback on failure"
+    ],
+    metrics: ["Metric 1: 99.9% uptime", "Metric 2: 0 ms delay"],
+    evidence: [
+      { url: "https://cloudflare.com/docs", publisher: "Cloudflare", claim: "Quantum teleportation cryptographic entanglement", kind: "official" },
+      { url: "https://developer.nvidia.com/nim", publisher: "NVIDIA", claim: "Submarine geothermal propulsion energy", kind: "research" },
+      { url: "https://github.com/blog", publisher: "GitHub", claim: "Interstellar atmospheric plasma generation", kind: "market_data" }
+    ]
+  };
+
+  // Mock server returning ordinary web content that does not mention these fake claims
+  const mockFetch = async () => new Response("Cloudflare edge computing and serverless worker documentation.", { status: 200 });
+
+  const audit = await verifyCandidateEvidence(candidate, mockFetch);
+  assert.equal(audit.valid, false);
+  assert.equal(audit.claimMatchedSources, 0);
+  assert.ok(audit.reasons.some(r => r.includes("substantively support their cited claims in retrieved content")));
+});
+
+test("evidence validator: rejects candidate when evidence sources are unreachable or return HTTP errors", async () => {
   const candidate = {
     title: "Unreachable Sources Project",
     quality_score: 95,
@@ -131,9 +178,9 @@ test("evidence validator: rejects candidate when evidence sources are unreachabl
     ],
     metrics: ["Metric 1: 99.9% uptime", "Metric 2: 0 ms delay"],
     evidence: [
-      { url: "https://dead-server.invalid/one", publisher: "Pub One", claim: "Unique claim 1", kind: "official" },
-      { url: "https://offline-host.invalid/two", publisher: "Pub Two", claim: "Unique claim 2", kind: "research" },
-      { url: "https://unreachable.invalid/three", publisher: "Pub Three", claim: "Unique claim 3", kind: "market_data" }
+      { url: "https://dead-server.example.org/one", publisher: "Pub One", claim: "Unique claim 1 with sufficient length", kind: "official" },
+      { url: "https://offline-host.example.com/two", publisher: "Pub Two", claim: "Unique claim 2 with sufficient length", kind: "research" },
+      { url: "https://unreachable.example.net/three", publisher: "Pub Three", claim: "Unique claim 3 with sufficient length", kind: "market_data" }
     ]
   };
 
@@ -147,7 +194,7 @@ test("evidence validator: rejects candidate when evidence sources are unreachabl
   assert.ok(audit.reasons.some(r => r.includes("must be reachable")));
 });
 
-test("evidence validator: accepts fully evidenced, multi-domain, reachable candidate", async () => {
+test("evidence validator: accepts fully evidenced, multi-domain, retrieved and claim-verified candidate", async () => {
   const candidate = {
     title: "Legitimate Verified Project",
     quality_score: 94,
@@ -162,14 +209,16 @@ test("evidence validator: accepts fully evidenced, multi-domain, reachable candi
       "Metric 2: INR 0.00 incurred per 10,000 requests"
     ],
     evidence: [
-      { url: "https://cloudflare.com/workers", publisher: "Cloudflare", claim: "Zero-cost edge workers", kind: "official" },
-      { url: "https://developer.nvidia.com/nim", publisher: "NVIDIA", claim: "Free NIM developer tier", kind: "research" },
-      { url: "https://github.com/blog", publisher: "GitHub", claim: "Automated verification workflows", kind: "news" }
+      { url: "https://cloudflare.com/workers", publisher: "Cloudflare", claim: "Workers edge runtime computing platform", kind: "official" },
+      { url: "https://developer.nvidia.com/nim", publisher: "NVIDIA", claim: "NVIDIA inference microservices container platform", kind: "research" },
+      { url: "https://github.blog/news", publisher: "GitHub", claim: "Automated verification workflows with security gates", kind: "news" }
     ]
   };
 
   const mockSuccessfulFetch = async (url) => {
-    return new Response("OK body containing evidence keywords", { status: 200 });
+    if (url.includes("cloudflare")) return new Response("Cloudflare Workers edge runtime computing platform for distributed apps", { status: 200 });
+    if (url.includes("nvidia")) return new Response("NVIDIA inference microservices container platform for high-throughput AI", { status: 200 });
+    return new Response("GitHub Actions automated verification workflows with security gates and compliance", { status: 200 });
   };
 
   const audit = await verifyCandidateEvidence(candidate, mockSuccessfulFetch);
@@ -177,13 +226,14 @@ test("evidence validator: accepts fully evidenced, multi-domain, reachable candi
   assert.equal(audit.adjustedScore, 94);
   assert.equal(audit.independentDomains, 3);
   assert.equal(audit.reachableSources, 3);
+  assert.equal(audit.claimMatchedSources, 3);
   assert.equal(audit.reasons.length, 0);
 });
 
-test("end-to-end innovation pipeline: model-evaluated candidate with verified evidence reaches approval-gated task creation", async () => {
+test("actual end-to-end innovation pipeline: runInnovationCycle processes candidate through verification and creates approval-gated task", async () => {
   const { DB, sqlite, close } = createTestD1();
   try {
-    const verifiedCandidate = {
+    const mockModelCandidate = {
       title: "Edge Cryptographic Audit Ledger",
       problem_statement: "Need autonomous zero-cost verification of cron runs.",
       solution: "Persist SHA-256 chain of state digests into local D1.",
@@ -196,48 +246,50 @@ test("end-to-end innovation pipeline: model-evaluated candidate with verified ev
       ],
       metrics: ["100% digest verification success", "INR 0.00 operational cost"],
       evidence: [
-        { url: "https://developers.cloudflare.com/d1", publisher: "Cloudflare", claim: "D1 edge transactions", kind: "official" },
-        { url: "https://csrc.nist.gov/publications/detail/fips/180/4/final", publisher: "NIST", claim: "Secure Hash Standard SHA-256", kind: "research" },
-        { url: "https://github.blog/engineering", publisher: "GitHub", claim: "Cryptographic commit attestation", kind: "news" }
+        { url: "https://developers.cloudflare.com/d1", publisher: "Cloudflare", claim: "Cloudflare D1 edge database transactions", kind: "official" },
+        { url: "https://csrc.nist.gov/publications/fips-180", publisher: "NIST", claim: "Secure hash standard specification algorithms", kind: "research" },
+        { url: "https://github.blog/engineering", publisher: "GitHub", claim: "Cryptographic commit attestation signatures", kind: "news" }
       ],
       cost_estimate_inr: 0,
       build_recommended: true
     };
 
-    const mockFetch = async () => new Response("OK", { status: 200 });
+    const mockFetch = async (url) => {
+      if (url.includes("cloudflare")) return new Response("Cloudflare D1 edge database transactions and read replicas", { status: 200 });
+      if (url.includes("nist")) return new Response("Secure hash standard specification algorithms including SHA-256", { status: 200 });
+      return new Response("Cryptographic commit attestation signatures in Git and GitHub workflows", { status: 200 });
+    };
 
     const env = {
       DB,
       TELEGRAM_OWNER_ID: "8593447241",
-      CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED: "false" // We bypass completeNvidiaNim in test and verify candidate directly
+      CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED: "true",
+      NVIDIA_NIM_PLANNING_ENABLED: "true",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_API_KEY: "nvapi-test-key",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+      // Inject deterministic model output for complete end-to-end pipeline execution
+      __mockNimOutput: JSON.stringify(mockModelCandidate)
     };
 
     const nowIso = new Date().toISOString();
     
-    // Validate candidate through substantive evidence verification
-    const audit = await verifyCandidateEvidence(verifiedCandidate, mockFetch);
-    assert.equal(audit.valid, true);
-    assert.equal(audit.adjustedScore, 93);
+    // Execute actual runInnovationCycle with our mock fetch
+    const { candidate, createdTaskId } = await runInnovationCycle(env, nowIso, mockFetch);
 
-    // Simulate verified candidate persistence and task creation
-    const taskId = "innov-task-test-e2e";
-    const memoryKey = "innovation:candidate:" + nowIso.slice(0, 10);
-    const taskDesc = "[Autonomous Innovation Score " + audit.adjustedScore + "/100] " + verifiedCandidate.title + ": " + verifiedCandidate.solution;
-
-    await DB.batch([
-      DB.prepare("INSERT OR IGNORE INTO tasks (id, source, source_event_id, owner_id, description, status, created_at, updated_at) VALUES (?, 'telegram', ?, ?, ?, 'awaiting_provider', ?, ?)")
-        .bind(taskId, memoryKey, "8593447241", taskDesc, nowIso, nowIso),
-      DB.prepare("INSERT OR IGNORE INTO task_events (task_id, event_type, detail, created_at) VALUES (?, 'task.innovation_proposed', ?, ?)")
-        .bind(taskId, JSON.stringify({ score: audit.adjustedScore, criteria: verifiedCandidate.acceptance_criteria }), nowIso)
-    ]);
+    // Verify candidate was substantive-evidence checked
+    assert.ok(candidate);
+    assert.equal(candidate.cost_estimate_inr, 0);
 
     // Verify task state in database: strictly awaiting_provider (never automatically executing)
-    const taskRow = sqlite.prepare("SELECT id, status, description FROM tasks WHERE id=?").get(taskId);
+    assert.ok(createdTaskId, "Task should be created for verified score >= 90");
+    const taskRow = sqlite.prepare("SELECT id, status, description FROM tasks WHERE id=?").get(createdTaskId);
     assert.ok(taskRow);
     assert.equal(taskRow.status, "awaiting_provider");
     assert.ok(taskRow.description.includes("Score 93/100"));
 
-    const eventRow = sqlite.prepare("SELECT event_type, detail FROM task_events WHERE task_id=?").get(taskId);
+    const eventRow = sqlite.prepare("SELECT event_type, detail FROM task_events WHERE task_id=?").get(createdTaskId);
     assert.equal(eventRow.event_type, "task.innovation_proposed");
     assert.ok(eventRow.detail.includes('"score":93'));
   } finally {
