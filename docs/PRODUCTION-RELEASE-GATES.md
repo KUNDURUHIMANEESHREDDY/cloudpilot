@@ -80,7 +80,7 @@ Any failed gate stops the workflow. No production deployment is run by push, PR 
 
 The first credentialed staging deployment completed its build, workforce, security and regression gates, applied migrations `0001` through `0008`, and deployed the isolated staging Worker. Evidence: [GitHub Actions run #42638806867](https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/actions/runs/42638806867), attempt 2.
 
-- Staging D1: `cloudpilot-staging` (`2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`).
+- Staging D1: `cloudpilot-staging` (`e7292f55-c90e-4d34-8b77-c97c3e5ec15a`).
 - Staging Worker: `cloudpilot-edge-staging`, version `19112bf2-8b25-4655-a5b8-83421abbeb17`.
 - `/health` passed; `/ready` returned HTTP 503 because the prior transitional bridge required external pipeline dependencies.
 - No production resource was changed.
@@ -98,7 +98,7 @@ The manual **CloudPilot Staging Deploy** workflow [#42662283098](https://github.
 Observed evidence:
 - Staging D1 migration history contains `0001_initial.sql` through `0010_orchestrator_step_runs.sql`; migrations 0009 and 0010 are present.
 - The staging Worker deployment reached 100% on version `c1a4925a-cbdf-4cad-b717-41e958892af3` (deployment `41989f27-6c13-4bb7-accb-918f0c958a7e`, 2026-11-09 17:28:27 UTC).
-- Deployed bindings identify `CLOUDPILOT_ENV=staging`, `CLOUDPILOT_PLANNER_MODE=d1-native`, staging D1 `2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`, and queue `cloudpilot-events-staging`. Dedicated Telegram secret bindings are present; their values were not read.
+- Deployed bindings identify `CLOUDPILOT_ENV=staging`, `CLOUDPILOT_PLANNER_MODE=d1-native`, staging D1 `e7292f55-c90e-4d34-8b77-c97c3e5ec15a`, and queue `cloudpilot-events-staging`. Dedicated Telegram secret bindings are present; their values were not read.
 - The workflow reported `/health` HTTP 200 and `/ready` HTTP 200 with `ready=true`, `planner=d1-native`, and `inference=disabled`.
 - The dedicated staging Telegram webhook was registered and verified.
 - The live acceptance step reported `STAGING_ACCEPTANCE_OK`: task creation, owner approval, rejection, duplicate-delivery recovery, D1 persistence and the execution lock were verified. Synthetic acceptance messages were delivered to the staging Telegram chat; no inference or production resource was used.

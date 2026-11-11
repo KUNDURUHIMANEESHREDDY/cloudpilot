@@ -3,7 +3,7 @@
 ## Safety boundary
 
 - Staging Worker: `cloudpilot-edge-staging`.
-- Staging D1: `cloudpilot-staging`, ID `2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`.
+- Staging D1: `cloudpilot-staging`, ID `e7292f55-c90e-4d34-8b77-c97c3e5ec15a`.
 - Staging queue: `cloudpilot-events-staging`; dead-letter queue: `cloudpilot-events-dlq-staging`.
 - Staging Telegram bot only. Never register the production bot token against the staging webhook.
 - The staging workflow has no `push` trigger. It runs only when an owner manually dispatches `CloudPilot Staging Deploy` or when CloudPilot dispatches an exact owner-approved staging action.

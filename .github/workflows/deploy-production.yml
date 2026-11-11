@@ -68,7 +68,7 @@ jobs:
           )) {
             if ($config -notmatch $required) { throw "Production safety gate failed: $required" }
           }
-          if ($config -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+          if ($config -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a') {
             throw "Non-production resource found. Refusing release."
           }
 
@@ -122,7 +122,7 @@ jobs:
               $config -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
             throw "Production resource identity check failed."
           }
-          if ($config -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e') {
+          if ($config -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a') {
             throw "Staging resource found in production config. Refusing deployment."
           }
 

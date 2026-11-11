@@ -6,7 +6,7 @@ const botToken = required("TELEGRAM_BOT_TOKEN");
 const webhookSecret = required("TELEGRAM_WEBHOOK_SECRET");
 const accountId = required("CLOUDFLARE_ACCOUNT_ID");
 const apiToken = required("CLOUDFLARE_API_TOKEN");
-const databaseId = "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e";
+const databaseId = "e7292f55-c90e-4d34-8b77-c97c3e5ec15a";
 const ownerId = Number(required("TELEGRAM_OWNER_ID"));
 assert.ok(Number.isSafeInteger(ownerId) && ownerId > 0, "TELEGRAM_OWNER_ID must be a positive Telegram numeric ID");
 

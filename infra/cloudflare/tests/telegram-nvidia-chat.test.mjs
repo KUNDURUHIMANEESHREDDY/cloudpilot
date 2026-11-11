@@ -187,3 +187,51 @@ test("unknown slash commands remain control-plane messages, not model prompts", 
 
   assert.match(reply, /not connected to the Cloudflare Telegram runtime yet/);
 });
+
+test("saved owner memory is injected into chat prompt context", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return streamedNimResponse("I recall your project memory", 15, 6);
+  };
+  const db = fakeDb();
+  const originalPrepare = db.prepare;
+  db.prepare = (sql) => {
+    const stmt = originalPrepare(sql);
+    if (sql.includes("SELECT memory_key,memory_value FROM agent_memory")) {
+      return {
+        bind() {
+          return {
+            async all() {
+              return { results: [{ memory_key: "project", memory_value: "CloudPilot autonomous assistant" }] };
+            }
+          };
+        }
+      };
+    }
+    return stmt;
+  };
+  try {
+    const reply = await makeReply({
+      update_id: 301,
+      message: { text: "What is my project?", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
+    }, {
+      TELEGRAM_OWNER_ID: "12345",
+      NVIDIA_NIM_EXECUTION_ENABLED: "true",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_API_KEY: "test-key",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+      DB: db
+    });
+    assert.equal(reply, "I recall your project memory");
+    const prompt = requestBody.messages.at(-1).content;
+    assert.match(prompt, /\[Saved owner memory\]/);
+    assert.match(prompt, /project: CloudPilot autonomous assistant/);
+    assert.match(prompt, /What is my project\?/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

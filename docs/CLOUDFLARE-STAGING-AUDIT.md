@@ -26,7 +26,7 @@ The Cloudflare account plan remains unverified because the connected API identit
 | Staging DLQ | `cloudpilot-events-dlq-staging`, zero producers and zero consumers | Not connected to a staging Worker |
 
 Repository staging bindings were checked against the live account:
-- D1 ID matches `cloudpilot-staging`: `2d9e4f2f-2f3c-4f50-93d1-eed89890f80e`.
+- D1 ID matches `cloudpilot-staging`: `e7292f55-c90e-4d34-8b77-c97c3e5ec15a`.
 - Primary queue name matches `cloudpilot-events-staging`.
 - DLQ name matches `cloudpilot-events-dlq-staging`.
 - Staging config deliberately has no AI binding.

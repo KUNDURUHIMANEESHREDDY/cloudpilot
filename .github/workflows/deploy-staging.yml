@@ -125,8 +125,8 @@ jobs:
           foreach ($required in @(
             'name\s*=\s*"cloudpilot-edge-staging"',
             'database_name\s*=\s*"cloudpilot-staging"',
-            'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"',
-            'CLOUDPILOT_D1_DATABASE_ID\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"',
+            'database_id\s*=\s*"e7292f55-c90e-4d34-8b77-c97c3e5ec15a"',
+            'CLOUDPILOT_D1_DATABASE_ID\s*=\s*"e7292f55-c90e-4d34-8b77-c97c3e5ec15a"',
             'queue\s*=\s*"cloudpilot-events-staging"',
             'CLOUDPILOT_PLANNER_MODE\s*=\s*"d1-native"',
             'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"',
@@ -150,7 +150,7 @@ jobs:
           if ($taskId -notmatch '^tg-[A-Za-z0-9_-]{1,80}$' -or $stepId -notmatch '^step-[1-8]$' -or
               $approvalId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$' -or
               $actionHash -notmatch '^[0-9a-fA-F]{64}$' -or
-              $databaseId -ne "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e") {
+              $databaseId -ne "e7292f55-c90e-4d34-8b77-c97c3e5ec15a") {
             throw "Approved staging dispatch metadata failed validation."
           }
           $sql = "SELECT id,task_id,step_id,owner_id,status,action_hash,action_json,expires_at,consumed_at FROM orchestrator_step_approvals WHERE id = ?"

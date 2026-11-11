@@ -9,7 +9,7 @@ const env = {
   GITHUB_APP_INSTALLATION_ID: "98765",
   GITHUB_APP_PRIVATE_KEY: githubPrivateKey.export({ type: "pkcs8", format: "pem" }),
   CLOUDPILOT_GITHUB_REPOSITORY: "KUNDURUHIMANEESHREDDY/cloudpilot",
-  CLOUDPILOT_D1_DATABASE_ID: "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e",
+  CLOUDPILOT_D1_DATABASE_ID: "e7292f55-c90e-4d34-8b77-c97c3e5ec15a",
   TELEGRAM_BOT_TOKEN: "test-telegram-token",
   TELEGRAM_OWNER_ID: "8593447241",
 };
@@ -145,7 +145,7 @@ test("staging adapter dispatches only the approved staging workflow to main", as
     const body = JSON.parse(call.options.body);
     assert.equal(body.ref, "main");
     assert.equal(body.inputs.mode, "approved_action");
-    assert.equal(body.inputs.approval_database_id, "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
+    assert.equal(body.inputs.approval_database_id, "e7292f55-c90e-4d34-8b77-c97c3e5ec15a");
     assert.equal(body.inputs.approval_id, "approval-123");
     assert.equal(JSON.parse(result.output).dispatch, "accepted");
     assert.equal(result.status, "dispatched", "workflow dispatch acceptance is not deployment completion");

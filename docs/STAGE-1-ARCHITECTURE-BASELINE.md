@@ -71,7 +71,7 @@ Production planner credentials, production Telegram bot and production Worker mu
 |---|---|---|
 | Workers | Only cloudpilot-edge exists | cloudpilot-edge-staging is not deployed |
 | Production D1 | cloudpilot; ID 35047d34-b8f4-4a2a-9321-fb5b5e48e409 | Existing production database; preserve |
-| Staging D1 | cloudpilot-staging; ID 2d9e4f2f-2f3c-4f50-93d1-eed89890f80e | Separate ID is correct; no app schema |
+| Staging D1 | cloudpilot-staging; ID e7292f55-c90e-4d34-8b77-c97c3e5ec15a | Separate ID is correct; no app schema |
 | Production queue | cloudpilot-events | One producer and one consumer on cloudpilot-edge |
 | Production DLQ | cloudpilot-events-dlq | Exists; no consumer attached |
 | Staging queue | cloudpilot-events-staging | Exists; zero producers/consumers |

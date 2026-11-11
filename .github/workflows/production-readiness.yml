@@ -107,13 +107,13 @@ jobs:
               $prod -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
             throw "Production resource identity mismatch."
           }
-          if ($prod -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e' -or
+          if ($prod -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a' -or
               $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"' -or
               $prod -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"') {
             throw "Production config contains staging resources or required execution flags are not enabled."
           }
           if ($stage -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $stage -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
+              $stage -notmatch 'database_id\s*=\s*"e7292f55-c90e-4d34-8b77-c97c3e5ec15a"' -or
               $stage -match '35047d34-b8f4-4a2a-9321-fb5b5e48e409|queue\s*=\s*"cloudpilot-events"') {
             throw "Staging config is not isolated from production."
           }

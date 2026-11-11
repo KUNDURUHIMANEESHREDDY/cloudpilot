@@ -21,12 +21,12 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "name"), "cloudpilot-edge-staging");
   assert.equal(scalar(staging, "main"), "src/index.mjs");
   assert.equal(scalar(staging, "database_name"), "cloudpilot-staging");
-  assert.equal(scalar(staging, "database_id"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
+  assert.equal(scalar(staging, "database_id"), "e7292f55-c90e-4d34-8b77-c97c3e5ec15a");
   assert.equal(scalar(staging, "migrations_dir"), "migrations");
   assert.equal(scalar(staging, "MEM0_ENABLED"), "false");
   assert.equal(scalar(staging, "CLOUDPILOT_ENV"), "staging");
   assert.equal(scalar(staging, "CLOUDPILOT_PLANNER_MODE"), "d1-native");
-  assert.equal(scalar(staging, "CLOUDPILOT_D1_DATABASE_ID"), "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e");
+  assert.equal(scalar(staging, "CLOUDPILOT_D1_DATABASE_ID"), "e7292f55-c90e-4d34-8b77-c97c3e5ec15a");
   assert.equal(scalar(staging, "CLOUDPILOT_STAGING_BASE_URL"), "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev");
   assert.equal(scalar(staging, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "false");
   assert.equal(scalar(staging, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
@@ -49,7 +49,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.doesNotMatch(staging, /^\s*\[ai\]\s*$/m, "staging must not configure an inference binding");
   assert.doesNotMatch(deployWorkflow, /^  push:/m, "staging deploy must never run automatically on every main push");
   assert.doesNotMatch(deployWorkflow, /35047d34-b8f4-4a2a-9321-fb5b5e48e409/, "staging deployment must never query or write production D1");
-  assert.match(deployWorkflow, /2d9e4f2f-2f3c-4f50-93d1-eed89890f80e/);
+  assert.match(deployWorkflow, /e7292f55-c90e-4d34-8b77-c97c3e5ec15a/);
   assert.match(deployWorkflow, /evaluation_json=\?/);
   assert.match(deployWorkflow, /decision = "accepted"/);
   assert.match(deployWorkflow, /acceptance = "passed"/);
@@ -68,7 +68,7 @@ test("production Worker remains bound only to its production D1 and queues", () 
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
   assert.deepEqual(configuredQueues, ["cloudpilot-events", "cloudpilot-events"]);
   assert.match(production, /dead_letter_queue = "cloudpilot-events-dlq"/);
-  assert.doesNotMatch(production, /cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e/);
+  assert.doesNotMatch(production, /cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a/);
 });
 
 test("staging migration directory contains the complete reviewed sequence", () => {
