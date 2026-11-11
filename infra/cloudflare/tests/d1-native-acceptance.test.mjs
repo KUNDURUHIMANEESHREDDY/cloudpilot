@@ -590,7 +590,7 @@ test("evidence-backed finalizer refuses a succeeded step without accepted evalua
   } finally { close(); }
 });
 
-async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = false } = {}) {
+async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = false, approvalId = "step-approval-" + taskId, stepApprovalStatus = expiredLease ? "consumed" : "approved", stepStatus = "retry" } = {}) {
   const now = new Date().toISOString();
   const expiredAt = "2026-11-01T00:00:00.000Z";
   const step = {
@@ -628,10 +628,10 @@ async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = fals
     .run("plan-" + taskId, taskId, JSON.stringify(plan), now, now);
   sqlite.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?)")
     .run("job-" + taskId, taskId, now, now, now);
-  sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,? ,?,'retry',0,?,?,?)")
-    .run(taskId + ":step-1", taskId, step.id, step.agent, step.tool, JSON.stringify({ description: step.description, acceptance_criteria: step.acceptance_criteria, risk: step.risk, depends_on: [], tool_input: step.tool_input }), now, now);
+  sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,?,?,?,0,?,?,?)")
+    .run(taskId + ":step-1", taskId, step.id, step.agent, step.tool, stepStatus, JSON.stringify({ description: step.description, acceptance_criteria: step.acceptance_criteria, risk: step.risk, depends_on: [], tool_input: step.tool_input }), now, now);
   sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,? ,?,?, ?,?,?)")
-    .run("step-approval-" + taskId, taskId, step.id, OWNER, expiredLease ? "consumed" : "approved", actionHash, actionJson, now, "2099-01-01T00:00:00.000Z");
+    .run(approvalId, taskId, step.id, OWNER, stepApprovalStatus, actionHash, actionJson, now, "2099-01-01T00:00:00.000Z");
   sqlite.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,1,?,?)")
     .run(OWNER, OWNER, now);
   if (expiredLease) {
@@ -640,7 +640,7 @@ async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = fals
     sqlite.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token='expired-step-lease',lease_until=? WHERE task_id=?")
       .run(expiredAt, taskId);
   }
-  return { step, actionHash };
+  return { step, actionHash, approvalId };
 }
 
 function controlledInferenceEnv(DB) {
@@ -656,6 +656,48 @@ function controlledInferenceEnv(DB) {
     CLOUDPILOT_GITHUB_TOKEN: "controlled-test-github-token",
   };
 }
+
+test("rejected high-risk step remains terminal across duplicate scheduler invocations", async () => {
+  const { DB, sqlite, close } = createD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const taskId = "tg-rejected-step-no-resume";
+    const approvalId = "85555555-5555-4555-8555-555555555555";
+    const { actionHash } = await seedApprovedDispatchFixture(sqlite, taskId, { approvalId, stepApprovalStatus: "pending", stepStatus: "needs_review" });
+    const sent = [];
+    const rejected = await processTelegram(
+      DB,
+      "/reject-step " + approvalId + " " + actionHash.slice(0, 16) + " owner-rejected-high-risk-action",
+      850,
+      telegramOk(sent),
+    );
+    assert.equal(rejected.acknowledged(), true);
+    assert.match(sent.at(-1).text, /remaining task execution are cancelled/);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=?").get(taskId).status, "failed");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "cancelled");
+
+    let outboundCalls = 0;
+    globalThis.fetch = async () => {
+      outboundCalls++;
+      throw new Error("Rejected action must never reach inference or a tool adapter");
+    };
+    const env = controlledInferenceEnv(DB);
+    await Promise.all([
+      processD1NativeApprovedJobs(env, Date.now(), new Date().toISOString()),
+      processD1NativeApprovedJobs(env, Date.now(), new Date().toISOString()),
+    ]);
+    assert.equal(outboundCalls, 0, "duplicate scheduler invocations must not revive a rejected step");
+    assert.equal(sqlite.prepare("SELECT attempt_count FROM orchestrator_step_runs WHERE task_id=?").get(taskId).attempt_count, 0);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "cancelled");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
 
 test("ambiguous approved side-effect outcomes are never replayed by duplicate or later scheduler runs", async () => {
   const { DB, sqlite, close } = createD1();

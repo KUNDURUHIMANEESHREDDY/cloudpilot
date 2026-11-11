@@ -146,3 +146,11 @@ Before production rollout of the Mem0/D1 memory lifecycle:
 - Confirm Mem0 is paused after threshold/429/402 and D1 continues serving memory. Verify no paid model or fallback is called.
 - Run an isolated D1 backup/restore rehearsal that includes memory_usage_monthly, memory_compaction_state, memory_archives and memory_sync_outbox.
 - Production remains untouched until all checks pass and the owner explicitly approves the production migration/deployment.
+
+## Autonomous-execution validation checkpoint — 10 November 2026
+
+Local verification on main (5c76f6e) passed: pnpm test 126/126, pnpm test:cloudflare-nim 93/93, and the tracked-file secret scan (192 files). Coverage includes task/plan approval, exact action-hash approval, approved-step resume, rejected-step terminality under duplicate scheduler calls, expired leases, ambiguous side-effect non-replay, duplicate finalization, and evidence-gated completion.
+
+Live staging acceptance is still blocked, not signed off. Read-only checks show staging /health and /ready are healthy, but the staging D1 remains at migration 0010; current source includes migrations through 0015. The latest staging workflow run #42872833081 failed at Telegram getMe with HTTP 401 before any migration or Worker deployment. The staging GitHub environment also lacks CLOUDPILOT_GITHUB_TOKEN; preserve the no-PAT policy and use GitHub App installation-token authorization for runtime GitHub actions.
+
+Do not enable NVIDIA inference or agent execution, and do not request production-readiness sign-off, until staging credentials are repaired, the current migrations and Worker are deployed to the isolated staging resources, and the full live acceptance evidence is recorded. Production D1, Worker, queues and credentials remain out of scope for this validation.

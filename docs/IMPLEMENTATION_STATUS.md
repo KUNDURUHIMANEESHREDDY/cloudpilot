@@ -187,3 +187,21 @@ Production remains locked. Do not run the new production release until its CI, W
 - Production remains untouched: `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false` and `NVIDIA_NIM_EXECUTION_ENABLED=false`. Do not unlock either flag or deploy production from this checkpoint.
 
 Next staging prerequisites: replace the revoked/invalid `TELEGRAM_BOT_TOKEN` secret with a valid token for the dedicated staging bot, add a repository-scoped `CLOUDPILOT_GITHUB_TOKEN` with Contents read/write and Actions write, rerun the staging bootstrap, then separately verify NVIDIA Developer Program access and zero-cost terms before any live inference experiment.
+
+## Autonomous-execution validation checkpoint — 10 November 2026
+
+- Synced the clean local checkout to main at 5c76f6e (fast-forward only; no feature branch created).
+- pnpm test: build/typecheck plus 126/126 unit/regression tests passed.
+- pnpm test:cloudflare-nim: 93/93 Cloudflare Worker, D1 lifecycle, approval, recovery, concurrency, and evidence tests passed.
+- node scripts/security-gate.mjs: passed; 192 tracked files inspected with no credential patterns. git diff --check passed.
+- Added a regression test proving that a rejected high-risk step remains terminal under two concurrent scheduler invocations; no inference or tool-adapter request is made.
+- Controlled-execution tests exercise the exact owner-approved action, single-use approval consumption, ambiguous side-effect non-replay, expired lease recovery, and evidence-backed finalization using isolated in-memory SQLite and controlled test transports. These are automated tests, not live provider or external-side-effect acceptance.
+
+### Staging remains blocked — no deployment performed
+
+- Read-only Cloudflare inspection: staging Worker cloudpilot-edge-staging returns /health and /ready successfully; readiness reports D1-native planning and inference disabled. Staging D1 cloudpilot-staging is still at migrations 0001–0010; migrations 0011–0015 are not yet applied.
+- Staging workflow run #42872833081 stopped during its Telegram credential preflight with HTTP 401 from getMe. The workflow stopped before D1 migrations and Worker deployment; no staging or production resource was changed by that run.
+- The cloudpilot-staging GitHub environment does not contain CLOUDPILOT_GITHUB_TOKEN. The current edge adapter expects that secret for GitHub API actions. Do not replace it with a personal access token: implement/use short-lived GitHub App installation-token authorization before testing real repository side effects.
+- No live controlled NVIDIA inference was attempted. The staging configuration continues to keep planning and execution disabled; zero-cost provider entitlement must be independently verified before a live inference test.
+
+**Acceptance status:** local code and regression validation passed. Full live staging autonomous-execution acceptance is not passed until the dedicated staging Telegram credential is corrected, GitHub App runtime authorization is available, migrations 0011–0015 and the matching Worker version are deployed to staging, and the end-to-end staging acceptance record is reviewed. Production execution flags remain disabled.
