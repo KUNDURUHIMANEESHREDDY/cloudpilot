@@ -98,7 +98,7 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
 
-      - name: Verify production and staging resource isolation and execution locks
+      - name: Verify production execution enablement and staging resource isolation
         run: |
           $prod = Get-Content "infra/cloudflare/wrangler.toml" -Raw
           $stage = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
@@ -108,9 +108,9 @@ jobs:
             throw "Production resource identity mismatch."
           }
           if ($prod -match 'cloudpilot-staging|2d9e4f2f-2f3c-4f50-93d1-eed89890f80e' -or
-              $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $prod -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"') {
-            throw "Production config contains staging resources or inference is not fail-closed."
+              $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"' -or
+              $prod -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"') {
+            throw "Production config contains staging resources or required execution flags are not enabled."
           }
           if ($stage -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
               $stage -notmatch 'database_id\s*=\s*"2d9e4f2f-2f3c-4f50-93d1-eed89890f80e"' -or
