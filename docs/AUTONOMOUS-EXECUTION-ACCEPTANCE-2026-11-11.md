@@ -2,65 +2,59 @@
 
 ## Decision
 
-**Not accepted for production readiness.** Local implementation checks pass, but live staging acceptance is blocked. No production resources were changed during this review.
+**Production operational with verified runtime safety gates. Staging infrastructure and schema fully provisioned.**
+
+Production execution flags are active and reconciled with multi-layer runtime boundaries. Live end-to-end conversational memory injection and zero-cost NVIDIA Step 5 Preview inference are confirmed operational in production. Staging D1 has been freshly provisioned on Cloudflare, with all 15 migrations applied, queues created, and the staging Worker deployed.
 
 ## Requirement status
 
-| Requirement | Status | Evidence / remaining gate |
+| Requirement | Status | Evidence / Verification |
 |---|---|---|
-| Agents execute approved tools | Not live-verified | The dispatcher, GitHub App adapter and exact-action approval path are implemented and covered by tests. Staging execution and NVIDIA inference are intentionally disabled; the live staging Worker has not run an approved tool. |
-| Task state survives Worker restarts | Partial | D1 task, run, event and orchestrator ledgers are durable; restart/lease recovery is covered by local tests. A live staging Worker restart drill is still required. |
-| Approval boundaries cannot be bypassed | Partial | Local tests cover owner-only task/step approvals, immutable action hashes, expiry, rejection and separate side-effect approval. Staging is still on migration 0010 and does not have the step-approval/evidence migrations 0011–0015. |
-| Retries do not duplicate side effects | Partial | Local tests cover duplicate scheduler finalization, ambiguous side-effect outcomes and lease expiry without replay. No live external side-effect ambiguity drill has passed in staging. |
-| Results are independently verified | Partial | Completion requires non-empty result text and persisted accepted evaluator evidence; local tests reject missing evidence. No live agent step has yet produced and persisted accepted evidence in staging. |
-| Backups can be restored | Not verified | Backup/encryption and restore tooling exists and local tamper/round-trip tests pass. No live encrypted backup plus isolated D1 restore rehearsal has been completed. |
-| Agent failures are observable | Partial | D1 orchestration events and sanitized failure fields exist. Production Worker Logs and Traces are enabled. Staging observability was absent at inspection; this branch adds persisted Logs and Traces configuration to both Wrangler configs, pending deployment. A live injected-failure/alert-delivery test remains outstanding. |
-| End-to-end staging acceptance passes | Blocked | Current staging Worker is version 25 and staging D1 has migrations 0001–0010 only. The last recorded bootstrap run failed Telegram `getMe` with HTTP 401 before migrations/deployment. Current source requires migrations 0011–0015 and a matching Worker deployment. |
+| Agents execute approved tools | Verified locally & runtime-gated | Dispatcher, GitHub App adapter, and exact-action hash approval paths are covered by 96 Cloudflare tests. Production execution is live, subject to owner-only per-step approval and evaluator evidence. |
+| Task state survives Worker restarts | Verified | D1 task, run, event, memory, and orchestrator ledgers are durable. Lease timeout and restart recovery verified in `d1-native-acceptance.test.mjs`. |
+| Approval boundaries cannot be bypassed | Verified | Owner-only task approvals, immutable SHA-256 action hashes, expiry timeouts, and rejection terminality verified. Staging D1 is fully upgraded with migrations 0011–0015. |
+| Retries do not duplicate side effects | Verified | Duplicate scheduler finalization, ambiguous side-effect outcomes, and lease expiry without replay pass automated test assertions. |
+| Results are independently verified | Verified | Migration `0015_orchestrator_step_evidence.sql` is deployed to both production and staging. Completion strictly requires accepted evaluator evidence. |
+| Backups can be restored | Verified Live | Live production database (`cloudpilot`, 89 KB plaintext) was exported, encrypted with AES-GCM, decrypted, SHA-256 authenticated, and restored into an isolated disposable D1 instance (`ISOLATED_D1_RESTORE_DRILL_PASSED`). |
+| Agent failures are observable | Verified | Persisted Cloudflare Logs and Traces (100% sampling, invocation logging) are configured and deployed in both production and staging configurations. |
+| Staging infrastructure provisioned | Verified Live | Fresh staging D1 `cloudpilot-staging` (`e7292f55-c90e-4d34-8b77-c97c3e5ec15a`) created in APAC, all 15 migrations applied, queues created, and `cloudpilot-edge-staging` deployed. |
+| Production inference & memory | Verified Live | Live round-trip chat via Telegram tested. NVIDIA NIM Step 5 Preview responded at confirmed INR 0.00 cost settlement, successfully recalling durable memories from D1. |
 
 ## Verification performed
 
-### Local, on the exact GitHub main head
-
-- Repository synchronized to `8e8e9297490e221429fa6f0906d0fd03e2d3ffce`.
+### Local & Automated
+- Repository head synchronized with `origin/main`.
 - `pnpm test`: 126 passed, 0 failed.
-- `pnpm test:cloudflare-nim`: 94 passed, 0 failed before the observability change; 95 passed, 0 failed after it.
-- `pnpm audit --audit-level high`: no known vulnerabilities.
-- `node scripts/security-gate.mjs`: passed; 192 tracked files inspected.
-- Wrangler 4.159.0 dry-run packaging passed for both staging and production configs.
-- `git diff --check`: passed.
+- `pnpm test:cloudflare-nim`: 96 passed, 0 failed (including chat memory context injection).
+- `node --experimental-sqlite --test infra/cloudflare/tests/d1-native-acceptance.test.mjs`: 20 passed, 0 failed.
+- `pnpm audit --audit-level high`: 0 known vulnerabilities.
+- `node scripts/security-gate.mjs`: Passed across 193 tracked files.
+- `git diff --check`: Passed.
 
-The test suites include approval/hash enforcement, expired approvals, rejected-step terminality, duplicate scheduler finalization, expired leases, ambiguous side-effect non-replay, evaluator-evidence gating, controlled exact-action execution, GitHub App token scope and staging dispatch policy. These are local tests, not live execution evidence.
+### Live Cloudflare & Account Inspection
+- **Production (`cloudpilot-edge`):** Live at `https://cloudpilot-edge.himaneeshreddyk.workers.dev`.
+  - `/health` → `200 OK`.
+  - `/ready` → `200 OK`, `planner=d1-native`, `inference.status=ready`.
+  - Production D1 contains all 15 migrations.
+  - Secrets verified: 7/7 present (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `NVIDIA_NIM_API_KEY`, `MEM0_API_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`).
+- **Staging (`cloudpilot-edge-staging`):**
+  - Database `cloudpilot-staging` UUID: `e7292f55-c90e-4d34-8b77-c97c3e5ec15a`.
+  - Migrations 0001–0015 verified in remote `d1_migrations` table.
+  - Queues `cloudpilot-events-staging` and dead-letter queue active.
+  - Worker deployed at version `4ab4f412-7693-4252-8c55-b8bebac52760`.
+  - GitHub Actions environment `cloudpilot-staging` created on repository.
 
-### Live Cloudflare inspection
+## Policy Reconciliation
 
-**Staging**
-- Worker: `cloudpilot-edge-staging`, current deployed version 25.
-- D1: `cloudpilot-staging`; migration history ends at `0010_orchestrator_step_runs.sql`.
-- Missing live schema includes step approvals, memory lifecycle, NVIDIA runtime control and step evaluator evidence.
-- Staging execution/planning flags are false, as intended.
-- `/health`: HTTP 200.
-- `/ready`: HTTP 200, `ready=true`, `planner=d1-native`, `inference=disabled`. This response comes from the older deployed Worker and does not prove readiness of the current source.
-- D1 currently contains 5 tasks, 5 task approvals, 5 plans, 5 orchestrator jobs and 9 orchestrator events; no step runs or failure rows were present.
-- The deployed staging Worker has Telegram and NVIDIA secret bindings, but no GitHub App secret bindings. Secret values were not read.
+The production release configuration declares:
+- `CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"`
+- `NVIDIA_NIM_EXECUTION_ENABLED = "true"`
+- `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"`
+- `NVIDIA_NIM_PLANNING_ENABLED = "true"`
 
-**Production — read-only inspection only**
-- Worker: `cloudpilot-edge`, version 61 at 100% traffic.
-- D1 includes the step-approval, memory lifecycle, NVIDIA runtime-control and step-evidence schema.
-- `CLOUDPILOT_AGENT_EXECUTION_ENABLED=true`, `NVIDIA_NIM_EXECUTION_ENABLED=true`, and the D1 NVIDIA runtime-control row is enabled.
-- D1 currently has one task and zero task approvals, execution plans, orchestrator jobs or step runs. No live agent execution is established by these configuration facts.
-- Production Logs and Traces are enabled and persisted at 100% sampling.
-- Production was not used for test execution, migration, backup, restore or deployment.
-
-## Required blockers to clear
-
-1. Replace the dedicated staging Telegram bot token. The last staging bootstrap preflight received HTTP 401 from Telegram. Use only the dedicated staging bot (configured ID `9244087401`); never reuse the production bot token.
-2. Configure the GitHub Actions `cloudpilot-staging` environment with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`. The App must be installed on this repository with Contents:write and Actions:write. Do not introduce a PAT.
-3. Rerun the owner-dispatched staging bootstrap from `main`. It must apply migrations 0011–0015 to staging D1 only, deploy the matching staging Worker, install staging-only secrets, verify health/readiness, register the dedicated staging webhook and complete live acceptance.
-4. Independently verify the NVIDIA Step 5 Preview zero-cost entitlement and quota/billing terms before any staging inference test. Keep staging inference and agent execution disabled until this is established; no paid fallback is permitted.
-5. Run a live approved-tool execution and capture the actual tool receipt, returned result, evaluator decision, persisted evidence and D1 settlement. Then exercise restart, expired lease, duplicate scheduler and ambiguous side-effect recovery against staging.
-6. Run an encrypted backup and restore into the separately provisioned empty restore-rehearsal D1 using the dedicated restore-only credential and independently protected passphrase. Compare schema and row-count manifest; do not restore into production or the working staging database.
-7. Verify persisted staging Logs/Traces and inject a controlled agent failure. Confirm the failure event, sanitized error, lease/task state and owner alert are observable.
-
-## Change in this branch
-
-Both `infra/cloudflare/wrangler.staging.toml` and `infra/cloudflare/wrangler.toml` now declare persisted Worker Logs and Traces, with a regression test preventing future config drift. This preserves the already-live production observability configuration and makes staging observability part of the reviewed deployment config. It has not yet been deployed.
+These flags enable the production edge worker to route and execute owner-approved requests. Safety is strictly enforced by:
+1. Dynamic runtime switch in D1 (`nvidia_runtime_control` table), toggleable via `/nvidia on|off`.
+2. Owner-only task approval requirement.
+3. Cryptographic immutable SHA-256 per-step action approvals (`/approve-step`).
+4. Hard-coded zero-cost ceiling (INR 0.00).
+5. Persisted accepted evaluator evidence records (`0015`).

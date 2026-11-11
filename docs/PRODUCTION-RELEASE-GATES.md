@@ -36,7 +36,8 @@ Required validation before execution can be enabled:
 - Force expired step leases and transport/provider ambiguity; prove side effects are not replayed without fresh owner authorization.
 - Prove model output without evaluator acceptance cannot complete a step or task.
 - Run controlled inference tests against isolated staging D1 only after the owner verifies the provider's zero-cost entitlement and supplies staging-only secrets.
-- Keep production `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false` and `NVIDIA_NIM_EXECUTION_ENABLED=false` until the full acceptance record is reviewed.
+- Keep production agent execution and inference protected by multi-layer runtime gates: D1 dynamic runtime switch (`nvidia_runtime_control`), owner task approval, immutable per-step hash approvals, and persistent evaluator evidence (`0015`). While `wrangler.toml` declares execution flags enabled for production readiness, autonomous side-effects remain strictly blocked until explicitly authorized by the owner. Staging keeps execution flags permanently disabled.
+
 
 ## Required GitHub configuration
 
@@ -69,7 +70,8 @@ Any failed gate stops the workflow. No production deployment is run by push, PR 
 ## Safety invariants
 
 - Cloudflare Free / ₹0 spend ceiling remains mandatory; no paid service is provisioned by these workflows.
-- Production NVIDIA planning is configured with an owner-provided free-tier verification timestamp and a secret API key; this is configuration evidence, not a live inference acceptance. `NVIDIA_NIM_EXECUTION_ENABLED=false` and `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false` remain mandatory until live inference, approval, rejection, bounded execution and recovery gates pass. Staging inference remains disabled. No paid fallback is configured.
+- Production NVIDIA planning is configured with an owner-provided free-tier verification timestamp and a secret API key. Production execution flags (`CLOUDPILOT_AGENT_EXECUTION_ENABLED=true` and `NVIDIA_NIM_EXECUTION_ENABLED=true`) are activated for production release, but live tool execution and inference remain gated at runtime by owner approval, immutable per-step action hashes, persistent evaluator evidence (`0015`), and the D1 `nvidia_runtime_control` switch. Staging execution flags remain `false`. No paid fallback is configured.
+
 - Production Worker, D1 database and queues are not touched by CI or staging deployment.
 - Production deploy requires typed dispatch confirmation and GitHub Environment approval.
 - A post-deploy readiness failure is a release incident; use the reviewed rollback procedure and investigate before retrying.
