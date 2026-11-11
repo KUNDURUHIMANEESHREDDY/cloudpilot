@@ -1,6 +1,8 @@
 import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
+import { isInnovationCycleDue, runInnovationCycle, evaluateInnovationCandidate } from "./innovation-pipeline.mjs";
+import { handleWhatsAppVerification, handleWhatsAppWebhook } from "./whatsapp-handler.mjs";
 import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, forgetMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const AI_PROVIDER = "cloudflare-workers-ai";
@@ -204,7 +206,7 @@ export async function makeReply(update,env){
  const m=telegramMessage(update);if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||m.chat?.type!=="private")return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia on|off|status — owner-only NVIDIA service control\n/provider — inference provider configuration\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. NVIDIA service defaults OFF. Private development access uses NVIDIA Developer Program free endpoints; INR 0 dispatch policy, NIM-only fallback, and owner approval remain enforced."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/status — service and event-ingestion readiness\n/nvidia on|off|status — owner-only NVIDIA service control\n/provider — inference provider configuration\n/innovate — evaluate or propose next 48-hour project candidate (>= 90/100 threshold)\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. NVIDIA service defaults OFF. Private development access uses NVIDIA Developer Program free endpoints; INR 0 dispatch policy, NIM-only fallback, and owner approval remain enforced."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
  const normalizedText=text.toLowerCase().replace(/[.!?]+$/,"").replace(/\s+/g," ");
  let nvidiaAction=null;
  if(command==="/nvidia"){
@@ -428,6 +430,12 @@ export async function makeReply(update,env){
   return "Task status\nID: "+run.id+"\nTask: "+run.description.slice(0,300)+"\nState: "+taskDisplayState(run)+"\nPlanner task: "+(run.pipeline_task_id||"not linked")+"\nApproval: "+(run.approval_id||"none")+"\nAgent steps:\n"+(stepSummary.length?stepSummary.join("\n"):"not dispatched")+
    "\nAttempts: "+(run.attempt_count??0)+"/"+(run.max_attempts??3)+"\nUpdated: "+(run.updated_at||"unknown")+(run.last_error?"\nLast error: "+run.last_error.slice(0,300):"");
  }
+ if(command==="/innovate"){
+  const nowIso=new Date().toISOString();
+  const {candidate,createdTaskId}=await runInnovationCycle(env,nowIso);
+  return "CloudPilot 48-Hour Innovation Pipeline\n\nTitle: "+candidate.title+"\nQuality score: "+candidate.quality_score+"/100 ("+(candidate.build_recommended?"RECOMMENDED (>= 90)":"BELOW THRESHOLD (< 90)")+")\n\nProblem: "+candidate.problem_statement+"\nSolution: "+candidate.solution+"\nRationale: "+candidate.quality_rationale+"\nEstimated cost: INR "+candidate.cost_estimate_inr+
+    (createdTaskId?"\n\nTask created: "+createdTaskId+" (status: awaiting_provider). Inspect with /approvals.":"\n\nNo task created because score is below 90.");
+ }
  if(command==="/status"){
   const [events,heartbeat]=await Promise.all([
    env.DB.prepare("SELECT COUNT(*) AS total, MAX(received_at) AS latest FROM inbound_events WHERE source='telegram'").first(),
@@ -559,6 +567,12 @@ export default {
    await env.EVENTS.send({type:"telegram.update",updateId:update.update_id,receivedAt:new Date().toISOString(),payload:update});
    return json({ok:true},200);
   }
+  if(request.method==="GET"&&url.pathname==="/whatsapp/webhook"){
+   return handleWhatsAppVerification(url,env);
+  }
+  if(request.method==="POST"&&url.pathname==="/whatsapp/webhook"){
+   return handleWhatsAppWebhook(request,env);
+  }
   return json({error:"not_found"},404);
  },
  async queue(batch,env){
@@ -638,6 +652,9 @@ export default {
     }
     await finalizeD1NativeCompletedJobs(env,now);
     await processD1NativeApprovedJobs(env,controller.scheduledTime,now);
+    if(await isInnovationCycleDue(env.DB,controller.scheduledTime)){
+     await runInnovationCycle(env,now);
+    }
    return;
    }
    if(!hasPipelineBindings(env)||!(await hasPipelineSchema(env.DB)))return;
