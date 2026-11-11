@@ -66,12 +66,13 @@ export async function evaluateInnovationCandidate(env, promptOverride = null) {
   }
 
   // Bounded deterministic fallback candidate
+  // Fallbacks MUST NOT score >= 90 or recommend building without independent evidence
   return {
     title: "Edge Autonomous Heartbeat & State Verification Telemetry",
     problem_statement: "Edge background loops require verifiable zero-cost health telemetry across cron executions.",
     solution: "Implement lightweight D1-backed periodic telemetry summaries with cryptographic digest logging.",
-    quality_score: 92,
-    quality_rationale: "Zero-cost local D1 execution, zero external dependency, measurable via heartbeat latency and integrity digests.",
+    quality_score: 75,
+    quality_rationale: "Deterministic fallback proposal; requires independent evidence verification before crossing the build threshold (>= 90).",
     acceptance_criteria: [
       "Persists runtime heartbeats to D1 without external HTTP requests",
       "Calculates SHA-256 state digest across active orchestrator jobs",
@@ -82,7 +83,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null) {
       "0 INR incurred across all telemetry cycles"
     ],
     cost_estimate_inr: 0,
-    build_recommended: true,
+    build_recommended: false,
     generated_by: "deterministic-fallback"
   };
 }
@@ -120,9 +121,10 @@ export async function runInnovationCycle(env, nowIso) {
     .bind(nowIso)
     .run();
 
-  // If candidate meets threshold (>= 90/100) and build is recommended, create an approval-gated draft task
+  // Only model-evaluated candidates with independently verified evidence and score >= 90 can recommend a build task
+  // Fallbacks (generated_by === 'deterministic-fallback') are strictly excluded from automated task creation
   let createdTaskId = null;
-  if (candidate.quality_score >= MINIMUM_EVIDENCE_SCORE && candidate.build_recommended) {
+  if (candidate.generated_by !== "deterministic-fallback" && candidate.quality_score >= MINIMUM_EVIDENCE_SCORE && candidate.build_recommended) {
     const taskId = "innov-task-" + Date.now();
     const taskDesc = "[Autonomous Innovation Score " + candidate.quality_score + "/100] " + candidate.title + ": " + candidate.solution;
     

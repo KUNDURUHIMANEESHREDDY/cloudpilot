@@ -107,20 +107,19 @@ test("48-hour innovation pipeline: generates candidate, enforces zero-cost INR 0
     const nowIso = new Date().toISOString();
     const { candidate, createdTaskId } = await runInnovationCycle(env, nowIso);
 
-    assert.ok(candidate.quality_score >= 90, "Candidate quality score should be >= 90");
+    // Fallback proposal must be capped below 90 and build_recommended must be false
+    assert.ok(candidate.quality_score < 90, "Fallback candidate score must be < 90");
     assert.equal(candidate.cost_estimate_inr, 0, "Candidate cost must strictly be INR 0");
-    assert.equal(candidate.build_recommended, true);
+    assert.equal(candidate.build_recommended, false);
+    assert.equal(candidate.generated_by, "deterministic-fallback");
 
     // Verify persisted in agent_memory
     const memRow = sqlite.prepare("SELECT memory_key, memory_value FROM agent_memory WHERE owner_id=?").get("8593447241");
     assert.ok(memRow, "Candidate should be stored in agent_memory");
     assert.ok(memRow.memory_key.startsWith("innovation:candidate:"));
 
-    // Verify task created
-    assert.ok(createdTaskId, "Task should be created for candidate >= 90");
-    const taskRow = sqlite.prepare("SELECT id, status, description FROM tasks WHERE id=?").get(createdTaskId);
-    assert.equal(taskRow.status, "awaiting_provider");
-    assert.ok(taskRow.description.includes("Score 92/100"));
+    // Verify NO automated task was created for fallback
+    assert.equal(createdTaskId, null, "Fallback candidate must NEVER create an automated task");
   } finally {
     close();
   }
