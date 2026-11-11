@@ -151,5 +151,5 @@ test("NVIDIA limits remain bounded", () => {
   assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
 });

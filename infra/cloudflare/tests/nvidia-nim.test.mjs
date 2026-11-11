@@ -6,6 +6,7 @@ import {
   getNvidiaNimReadiness,
   isNvidiaNimDeveloperAccessConfirmed,
   isNvidiaNimZeroCostConfirmed,
+  isNvidiaNimConfigured,
   NVIDIA_NIM_LIMITS
 } from "../src/nvidia-nim.mjs";
 
@@ -80,7 +81,12 @@ test("does not impose daily request or token ceilings and retains per-request sa
   assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 30000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
+});
+
+test("accepts a two-minute streaming deadline and rejects values above the queue-safe maximum", () => {
+  assert.equal(isNvidiaNimConfigured({ ...validEnv, NVIDIA_NIM_TIMEOUT_MS: "120000" }, now), true);
+  assert.equal(isNvidiaNimConfigured({ ...validEnv, NVIDIA_NIM_TIMEOUT_MS: "120001" }, now), false);
 });
 
 test("owner runtime control OFF blocks inference before any provider request", async () => {

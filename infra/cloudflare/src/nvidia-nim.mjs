@@ -5,7 +5,7 @@ const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
 const MAX_INPUT_BYTES = 8000;
 const MAX_OUTPUT_TOKENS = 1000;
 const DEFAULT_TIMEOUT_MS = 15000;
-const MAX_TIMEOUT_MS = 30000;
+const MAX_TIMEOUT_MS = 120000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function isFreshAttestation(raw, now = Date.now()) {
@@ -84,7 +84,7 @@ function validateConfig(env, now = Date.now()) {
   }
   const timeout = Number(env.NVIDIA_NIM_TIMEOUT_MS || DEFAULT_TIMEOUT_MS);
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > MAX_TIMEOUT_MS) {
-    throw new Error("NVIDIA NIM timeout must be between 1000 and 30000 ms");
+    throw new Error("NVIDIA NIM timeout must be between 1000 and 120000 ms");
   }
   return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), models: getNvidiaNimModels(env), base, timeout };
 }
