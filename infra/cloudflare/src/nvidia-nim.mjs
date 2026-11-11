@@ -94,6 +94,68 @@ export function isNvidiaNimConfigured(env, now = Date.now()) {
   catch { return false; }
 }
 
+async function readNvidiaNimStream(response, expectedModel) {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    throw new Error("NVIDIA NIM streaming response body is unavailable");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let output = "";
+  let returnedModel = null;
+  let usage = null;
+  let done = false;
+
+  const consumeLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (data === "[DONE]") { done = true; return; }
+    if (!data) return;
+    let chunk;
+    try { chunk = JSON.parse(data); }
+    catch { throw new Error("NVIDIA NIM returned malformed streaming JSON"); }
+    if (typeof chunk.model === "string") {
+      if (returnedModel && returnedModel !== chunk.model) throw new Error("NVIDIA NIM stream changed model identifiers");
+      returnedModel = chunk.model;
+    }
+    const delta = chunk.choices?.[0]?.delta;
+    if (typeof delta?.content === "string") output += delta.content;
+    if (chunk.usage && Number.isSafeInteger(chunk.usage.prompt_tokens)
+        && Number.isSafeInteger(chunk.usage.completion_tokens)) {
+      usage = { promptTokens: chunk.usage.prompt_tokens, completionTokens: chunk.usage.completion_tokens };
+    }
+  };
+
+  try {
+    while (!done) {
+      const { value, done: ended } = await reader.read();
+      if (ended) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        consumeLine(line);
+        if (done) break;
+      }
+    }
+    buffer += decoder.decode();
+    if (!done && buffer.trim()) consumeLine(buffer);
+  } finally {
+    if (!done) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+
+  if (!done) throw new Error("NVIDIA NIM stream ended before [DONE]");
+  if (returnedModel !== expectedModel) throw new Error("NVIDIA NIM returned an unverified model identifier");
+  if (!output.trim()) throw new Error("NVIDIA NIM returned no text completion");
+  if (!usage || !Number.isSafeInteger(usage.promptTokens) || usage.promptTokens < 0
+      || !Number.isSafeInteger(usage.completionTokens) || usage.completionTokens < 0) {
+    throw new Error("NVIDIA NIM did not return verifiable streamed token usage");
+  }
+  return { output, model: returnedModel, usage };
+}
+
 async function reserveDailyQuota(db, provider, tokens, now = new Date()) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
   if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > MAX_TOKENS_PER_DAY) {
@@ -175,13 +237,14 @@ export async function completeNvidiaNim(env, request, options = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
       let response;
+      let streamed;
       try {
         response = await fetch(new URL("/v1/chat/completions", config.base), {
           method: "POST",
           headers: {
             authorization: "Bearer " + config.apiKey,
             "content-type": "application/json",
-            accept: "application/json"
+            accept: "text/event-stream"
           },
           body: JSON.stringify({
             model,
@@ -191,10 +254,12 @@ export async function completeNvidiaNim(env, request, options = {}) {
             ],
             max_tokens: outputTokens,
             temperature: 0.2,
-            stream: false
+            stream: true,
+            stream_options: { include_usage: true }
           }),
           signal: controller.signal
         });
+        if (response.ok) streamed = await readNvidiaNimStream(response, model);
       } catch (error) {
         // A network error/timeout can happen after NVIDIA accepted the request.
         // Retain its reservation and stop: never replay an ambiguous dispatch.
@@ -231,28 +296,15 @@ export async function completeNvidiaNim(env, request, options = {}) {
         throw new Error("NVIDIA NIM inference failed with HTTP " + response.status + "; reservation retained, replay blocked");
       }
 
-      let payload;
-      try { payload = await response.json(); }
-      catch { throw new Error("NVIDIA NIM returned invalid JSON; reservation retained"); }
-      const returnedModel = payload?.model;
-      if (typeof returnedModel !== "string" || returnedModel !== model) {
-        throw new Error("NVIDIA NIM returned an unverified model identifier; reservation retained");
-      }
-      const output = payload?.choices?.[0]?.message?.content;
-      if (typeof output !== "string" || !output.trim()) throw new Error("NVIDIA NIM returned no text completion; reservation retained");
-      const promptTokens = payload?.usage?.prompt_tokens;
-      const completionTokens = payload?.usage?.completion_tokens;
-      if (!Number.isSafeInteger(promptTokens) || promptTokens < 0
-          || !Number.isSafeInteger(completionTokens) || completionTokens < 0) {
-        throw new Error("NVIDIA NIM did not return verifiable token usage; reservation retained");
-      }
-      await settleReservation(env.DB, provider, reservation, promptTokens + completionTokens, new Date());
+      if (!streamed) throw new Error("NVIDIA NIM returned no verified streaming completion; reservation retained");
+      const { output, model: returnedModel, usage } = streamed;
+      await settleReservation(env.DB, provider, reservation, usage.promptTokens + usage.completionTokens, new Date());
       return {
         output,
         provider: PROVIDER,
         model: returnedModel,
         latencyMs: responseReceivedAt - requestStartedAt,
-        usage: { inputTokens: promptTokens, outputTokens: completionTokens }
+        usage: { inputTokens: usage.promptTokens, outputTokens: usage.completionTokens }
       };
     }
   }

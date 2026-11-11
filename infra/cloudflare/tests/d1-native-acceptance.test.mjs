@@ -8,6 +8,16 @@ import worker from "../src/index.mjs";
 import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "../src/d1-agent-dispatch.mjs";
 import { buildToolAction, hashToolAction } from "../src/tool-adapters.mjs";
 
+function streamedNimResponse(content, promptTokens = 12, completionTokens = 5) {
+  const model = "stepfun-ai/step-5-preview";
+  const chunks = [
+    { model, choices: [{ delta: { role: "assistant", content } }] },
+    { model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens } }
+  ];
+  const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n";
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
 const OWNER = "123456";
@@ -661,11 +671,7 @@ test("ambiguous approved side-effect outcomes are never replayed by duplicate or
       const url = String(input);
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
-        return new Response(JSON.stringify({
-          model: "stepfun-ai/step-5-preview",
-          choices: [{ message: { content: "Preflight accepted for the already approved action." } }],
-          usage: { prompt_tokens: 4, completion_tokens: 3 },
-        }), { status: 200, headers: { "content-type": "application/json" } });
+        return streamedNimResponse("Preflight accepted for the already approved action.", 4, 3);
       }
       if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "GET") {
         prewriteChecks++;
@@ -740,11 +746,7 @@ test("controlled inference executes the exact owner-approved agent action and fi
       const url = String(input);
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
-        return new Response(JSON.stringify({
-          model: "stepfun-ai/step-5-preview",
-          choices: [{ message: { content: "Provider preflight accepted for the owner-approved action." } }],
-          usage: { prompt_tokens: 4, completion_tokens: 3 },
-        }), { status: 200, headers: { "content-type": "application/json" } });
+        return streamedNimResponse("Provider preflight accepted for the owner-approved action.", 4, 3);
       }
       if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "GET") {
         prewriteChecks++;

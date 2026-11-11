@@ -22,12 +22,20 @@ function fakeDb({ quotaAvailable = true } = {}) {
 function verifiedEnv(DB) {
   return { TELEGRAM_OWNER_ID: "test-owner", NVIDIA_NIM_API_KEY: "test-nvidia-key", NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview", NVIDIA_NIM_FALLBACK_MODELS: "", NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0", NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(), NVIDIA_NIM_TIMEOUT_MS: "1000", DB };
 }
+function sseResponse(model, content, usage) {
+  const chunks = [
+    { model, choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] },
+    { model, choices: [], usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens } }
+  ];
+  const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n";
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
 
 test("NVIDIA-only adapter sends one authenticated request and settles quota", async () => {
   const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
-    return new Response(JSON.stringify({ model: "stepfun-ai/step-5-preview", choices: [{ message: { content: "NVIDIA NIM response" } }], usage: { prompt_tokens: 12, completion_tokens: 8 } }), { status: 200, headers: { "content-type": "application/json" } });
+    return sseResponse("stepfun-ai/step-5-preview", "NVIDIA NIM response", { prompt_tokens: 12, completion_tokens: 8 });
   };
   try {
     const result = await completeNvidiaNim(verifiedEnv(DB), request);
@@ -38,6 +46,9 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://integrate.api.nvidia.com/v1/chat/completions");
     assert.equal(calls[0].init.headers.authorization, "Bearer test-nvidia-key");
+    assert.equal(calls[0].init.headers.accept, "text/event-stream");
+    assert.equal(JSON.parse(calls[0].init.body).stream, true);
+    assert.deepEqual(JSON.parse(calls[0].init.body).stream_options, { include_usage: true });
     assert.equal(DB.calls.length, 3);
     assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
     assert.match(DB.calls[1].sql, /INSERT INTO inference_quota_daily/);
@@ -71,12 +82,32 @@ test("NVIDIA NIM retries one explicit HTTP 429 rejection on the same model", asy
     const model = JSON.parse(init.body).model;
     calls.push(model);
     if (calls.length === 1) return new Response("rate limited", { status: 429 });
-    return new Response(JSON.stringify({ model: "stepfun-ai/step-5-preview", choices: [{ message: { content: "retried response" } }], usage: { prompt_tokens: 9, completion_tokens: 6 } }), { status: 200 });
+    return sseResponse("stepfun-ai/step-5-preview", "retried response", { prompt_tokens: 9, completion_tokens: 6 });
   };
   try {
     const result = await completeNvidiaNim(verifiedEnv(fakeDb()), request);
     assert.equal(result.output, "retried response");
     assert.deepEqual(calls, ["stepfun-ai/step-5-preview", "stepfun-ai/step-5-preview"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("streamed completion without verified token usage keeps its reservation and is never replayed", async () => {
+  const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
+  globalThis.fetch = async (_url, init = {}) => {
+    calls.push(init);
+    const body = [
+      "data: " + JSON.stringify({ model: "stepfun-ai/step-5-preview", choices: [{ delta: { content: "partial" } }] }),
+      "data: [DONE]"
+    ].join("\n\n") + "\n\n";
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  try {
+    await assert.rejects(
+      completeNvidiaNim(verifiedEnv(DB), request),
+      /request failed or timed out; reservation retained and replay blocked/
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(DB.calls.filter(call => call.sql.includes("UPDATE inference_quota_daily")).length, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
 

@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeReply } from "../src/index.mjs";
 
+function streamedNimResponse(content, promptTokens = 12, completionTokens = 5) {
+  const model = "stepfun-ai/step-5-preview";
+  const chunks = [
+    { model, choices: [{ delta: { role: "assistant", content } }] },
+    { model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens } }
+  ];
+  const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n";
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 function fakeDb() {
   const quota = { requests_reserved: 0, requests_used: 0, tokens_reserved: 0, tokens_used: 0, cost_microunits: 0 };
   return {
@@ -54,11 +64,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
   globalThis.fetch = async (url, options) => {
     requestUrl = String(url);
     requestBody = JSON.parse(options.body);
-    return new Response(JSON.stringify({
-      model: "stepfun-ai/step-5-preview",
-      choices: [{ message: { content: "Hello from NVIDIA NIM" } }],
-      usage: { prompt_tokens: 12, completion_tokens: 5 }
-    }), { status: 200, headers: { "content-type": "application/json" } });
+    return streamedNimResponse("Hello from NVIDIA NIM", 12, 5);
   };
   try {
     const reply = await makeReply({
@@ -89,11 +95,7 @@ test("unique NVIDIA live-check command confirms returned model, latency, and D1 
   let requestBody;
   globalThis.fetch = async (_url, options) => {
     requestBody = JSON.parse(options.body);
-    return new Response(JSON.stringify({
-      model: "stepfun-ai/step-5-preview",
-      choices: [{ message: { content: "NIM_OK" } }],
-      usage: { prompt_tokens: 9, completion_tokens: 2 }
-    }), { status: 200, headers: { "content-type": "application/json" } });
+    return streamedNimResponse("NIM_OK", 9, 2);
   };
   try {
     const reply = await makeReply({

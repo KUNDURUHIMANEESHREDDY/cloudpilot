@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runAgentWorker, isAgentExecutionEnabled } from "../src/agent-runtime.mjs";
 
+function streamedNimResponse(content, promptTokens = 12, completionTokens = 5) {
+  const model = "stepfun-ai/step-5-preview";
+  const chunks = [
+    { model, choices: [{ delta: { role: "assistant", content } }] },
+    { model, choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens } }
+  ];
+  const body = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n";
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
 function nimEnv() {
   return {
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
@@ -76,11 +86,7 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
   let requestBody;
   globalThis.fetch = async (_url, options) => {
     requestBody = JSON.parse(options.body);
-    return new Response(JSON.stringify({
-      model: "stepfun-ai/step-5-preview",
-      choices: [{ message: { content: "Evidence summary: one prior result." } }],
-      usage: { prompt_tokens: 20, completion_tokens: 8 },
-    }), { status: 200, headers: { "content-type": "application/json" } });
+    return streamedNimResponse("Evidence summary: one prior result.", 20, 8);
   };
   try {
     const result = await runAgentWorker(nimEnv(), {
