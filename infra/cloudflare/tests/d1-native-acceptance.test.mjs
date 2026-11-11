@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -643,6 +644,8 @@ async function seedApprovedDispatchFixture(sqlite, taskId, { expiredLease = fals
   return { step, actionHash, approvalId };
 }
 
+const { privateKey: controlledGithubPrivateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+
 function controlledInferenceEnv(DB) {
   return {
     ...makeEnv(DB),
@@ -653,7 +656,9 @@ function controlledInferenceEnv(DB) {
     NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
     NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_TIMEOUT_MS: "1000",
-    CLOUDPILOT_GITHUB_TOKEN: "controlled-test-github-token",
+    GITHUB_APP_ID: "12345",
+    GITHUB_APP_INSTALLATION_ID: "98765",
+    GITHUB_APP_PRIVATE_KEY: controlledGithubPrivateKey.export({ type: "pkcs8", format: "pem" }),
   };
 }
 
@@ -711,6 +716,7 @@ test("ambiguous approved side-effect outcomes are never replayed by duplicate or
     let writeAttempts = 0;
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
+      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
         return streamedNimResponse("Preflight accepted for the already approved action.", 4, 3);
@@ -786,6 +792,7 @@ test("controlled inference executes the exact owner-approved agent action and fi
     let writeCompletions = 0;
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
+      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
         return streamedNimResponse("Provider preflight accepted for the owner-approved action.", 4, 3);

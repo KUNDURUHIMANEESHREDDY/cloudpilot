@@ -161,3 +161,17 @@ A separate manually dispatched workflow [#42948352694](https://github.com/KUNDUR
 Read-only inspection after that deployment found `CLOUDPILOT_AGENT_EXECUTION_ENABLED=true`, `NVIDIA_NIM_EXECUTION_ENABLED=true`, the D1 NVIDIA runtime-control row enabled, and `/ready` reporting NVIDIA runtime ready. Mem0 also reported authenticated. These are live configuration/readiness facts, not proof of successful live inference or completed agent execution.
 
 At inspection time production D1 had one task in `awaiting_provider` and zero task approvals, execution plans, orchestrator jobs, step approvals or step runs; no eligible approved dispatch candidate was present. Production was not used for this acceptance test. This supersedes earlier checkpoint text that expected production execution flags to remain disabled. Staging acceptance remains blocked; obtain the owner's explicit decision before changing the production runtime kill switch.
+
+## Staging GitHub App authentication update — 11 November 2026
+
+CloudPilot's staging Worker no longer uses a static GitHub PAT. It creates an RS256 JWT from the GitHub App private key and exchanges it for a short-lived installation token restricted to `KUNDURUHIMANEESHREDDY/cloudpilot`, requiring Contents:write and Actions:write. The staging workflow uses the GitHub App token action for its own workflow dispatch permission. The Worker stores only the App ID, installation ID and private key as Cloudflare secrets; installation tokens are minted on demand.
+
+Local verification passed: 126/126 application tests, 94/94 Cloudflare/D1 tests, dependency audit, 192-file secret scan and diff whitespace checks. This does not constitute a live App credential exchange or staging acceptance.
+
+**Outstanding staging gates:**
+- Configure the GitHub Actions `cloudpilot-staging` environment with `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY`; the App must be installed only on this repository with Contents read/write and Actions write.
+- Replace the invalid dedicated staging `TELEGRAM_BOT_TOKEN` (last `getMe` result HTTP 401) with a freshly issued token for bot ID `9244087401`. Store it only in the GitHub environment secret; do not use the production bot token.
+- Rerun the staging bootstrap. It must apply migrations 0011–0015 to staging D1 only, deploy the matching Worker, install secrets, verify health/readiness, register the staging webhook and pass the complete live acceptance suite.
+- Capture workflow, migration-history, readiness, Telegram task/approval, scheduler recovery and persisted evidence outputs. Review them before any production-readiness decision.
+
+No staging or production resource was mutated by this implementation checkpoint. Production execution configuration was already observed enabled in the separate 11 November production observation; this work did not toggle it. Keep production out of the staging acceptance path.

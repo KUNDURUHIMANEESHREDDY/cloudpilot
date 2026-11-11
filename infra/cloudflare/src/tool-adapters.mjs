@@ -101,16 +101,94 @@ export function buildToolAction(step) {
   };
 }
 
-function githubRepository(env) {
-  const repository = String(env.CLOUDPILOT_GITHUB_REPOSITORY || DEFAULT_REPOSITORY).trim();
-  if (repository !== DEFAULT_REPOSITORY) throw new Error("GitHub adapter is restricted to the configured CloudPilot repository");
-  const token = typeof env.CLOUDPILOT_GITHUB_TOKEN === "string" ? env.CLOUDPILOT_GITHUB_TOKEN.trim() : "";
-  if (!token) throw new Error("CloudPilot GitHub token is not configured; repository adapter remains unavailable");
-  return { repository, token };
+function base64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
-async function githubRequest(env, path, method = "GET", body) {
-  const { token } = githubRepository(env);
+function derLength(length) {
+  if (length < 128) return Uint8Array.of(length);
+  const bytes = [];
+  for (let value = length; value > 0; value = Math.floor(value / 256)) bytes.unshift(value & 255);
+  return Uint8Array.of(0x80 | bytes.length, ...bytes);
+}
+
+function joinBytes(...parts) {
+  const output = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { output.set(part, offset); offset += part.length; }
+  return output;
+}
+
+function pemBytes(pem) {
+  const normalized = String(pem || "").replaceAll("\r", "").replaceAll("\\r", "").replaceAll("\\n", "\n").trim();
+  const pkcs8Prefix = "-----BEGIN " + "PRIVATE KEY-----";
+  const pkcs1Prefix = "-----BEGIN RSA " + "PRIVATE KEY-----";
+  const suffix = normalized.startsWith(pkcs1Prefix)
+    ? "-----END RSA " + "PRIVATE KEY-----"
+    : "-----END " + "PRIVATE KEY-----";
+  if (!normalized.startsWith(pkcs8Prefix) && !normalized.startsWith(pkcs1Prefix)) {
+    throw new Error("GitHub App private key must be an unencrypted RSA PEM");
+  }
+  if (!normalized.endsWith(suffix)) throw new Error("GitHub App private key PEM footer is invalid");
+  const body = normalized.slice(normalized.startsWith(pkcs1Prefix) ? pkcs1Prefix.length : pkcs8Prefix.length, -suffix.length)
+    .replaceAll(" ", "").replaceAll("\r", "").replaceAll("\n", "").replaceAll("\t", "");
+  const binary = atob(body);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  if (normalized.startsWith(pkcs8Prefix)) return bytes;
+  const algorithm = Uint8Array.of(0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00);
+  const version = Uint8Array.of(0x02, 0x01, 0x00);
+  const privateKeyOctets = joinBytes(Uint8Array.of(0x04), derLength(bytes.length), bytes);
+  const inner = joinBytes(version, algorithm, privateKeyOctets);
+  return joinBytes(Uint8Array.of(0x30), derLength(inner.length), inner);
+}
+
+async function githubInstallationToken(env) {
+  const repository = String(env.CLOUDPILOT_GITHUB_REPOSITORY || DEFAULT_REPOSITORY).trim();
+  if (repository !== DEFAULT_REPOSITORY) throw new Error("GitHub adapter is restricted to the configured CloudPilot repository");
+  const appId = String(env.GITHUB_APP_ID || "").trim();
+  const installationId = String(env.GITHUB_APP_INSTALLATION_ID || "").trim();
+  const privateKey = typeof env.GITHUB_APP_PRIVATE_KEY === "string" ? env.GITHUB_APP_PRIVATE_KEY : "";
+  if (!/^[0-9]+$/.test(appId) || !/^[0-9]+$/.test(installationId) || !privateKey.trim()) {
+    throw new Error("GitHub App ID, installation ID and private key are required; repository adapter remains unavailable");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const payload = base64Url(new TextEncoder().encode(JSON.stringify({ iat: now - 60, exp: now + 540, iss: appId })));
+  const signingInput = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "pkcs8", pemBytes(privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(signingInput));
+  const jwt = signingInput + "." + base64Url(new Uint8Array(signature));
+  const response = await fetch("https://api.github.com/app/installations/" + installationId + "/access_tokens", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + jwt,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      repositories: ["cloudpilot"],
+      permissions: { contents: "write", actions: "write" },
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error("GitHub App installation-token exchange returned HTTP " + response.status);
+  const data = await response.json();
+  if (typeof data.token !== "string" || !data.token || !data.permissions
+      || data.permissions.contents !== "write" || data.permissions.actions !== "write"
+      ) {
+    throw new Error("GitHub App installation token did not grant the required repository-scoped permissions");
+  }
+  return { repository, token: data.token };
+}
+
+async function githubRequest(env, path, method = "GET", body, tokenOverride) {
+  const { token } = tokenOverride ? { token: tokenOverride } : await githubInstallationToken(env);
   const response = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + path, {
     method,
     headers: {
@@ -195,7 +273,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
   }
   if (tool === "web_research") return { tool, status: "completed", output: JSON.stringify(await research(input.query)) };
   if (tool === "repository_read") {
-    const { repository, token } = githubRepository(env);
+    const { repository, token } = await githubInstallationToken(env);
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
     const response = await fetch("https://api.github.com/repos/" + repository + "/contents/" + encodedPath + "?ref=main", {
       headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
@@ -221,9 +299,10 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
   if (tool === "repository_write") {
     const encodedPath = input.path.split("/").map(encodeURIComponent).join("/");
     let sha;
+    const { token } = await githubInstallationToken(env);
     const existing = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + "/contents/" + encodedPath + "?ref=main", {
       method: "GET",
-      headers: { authorization: "Bearer " + githubRepository(env).token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+      headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
       redirect: "error", signal: AbortSignal.timeout(15000),
     });
     if (existing.ok) {
@@ -235,7 +314,7 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
       if (input.expected_sha !== null) throw new Error("Approved repository file no longer exists; no write was made");
     } else throw new Error("GitHub pre-write check returned HTTP " + existing.status);
     const body = { message: "[CloudPilot approved] " + input.message, content: encodeBase64Utf8(input.content), branch: "main", ...(sha ? { sha } : {}) };
-    const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body);
+    const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body, token);
     return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit?.sha || null, html_url: result.content?.html_url || null }) };
   }
   if (tool === "cloudflare_staging" && input.operation === "verify") {

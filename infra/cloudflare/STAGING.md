@@ -34,7 +34,9 @@ Create/use the GitHub Actions environment named `cloudpilot-staging`.
 | Secret | Required scope / purpose |
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | Dedicated Cloudflare token with only the staging Worker and staging D1 permissions needed for deploy, migration and D1 query |
-| `CLOUDPILOT_GITHUB_TOKEN` | Fine-grained token restricted to `KUNDURUHIMANEESHREDDY/cloudpilot`; Contents read/write and Actions write only |
+| `GITHUB_APP_ID` | Numeric ID of the CloudPilot GitHub App |
+| `GITHUB_APP_INSTALLATION_ID` | Installation ID for the app installation restricted to `KUNDURUHIMANEESHREDDY/cloudpilot` |
+| `GITHUB_APP_PRIVATE_KEY` | RSA PEM private key for the GitHub App (PKCS#1 or PKCS#8); stored only as a GitHub environment secret |
 | `TELEGRAM_BOT_TOKEN` | Dedicated staging bot token, not the production bot |
 | `TELEGRAM_WEBHOOK_SECRET` | Dedicated staging webhook secret |
 
@@ -42,7 +44,7 @@ Create/use the GitHub Actions environment named `cloudpilot-staging`.
 
 - `TELEGRAM_STAGING_BOT_ID`: numeric Telegram bot ID returned by `getMe`.
 
-Do not use a Global GitHub token, organization-wide token, Cloudflare Global API Key or production Telegram credentials. The staging workflow installs the three Worker secrets from the GitHub environment; secret values are never committed to TOML or source files.
+Do not use a Global GitHub token, organization-wide token, Cloudflare Global API Key or production Telegram credentials. The staging workflow mints a short-lived installation token with Contents read/write and Actions write permissions, restricted to the `cloudpilot` repository. The Worker independently signs an RS256 App JWT and exchanges it for a fresh repository-scoped installation token per GitHub operation. The App ID, installation ID and private key are installed as Worker secrets; no static PAT or long-lived GitHub token is stored.
 
 ## Configure the staging Telegram bot securely
 
@@ -53,7 +55,7 @@ In GitHub, open **Settings → Environments → cloudpilot-staging**.
 
 - Under **Variables**, add `TELEGRAM_STAGING_BOT_ID` with the numeric ID returned by Telegram `getMe`. Do not set it to the production bot ID.
 - Under **Secrets**, add `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`. Keep the token in the GitHub secret store; never paste it into a workflow command, source file, TOML file or shell command argument.
-- Also add `CLOUDFLARE_API_TOKEN` and `CLOUDPILOT_GITHUB_TOKEN` as described above.
+- Also add `CLOUDFLARE_API_TOKEN`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY` as described above. The GitHub App installation must be restricted to this repository and grant Contents read/write plus Actions write.
 
 If you must manually inspect a dedicated staging bot token in a local PowerShell session, use a hidden prompt and pass it through standard input, never a command-line argument:
 
@@ -83,7 +85,7 @@ The CI and staging workflows use the runner's default labels: `self-hosted`, `Wi
 
 ## Bootstrap staging
 
-After all four GitHub environment secrets and `TELEGRAM_STAGING_BOT_ID` are configured:
+After all six GitHub environment secrets and `TELEGRAM_STAGING_BOT_ID` are configured:
 
 1. Open the repository's **Actions** tab.
 2. Select **CloudPilot Staging Deploy**.
@@ -91,7 +93,7 @@ After all four GitHub environment secrets and `TELEGRAM_STAGING_BOT_ID` are conf
 4. Approve the `cloudpilot-staging` environment gate if GitHub requests it.
 5. Keep the local runner online and wait for the workflow.
 
-The bootstrap sequence validates credentials and staging-only configuration, installs locked dependencies, runs tests/security gates, applies all pending reviewed migrations (currently through 0013) to staging D1 only, deploys the staging Worker, installs Worker secrets, verifies `/health` and `/ready`, registers the staging Telegram webhook and runs `infra/cloudflare/scripts/staging-acceptance.mjs`.
+The bootstrap sequence validates credentials and staging-only configuration, installs locked dependencies, runs tests/security gates, applies all pending reviewed migrations (through 0015) to staging D1 only, deploys the staging Worker, installs Worker secrets, verifies `/health` and `/ready`, registers the staging Telegram webhook and runs `infra/cloudflare/scripts/staging-acceptance.mjs`.
 
 If a required secret is missing or invalid, preflight stops before remote migrations or Worker deployment. Do not work around a failed preflight by using production credentials.
 

@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { buildToolAction, executeToolAdapter, hashToolAction, isSideEffectStep, validateToolInput } from "../src/tool-adapters.mjs";
 
+const { privateKey: githubPrivateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const env = {
-  CLOUDPILOT_GITHUB_TOKEN: "test-token",
+  GITHUB_APP_ID: "12345",
+  GITHUB_APP_INSTALLATION_ID: "98765",
+  GITHUB_APP_PRIVATE_KEY: githubPrivateKey.export({ type: "pkcs8", format: "pem" }),
   CLOUDPILOT_GITHUB_REPOSITORY: "KUNDURUHIMANEESHREDDY/cloudpilot",
   CLOUDPILOT_D1_DATABASE_ID: "2d9e4f2f-2f3c-4f50-93d1-eed89890f80e",
   TELEGRAM_BOT_TOKEN: "test-telegram-token",
@@ -51,6 +55,7 @@ test("repository read is scoped to the private CloudPilot repository and returns
   const originalFetch = globalThis.fetch;
   let requestUrl, headers;
   globalThis.fetch = async (url, options) => {
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
     requestUrl = String(url); headers = options.headers;
     return new Response(JSON.stringify({
       type: "file", encoding: "base64", sha: "blob-sha",
@@ -60,10 +65,40 @@ test("repository read is scoped to the private CloudPilot repository and returns
   try {
     const result = await executeToolAdapter(env, "repository_read", { path: "packages/example.ts" });
     assert.match(requestUrl, /api\.github\.com\/repos\/KUNDURUHIMANEESHREDDY\/cloudpilot\/contents\/packages\/example\.ts\?ref=main$/);
-    assert.equal(headers.authorization, "Bearer test-token");
+    assert.equal(headers.authorization, "Bearer test-installation-token");
     const output = JSON.parse(result.output);
     assert.match(output.content, /✓/);
     assert.equal(output.sha, "blob-sha");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("GitHub App authentication converts downloaded PKCS1 keys and requests a repository-scoped RS256 installation token", async () => {
+  const originalFetch = globalThis.fetch;
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  let claims, exchangeUrl, exchangeBody;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).includes("/app/installations/")) {
+      exchangeUrl = String(url);
+      const jwt = options.headers.authorization.slice("Bearer ".length);
+      claims = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
+      exchangeBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({ token: "scoped-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+  try {
+    const result = await executeToolAdapter({
+      ...env,
+      GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }),
+    }, "repository_read", { path: "README.md" });
+    assert.equal(result.status, "not_found");
+    assert.equal(exchangeUrl, "https://api.github.com/app/installations/98765/access_tokens");
+    assert.equal(claims.iss, "12345");
+    assert.equal(claims.exp - claims.iat, 600);
+    assert.deepEqual(exchangeBody, {
+      repositories: ["cloudpilot"],
+      permissions: { contents: "write", actions: "write" },
+    });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -72,6 +107,7 @@ test("repository write performs a SHA preflight and writes only the approved mai
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
     if (options.method === "GET") return new Response("not found", { status: 404 });
     return new Response(JSON.stringify({ content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/new.ts" }, commit: { sha: "commit-sha" } }), { status: 201 });
   };
@@ -79,10 +115,12 @@ test("repository write performs a SHA preflight and writes only the approved mai
     const result = await executeToolAdapter(env, "repository_write", {
       path: "packages/new.ts", content: "export const x = 1;", message: "Add example", expected_sha: null, branch: "main",
     });
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0].options.method, "GET");
-    assert.equal(calls[1].options.method, "PUT");
-    const body = JSON.parse(calls[1].options.body);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0].options.method, "POST");
+    assert.equal(calls[1].options.method, "GET");
+    assert.equal(calls[2].options.method, "PUT");
+    assert.equal(calls[1].options.headers.authorization, "Bearer test-installation-token");
+    const body = JSON.parse(calls[2].options.body);
     assert.equal(body.branch, "main");
     assert.equal(decodeURIComponent(escape(atob(body.content))), "export const x = 1;");
     assert.match(body.message, /^\[CloudPilot approved\]/);
@@ -94,6 +132,7 @@ test("staging adapter dispatches only the approved staging workflow to main", as
   const originalFetch = globalThis.fetch;
   let call;
   globalThis.fetch = async (url, options) => {
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
     call = { url: String(url), options };
     return new Response(null, { status: 204 });
   };
@@ -130,10 +169,10 @@ test("Telegram adapter can notify only the configured owner", async () => {
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("private repository tools fail closed when their token is absent", async () => {
+test("private repository tools fail closed when GitHub App credentials are absent", async () => {
   await assert.rejects(
     executeToolAdapter({}, "repository_read", { path: "README.md" }),
-    /GitHub token is not configured/,
+    /GitHub App ID, installation ID and private key are required/,
   );
 });
 
@@ -169,6 +208,7 @@ test("repository write rejects stale approved file SHAs without issuing a PUT", 
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
     return new Response(JSON.stringify({ type: "file", sha: "b".repeat(40) }), { status: 200 });
   };
   try {
@@ -178,14 +218,18 @@ test("repository write rejects stale approved file SHAs without issuing a PUT", 
       }),
       /changed since owner approval/,
     );
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].options.method, "GET");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].options.method, "POST");
+    assert.equal(calls[1].options.method, "GET");
   } finally { globalThis.fetch = originalFetch; }
 });
 
 test("repository read reports a missing path without attempting a write", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response("not found", { status: 404 });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    return new Response("not found", { status: 404 });
+  };
   try {
     const result = await executeToolAdapter(env, "repository_read", { path: "packages/new-file.ts" });
     assert.equal(result.status, "not_found");
