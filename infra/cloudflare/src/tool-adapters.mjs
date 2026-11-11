@@ -179,10 +179,13 @@ async function githubInstallationToken(env) {
   });
   if (!response.ok) throw new Error("GitHub App installation-token exchange returned HTTP " + response.status);
   const data = await response.json();
+  const grantedRepositories = Array.isArray(data.repositories)
+    ? data.repositories.map((item) => item?.full_name).filter((name) => typeof name === "string")
+    : [];
   if (typeof data.token !== "string" || !data.token || !data.permissions
       || data.permissions.contents !== "write" || data.permissions.actions !== "write"
-      ) {
-    throw new Error("GitHub App installation token did not grant the required repository-scoped permissions");
+      || grantedRepositories.length !== 1 || grantedRepositories[0] !== DEFAULT_REPOSITORY) {
+    throw new Error("GitHub App installation token did not grant the exact repository and required permissions");
   }
   return { repository, token: data.token };
 }

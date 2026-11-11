@@ -55,7 +55,7 @@ test("repository read is scoped to the private CloudPilot repository and returns
   const originalFetch = globalThis.fetch;
   let requestUrl, headers;
   globalThis.fetch = async (url, options) => {
-    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     requestUrl = String(url); headers = options.headers;
     return new Response(JSON.stringify({
       type: "file", encoding: "base64", sha: "blob-sha",
@@ -82,7 +82,7 @@ test("GitHub App authentication converts downloaded PKCS1 keys and requests a re
       const jwt = options.headers.authorization.slice("Bearer ".length);
       claims = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"));
       exchangeBody = JSON.parse(options.body);
-      return new Response(JSON.stringify({ token: "scoped-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+      return new Response(JSON.stringify({ token: "scoped-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     }
     return new Response("Not Found", { status: 404 });
   };
@@ -107,7 +107,7 @@ test("repository write performs a SHA preflight and writes only the approved mai
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
-    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     if (options.method === "GET") return new Response("not found", { status: 404 });
     return new Response(JSON.stringify({ content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/new.ts" }, commit: { sha: "commit-sha" } }), { status: 201 });
   };
@@ -132,7 +132,7 @@ test("staging adapter dispatches only the approved staging workflow to main", as
   const originalFetch = globalThis.fetch;
   let call;
   globalThis.fetch = async (url, options) => {
-    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     call = { url: String(url), options };
     return new Response(null, { status: 204 });
   };
@@ -208,7 +208,7 @@ test("repository write rejects stale approved file SHAs without issuing a PUT", 
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
-    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     return new Response(JSON.stringify({ type: "file", sha: "b".repeat(40) }), { status: 200 });
   };
   try {
@@ -227,7 +227,7 @@ test("repository write rejects stale approved file SHAs without issuing a PUT", 
 test("repository read reports a missing path without attempting a write", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
-    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+    if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
     return new Response("not found", { status: 404 });
   };
   try {

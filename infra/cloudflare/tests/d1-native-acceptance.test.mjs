@@ -716,7 +716,7 @@ test("ambiguous approved side-effect outcomes are never replayed by duplicate or
     let writeAttempts = 0;
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
-      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
         return streamedNimResponse("Preflight accepted for the already approved action.", 4, 3);
@@ -792,7 +792,7 @@ test("controlled inference executes the exact owner-approved agent action and fi
     let writeCompletions = 0;
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
-      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" } }), { status: 201 });
+      if (url.includes("/app/installations/")) return new Response(JSON.stringify({ token: "controlled-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
       if (url.startsWith("https://integrate.api.nvidia.com/")) {
         inferenceCalls++;
         return streamedNimResponse("Provider preflight accepted for the owner-approved action.", 4, 3);
