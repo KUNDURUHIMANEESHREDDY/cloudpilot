@@ -205,10 +205,11 @@ export async function safeFetchSource(url, fetchFn = null) {
     });
 
     // Handle manual redirects safely
-    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-      const nextLocation = new URL(res.headers.get("location"), currentUrl).toString();
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
       await res.body?.cancel().catch(() => {});
-      currentUrl = nextLocation;
+      if (!location) throw new Error("Redirect response is missing a valid Location header");
+      currentUrl = new URL(location, currentUrl).toString();
       redirects++;
       continue;
     }
@@ -216,10 +217,6 @@ export async function safeFetchSource(url, fetchFn = null) {
     if (res.status < 200 || res.status >= 400) {
       await res.body?.cancel().catch(() => {});
       throw new Error("HTTP status " + res.status);
-    }
-
-    if (res.status >= 300 && res.status < 400) {
-      throw new Error("Redirect response is missing a valid Location header");
     }
 
     // Enforce the cap while streaming; never buffer an unbounded response first.
