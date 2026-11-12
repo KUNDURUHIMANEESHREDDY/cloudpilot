@@ -93,12 +93,19 @@ async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER) {
     return hostname;
   }
 
-  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("DNS resolution timed out")), DNS_TIMEOUT_MS));
-  const resolution = Promise.allSettled([
-    resolver.resolve4(hostname),
-    resolver.resolve6(hostname)
-  ]);
-  const settled = await Promise.race([resolution, timeout]);
+  const settled = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("DNS resolution timed out")), DNS_TIMEOUT_MS);
+    Promise.allSettled([
+      resolver.resolve4(hostname),
+      resolver.resolve6(hostname)
+    ]).then(value => {
+      clearTimeout(timer);
+      resolve(value);
+    }, error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
   const records = settled.flatMap(item => item.status === "fulfilled" ? unwrapAnswers(item.value) : []);
   if (records.length === 0) {
     const errors = settled.filter(item => item.status === "rejected").map(item => String(item.reason?.code || item.reason?.message || "DNS error"));
