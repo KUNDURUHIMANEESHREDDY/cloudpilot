@@ -53,6 +53,11 @@ jobs:
           pnpm test:cloudflare-nim
           if ($LASTEXITCODE -ne 0) { throw "Cloudflare safety tests failed." }
 
+      - name: Validate production Worker bundle without deploying
+        run: |
+          pnpm exec wrangler deploy --dry-run --config infra/cloudflare/wrangler.toml
+          if ($LASTEXITCODE -ne 0) { throw "Cloudflare Worker dry-run bundle validation failed." }
+
       - name: Dependency vulnerability audit
         run: |
           pnpm audit --audit-level high
