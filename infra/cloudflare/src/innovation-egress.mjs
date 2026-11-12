@@ -88,7 +88,7 @@ function unwrapAnswers(records) {
 }
 
 async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER) {
-  const normalizedHost = String(hostname).replace(/^\\[|\\]$/g, "");
+  const normalizedHost = String(hostname).replace(/^\[|\]$/g, "");
   if (isIP(normalizedHost)) {
     if (!isPublicEvidenceIp(normalizedHost)) throw new Error("DNS pin rejected a non-public IP literal");
     return normalizedHost;
@@ -189,7 +189,7 @@ function parseHttpResponse(raw) {
 
 function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn = tlsConnect, timeoutMs = SOCKET_TIMEOUT_MS } = {}) {
   const secure = url.protocol === "https:";
-  const tlsHostname = url.hostname.replace(/^\\[|\\]$/g, "");
+  const tlsHostname = url.hostname.replace(/^\[|\]$/g, "");
   const port = Number(url.port || (secure ? 443 : 80));
   if (![80,443].includes(port) || (secure && port !== 443) || (!secure && port !== 80)) {
     throw new Error("Evidence egress only permits HTTP port 80 and HTTPS port 443");
