@@ -181,7 +181,10 @@ export function extractClaimKeywords(claim) {
  * - Restricts redirect count
  * - 4-second timeout
  */
-export async function safeFetchSource(url, fetchFn = fetch) {
+export async function safeFetchSource(url, fetchFn = null) {
+  if (typeof fetchFn !== "function") {
+    throw new Error("A trusted DNS-pinning egress fetch adapter is required; native Worker fetch is disabled for evidence URLs");
+  }
   let currentUrl = url;
   let redirects = 0;
 
@@ -258,7 +261,7 @@ export async function safeFetchSource(url, fetchFn = fetch) {
  * 6. Primary Source Verification: Validates official, research, or market_data designation.
  * 7. Hard-caps score <= 84 whenever validation fails.
  */
-export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
+export async function verifyCandidateEvidence(candidate, fetchFn = null) {
   const reasons = [];
 
   if (!candidate || typeof candidate !== "object") {
@@ -424,7 +427,7 @@ const INNOVATION_SYSTEM_PROMPT = [
  * Evaluates or generates an innovation candidate using NVIDIA Step 5 Preview.
  * If model is unavailable or inference fails, produces a deterministic evaluated candidate.
  */
-export async function evaluateInnovationCandidate(env, promptOverride = null, fetchFn = fetch) {
+export async function evaluateInnovationCandidate(env, promptOverride = null, fetchFn = null) {
   const prompt = promptOverride || "Generate the next 48-hour innovation project candidate for CloudPilot autonomous operations.";
   
   const canUseModel = isNvidiaNimConfigured(env)
@@ -505,7 +508,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
  * 4. Strictly creates draft task in awaiting_provider ONLY if verified score >= 90
  * 5. Notifies owner via Telegram if bot token is present
  */
-export async function runInnovationCycle(env, nowIso, fetchFn = fetch) {
+export async function runInnovationCycle(env, nowIso, fetchFn = null) {
   const candidate = await evaluateInnovationCandidate(env, null, fetchFn);
   
   // Persist candidate into agent_memory
