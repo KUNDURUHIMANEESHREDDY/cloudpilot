@@ -129,7 +129,7 @@ test("safe source fetch: rejects a redirect to a private IPv4-mapped IPv6 target
     calls++;
     return new Response(null, { status: 302, headers: { location: "http://[::ffff:127.0.0.1]/admin" } });
   };
-  await assert.rejects(() => safeFetchSource("https://example.com/start", mockFetch), /not a safe public HTTP/HTTPS address/);
+  await assert.rejects(() => safeFetchSource("https://example.com/start", mockFetch), /not a safe public HTTP\\/HTTPS address/);
   assert.equal(calls, 1);
 });
 
