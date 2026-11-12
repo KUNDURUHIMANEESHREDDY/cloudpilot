@@ -133,3 +133,16 @@ test("DNS-pinned fetch: rejects nonstandard ports", async () => {
   const fetcher = createDnsPinnedEvidenceFetcher({ resolver: resolverFor("evidence.example") });
   await assert.rejects(() => fetcher("https://evidence.example:8443/"), /only permits HTTP port 80 and HTTPS port 443/);
 });
+
+test("DNS-pinned fetch: propagates abort signals during DNS resolution", async () => {
+  const controller = new AbortController();
+  const fetcher = createDnsPinnedEvidenceFetcher({
+    resolver: {
+      resolve4: () => new Promise(() => {}),
+      resolve6: () => new Promise(() => {})
+    }
+  });
+  const pending = fetcher("https://slow-dns.example/", { signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("caller cancelled")), 10);
+  await assert.rejects(() => pending, /caller cancelled/);
+});
