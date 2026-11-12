@@ -197,6 +197,7 @@ function parseHttpResponse(raw) {
 }
 
 function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn = tlsConnect, timeoutMs = SOCKET_TIMEOUT_MS, signal = null } = {}) {
+  if (signal?.aborted) throw signal.reason || new Error("Evidence source request aborted");
   const secure = url.protocol === "https:";
   const tlsHostname = url.hostname.replace(/^\[|\]$/g, "");
   const port = Number(url.port || (secure ? 443 : 80));
