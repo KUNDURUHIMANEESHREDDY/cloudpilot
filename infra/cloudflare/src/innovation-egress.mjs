@@ -1,4 +1,4 @@
-import { resolve4, resolve6 } from "node:dns/promises";
+import dns from "node:dns";
 import { isIP } from "node:net";
 import { connect as tcpConnect } from "node:net";
 import { connect as tlsConnect } from "node:tls";
@@ -8,7 +8,10 @@ export const MAX_EVIDENCE_RESPONSE_BYTES = 128 * 1024;
 const MAX_RESPONSE_HEADER_BYTES = 16 * 1024;
 const DNS_TIMEOUT_MS = 2500;
 const SOCKET_TIMEOUT_MS = 4000;
-const DNS_RESOLVER = Object.freeze({ resolve4, resolve6 });
+const DNS_RESOLVER = Object.freeze({
+  resolve4: dns.promises.resolve4.bind(dns.promises),
+  resolve6: dns.promises.resolve6.bind(dns.promises)
+});
 
 function ipv4ToNumber(ip) {
   const parts = ip.split(".").map(Number);
@@ -87,25 +90,31 @@ function unwrapAnswers(records) {
   return (records || []).map(record => typeof record === "string" ? record : record?.address).filter(Boolean);
 }
 
-async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER) {
+async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER, signal = null) {
   const normalizedHost = String(hostname).replace(/^\[|\]$/g, "");
   if (isIP(normalizedHost)) {
     if (!isPublicEvidenceIp(normalizedHost)) throw new Error("DNS pin rejected a non-public IP literal");
     return normalizedHost;
   }
+  if (signal?.aborted) throw signal.reason || new Error("Evidence source request aborted");
 
   const settled = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("DNS resolution timed out")), DNS_TIMEOUT_MS);
+    let finished = false;
+    const finish = (error, value) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const onAbort = () => finish(signal.reason || new Error("Evidence source request aborted"));
+    const timer = setTimeout(() => finish(new Error("DNS resolution timed out")), DNS_TIMEOUT_MS);
+    signal?.addEventListener("abort", onAbort, { once: true });
     Promise.allSettled([
       resolver.resolve4(normalizedHost),
       resolver.resolve6(normalizedHost)
-    ]).then(value => {
-      clearTimeout(timer);
-      resolve(value);
-    }, error => {
-      clearTimeout(timer);
-      reject(error);
-    });
+    ]).then(value => finish(null, value), error => finish(error));
   });
   const records = settled.flatMap(item => item.status === "fulfilled" ? unwrapAnswers(item.value) : []);
   if (records.length === 0) {
@@ -187,7 +196,7 @@ function parseHttpResponse(raw) {
   return new Response([204, 304].includes(status) ? null : output, { status, headers });
 }
 
-function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn = tlsConnect, timeoutMs = SOCKET_TIMEOUT_MS } = {}) {
+function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn = tlsConnect, timeoutMs = SOCKET_TIMEOUT_MS, signal = null } = {}) {
   const secure = url.protocol === "https:";
   const tlsHostname = url.hostname.replace(/^\[|\]$/g, "");
   const port = Number(url.port || (secure ? 443 : 80));
@@ -202,10 +211,12 @@ function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn =
     let settled = false;
     const chunks = [];
     let total = 0;
+    const onAbort = () => finish(signal.reason || new Error("Evidence source request aborted"));
     const finish = (error, response) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       if (error) {
         socket.destroy?.();
         reject(error);
@@ -214,6 +225,11 @@ function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn =
       }
     };
     const timer = setTimeout(() => finish(new Error("Evidence source request timed out")), timeoutMs);
+    if (signal?.aborted) {
+      finish(signal.reason || new Error("Evidence source request aborted"));
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
     socket.once(secure ? "secureConnect" : "connect", () => {
       const path = (url.pathname || "/") + url.search;
       const request = [
@@ -263,8 +279,8 @@ export function createDnsPinnedEvidenceFetcher({
       throw new Error("Only credential-free HTTP(S) evidence URLs are permitted");
     }
     if (init.method && init.method !== "GET") throw new Error("Evidence egress is read-only");
-    const address = await resolvePublicAddress(url.hostname, resolver);
-    return requestPinned(url, address, { tcpConnectFn, tlsConnectFn, timeoutMs });
+    const address = await resolvePublicAddress(url.hostname, resolver, init.signal || null);
+    return requestPinned(url, address, { tcpConnectFn, tlsConnectFn, timeoutMs, signal: init.signal || null });
   };
 }
 
