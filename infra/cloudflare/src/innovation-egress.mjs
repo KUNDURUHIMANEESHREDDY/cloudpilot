@@ -88,16 +88,17 @@ function unwrapAnswers(records) {
 }
 
 async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER) {
-  if (isIP(hostname)) {
-    if (!isPublicEvidenceIp(hostname)) throw new Error("DNS pin rejected a non-public IP literal");
-    return hostname;
+  const normalizedHost = String(hostname).replace(/^\\[|\\]$/g, "");
+  if (isIP(normalizedHost)) {
+    if (!isPublicEvidenceIp(normalizedHost)) throw new Error("DNS pin rejected a non-public IP literal");
+    return normalizedHost;
   }
 
   const settled = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("DNS resolution timed out")), DNS_TIMEOUT_MS);
     Promise.allSettled([
-      resolver.resolve4(hostname),
-      resolver.resolve6(hostname)
+      resolver.resolve4(normalizedHost),
+      resolver.resolve6(normalizedHost)
     ]).then(value => {
       clearTimeout(timer);
       resolve(value);
@@ -183,11 +184,12 @@ function parseHttpResponse(raw) {
     }
   }
   if (output.length > MAX_EVIDENCE_RESPONSE_BYTES) throw new Error("Source response exceeds the 128KB verification limit");
-  return new Response(output, { status, headers });
+  return new Response([204, 304].includes(status) ? null : output, { status, headers });
 }
 
 function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn = tlsConnect, timeoutMs = SOCKET_TIMEOUT_MS } = {}) {
   const secure = url.protocol === "https:";
+  const tlsHostname = url.hostname.replace(/^\\[|\\]$/g, "");
   const port = Number(url.port || (secure ? 443 : 80));
   if (![80,443].includes(port) || (secure && port !== 443) || (!secure && port !== 80)) {
     throw new Error("Evidence egress only permits HTTP port 80 and HTTPS port 443");
@@ -195,7 +197,7 @@ function requestPinned(url, address, { tcpConnectFn = tcpConnect, tlsConnectFn =
 
   return new Promise((resolve, reject) => {
     const socket = secure
-      ? tlsConnectFn({ host: address, port, servername: url.hostname, rejectUnauthorized: true, ALPNProtocols: ["http/1.1"] })
+      ? tlsConnectFn({ host: address, port, ...(isIP(tlsHostname) ? {} : { servername: tlsHostname }), rejectUnauthorized: true, ALPNProtocols: ["http/1.1"] })
       : tcpConnectFn({ host: address, port });
     let settled = false;
     const chunks = [];
