@@ -207,12 +207,14 @@ export async function safeFetchSource(url, fetchFn = null) {
     // Handle manual redirects safely
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       const nextLocation = new URL(res.headers.get("location"), currentUrl).toString();
+      await res.body?.cancel().catch(() => {});
       currentUrl = nextLocation;
       redirects++;
       continue;
     }
 
     if (res.status < 200 || res.status >= 400) {
+      await res.body?.cancel().catch(() => {});
       throw new Error("HTTP status " + res.status);
     }
 
