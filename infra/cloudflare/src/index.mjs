@@ -54,6 +54,45 @@ function buildPlannerObjective(description,memoryRows){
  return (description+context).slice(0,4000);
 }
 function constantTimeEqual(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length)return false;let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a.charCodeAt(i)^b.charCodeAt(i);return mismatch===0;}
+
+async function handleTransactraCompletion(request,env){
+ if(request.method!=="POST")return json({error:"method_not_allowed"},405);
+ const secret=typeof env.TRANSACTRA_INFERENCE_SECRET==="string"?env.TRANSACTRA_INFERENCE_SECRET:"";
+ if(secret.length<32)return json({error:"inference_not_configured"},503);
+ const authorization=request.headers.get("authorization")||"";
+ const supplied=authorization.startsWith("Bearer ")?authorization.slice(7):"";
+ if(!constantTimeEqual(supplied,secret))return json({error:"unauthorized"},401);
+ if(!(request.headers.get("content-type")||"").toLowerCase().includes("application/json"))return json({error:"content_type_must_be_application_json"},415);
+ const declaredLength=Number(request.headers.get("content-length")||0);
+ if(declaredLength>12000)return json({error:"request_too_large"},413);
+ let raw;
+ try{raw=await request.text();}catch{return json({error:"invalid_request_body"},400);}
+ if(new TextEncoder().encode(raw).byteLength>12000)return json({error:"request_too_large"},413);
+ let body;
+ try{body=JSON.parse(raw);}catch{return json({error:"invalid_json"},400);}
+ if(!body||typeof body!=="object"||Array.isArray(body)||!Array.isArray(body.messages)||body.messages.length<1||body.messages.length>2)return json({error:"invalid_messages"},400);
+ const expectedModel=String(env.NVIDIA_NIM_MODEL||"");
+ if(body.model!==undefined&&body.model!==expectedModel)return json({error:"model_not_allowed"},400);
+ if(body.stream===true)return json({error:"streaming_not_supported"},400);
+ let systemPrompt="",input="",seenSystem=false,seenUser=false;
+ for(const message of body.messages){
+  if(!message||typeof message!=="object"||!["system","user"].includes(message.role)||typeof message.content!=="string"||!message.content.trim())return json({error:"invalid_message"},400);
+  if(message.role==="system"){if(seenSystem)return json({error:"multiple_system_messages_not_allowed"},400);seenSystem=true;systemPrompt=message.content;}
+  else{if(seenUser)return json({error:"multiple_user_messages_not_allowed"},400);seenUser=true;input=message.content;}
+ }
+ if(!seenUser)return json({error:"user_message_required"},400);
+ if(new TextEncoder().encode(systemPrompt+input).byteLength>8000)return json({error:"input_too_large"},413);
+ const maxOutputTokens=body.max_tokens===undefined?384:Number(body.max_tokens);
+ if(!Number.isSafeInteger(maxOutputTokens)||maxOutputTokens<1||maxOutputTokens>512)return json({error:"max_tokens_out_of_range"},400);
+ try{
+  const result=await completeNvidiaNim(env,{systemPrompt,input,maxOutputTokens,estimatedCostInr:0});
+  return json({id:"cloudpilot-"+crypto.randomUUID(),object:"chat.completion",created:Math.floor(Date.now()/1000),model:result.model,choices:[{index:0,message:{role:"assistant",content:result.output},finish_reason:"stop"}],usage:{prompt_tokens:result.usage.inputTokens,completion_tokens:result.usage.outputTokens,total_tokens:result.usage.inputTokens+result.usage.outputTokens}});
+ }catch(error){
+  const message=String(error instanceof Error?error.message:"unknown");
+  console.warn(JSON.stringify({event:"transactra_inference_rejected",reason:message.slice(0,180)}));
+  return json({error:message.includes("service is OFF")||message.includes("disabled")?"inference_disabled":"inference_unavailable"},503);
+ }
+}
 function telegramMessage(update){return update?.business_message||update?.message||null;}
 async function telegram(env,method,payload){const r=await fetch("https://api.telegram.org/bot"+env.TELEGRAM_BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});const data=await r.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));if(!r.ok||!data.ok)throw new Error("Telegram "+method+" failed: "+(data.description||r.status));return data.result;}
 async function recordTelegramWebhookDiagnostic(env,now,diagnostic){
@@ -526,6 +565,7 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url);
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
+  if(url.pathname==="/chat/completions")return handleTransactraCompletion(request,env);
   if(request.method==="GET"&&url.pathname==="/ready"){
    if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    if(isD1NativePlanner(env)){
