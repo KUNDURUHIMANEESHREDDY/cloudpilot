@@ -13,7 +13,8 @@ import {
   normalizeUrl,
   isSafePublicUrl,
   claimSimilarity,
-  extractClaimKeywords
+  extractClaimKeywords,
+  safeFetchSource
 } from "../src/innovation-pipeline.mjs";
 import { handleWhatsAppVerification, handleWhatsAppWebhook } from "../src/whatsapp-handler.mjs";
 
@@ -104,6 +105,71 @@ test("url normalizer & SSRF protection: strictly rejects loopback, link-local an
   assert.equal(isSafePublicUrl("https://cloudflare.com/docs"), true);
   assert.equal(normalizeUrl("https://example.com:443/docs/#section"), "https://example.com/docs");
   assert.equal(normalizeUrl("http://127.0.0.1:80/path/"), null);
+});
+
+test("SSRF guard: rejects reserved IPv4, IPv4-mapped IPv6 and non-global IPv6 literals", () => {
+  for (const url of [
+    "http://100.64.0.1/",
+    "http://192.0.2.10/",
+    "http://198.18.0.1/",
+    "http://203.0.113.9/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:10.0.0.1]/",
+    "http://[fe80::1]/",
+    "http://[fd00::1]/",
+    "http://[2001:db8::1]/",
+    "http://[::]/"
+  ]) assert.equal(isSafePublicUrl(url), false, url);
+  assert.equal(isSafePublicUrl("https://[2606:4700:4700::1111]/"), true);
+});
+
+test("safe source fetch: rejects a redirect to a private IPv4-mapped IPv6 target", async () => {
+  let calls = 0;
+  const mockFetch = async () => {
+    calls++;
+    return new Response(null, { status: 302, headers: { location: "http://[::ffff:127.0.0.1]/admin" } });
+  };
+  await assert.rejects(() => safeFetchSource("https://example.com/start", mockFetch), /not a safe public HTTP/HTTPS address/);
+  assert.equal(calls, 1);
+});
+
+test("safe source fetch: enforces the 128KB cap while streaming", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(96 * 1024));
+      controller.enqueue(new Uint8Array(64 * 1024));
+      controller.close();
+    }
+  });
+  const mockFetch = async () => new Response(body, { status: 200 });
+  await assert.rejects(() => safeFetchSource("https://example.com/large", mockFetch), /exceeds the 128KB verification limit/);
+});
+
+test("evidence validator: empty substantive-keyword set never counts as a claim match", async () => {
+  const candidate = {
+    title: "Empty Keyword Claim",
+    quality_score: 95,
+    cost_estimate_inr: 0,
+    acceptance_criteria: [
+      "Criterion 1: Concrete measurable behavior specification",
+      "Criterion 2: Zero-cost sandbox execution with no leaks",
+      "Criterion 3: Verified cleanup and rollback on failure"
+    ],
+    metrics: ["Metric 1: 99.9% uptime", "Metric 2: 0 ms delay"],
+    evidence: [
+      { url: "https://one.example.com/a", publisher: "One", claim: "the and with from have been were which their there about after will would could should project system cloudpilot service using used", kind: "official" },
+      { url: "https://two.example.net/b", publisher: "Two", claim: "Cloudflare Workers edge runtime execution", kind: "research" },
+      { url: "https://three.example.org/c", publisher: "Three", claim: "NVIDIA inference microservices platform", kind: "news" }
+    ]
+  };
+  const mockFetch = async (url) => new Response(
+    url.includes("two.example") ? "Cloudflare Workers edge runtime execution" :
+    url.includes("three.example") ? "NVIDIA inference microservices platform" :
+    "General public documentation without relevant claim keywords",
+    { status: 200 }
+  );
+  const audit = await verifyCandidateEvidence(candidate, mockFetch);
+  assert.equal(audit.claimMatchedSources, 2);
 });
 
 test("near-duplicate claim detection: identifies semantic overlap using Jaccard similarity", () => {
