@@ -131,7 +131,7 @@ test("safe source fetch: rejects a redirect to a private IPv4-mapped IPv6 target
   };
   await assert.rejects(
     () => safeFetchSource("https://example.com/start", mockFetch),
-    (error) => error.message.includes("not a safe public HTTP/HTTPS address")
+    (error) => error.message.includes("not a safe public HTTP(S) address")
   );
   assert.equal(calls, 1);
 });
