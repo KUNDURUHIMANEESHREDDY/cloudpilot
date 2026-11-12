@@ -1,4 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimConfigured, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
+import { createDnsPinnedEvidenceFetcher } from "./innovation-egress.mjs";
 
 export const CANDIDATE_CYCLE_HOURS = 48;
 export const MINIMUM_EVIDENCE_SCORE = 90;
@@ -508,7 +509,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
  * 4. Strictly creates draft task in awaiting_provider ONLY if verified score >= 90
  * 5. Notifies owner via Telegram if bot token is present
  */
-export async function runInnovationCycle(env, nowIso, fetchFn = null) {
+export async function runInnovationCycle(env, nowIso, fetchFn = createDnsPinnedEvidenceFetcher()) {
   const candidate = await evaluateInnovationCandidate(env, null, fetchFn);
   
   // Persist candidate into agent_memory
