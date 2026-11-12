@@ -363,6 +363,29 @@ test("actual end-to-end innovation pipeline: runInnovationCycle processes candid
   }
 });
 
+test("production evidence fetching fails closed without a DNS-pinning egress adapter", async () => {
+  await assert.rejects(
+    () => safeFetchSource("https://example.com/evidence"),
+    /trusted DNS-pinning egress fetch adapter is required/
+  );
+});
+
+test("deterministic fallback can never create a task or claim a passing score", async () => {
+  const { DB, sqlite, close } = createTestD1();
+  try {
+    const env = { DB, TELEGRAM_OWNER_ID: "8593447241" };
+    const { candidate, createdTaskId } = await runInnovationCycle(env, "2026-11-12T00:00:00.000Z");
+    assert.equal(candidate.generated_by, "deterministic-fallback");
+    assert.equal(candidate.quality_score, 75);
+    assert.equal(candidate.build_recommended, false);
+    assert.equal(candidate.evidence_audit.valid, false);
+    assert.equal(createdTaskId, null);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM tasks").get().count, 0);
+  } finally {
+    close();
+  }
+});
+
 test("48-hour innovation cycle: detects due time correctly based on heartbeats", async () => {
   const { DB, close } = createTestD1();
   try {
