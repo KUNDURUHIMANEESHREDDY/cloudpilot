@@ -70,7 +70,7 @@ function isNonPublicIPv4(a, b, c, d) {
 }
 
 function parseIPv6Groups(host) {
-  let value = host.replace(/^\\[|\\]$/g, "").toLowerCase();
+  let value = host.replace(/^\[|\]$/g, "").toLowerCase();
   if (value.includes("%")) return null;
   if (value.includes(".")) {
     const split = value.lastIndexOf(":");
@@ -109,12 +109,12 @@ export function isSafePublicUrl(urlString) {
     const u = new URL(urlString);
     if (u.protocol !== "https:" && u.protocol !== "http:") return false;
     if (u.username || u.password) return false;
-    const host = u.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (!host || host === "localhost" || host.endsWith(".localhost") ||
         host.endsWith(".local") || host.endsWith(".internal") ||
         host === "metadata.google.internal") return false;
     if (host.includes(":")) return !isNonPublicIPv6(host);
-    const ipv4Match = /^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/.exec(host);
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
     if (ipv4Match) {
       const octets = ipv4Match.slice(1).map(Number);
       if (octets.some(n => n > 255)) return false;
