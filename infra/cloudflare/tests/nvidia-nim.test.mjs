@@ -12,6 +12,7 @@ import {
 
 const now = Date.parse("2026-11-10T12:00:00.000Z");
 const validEnv = {
+  CLOUDPILOT_ENV: "development",
   NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
   NVIDIA_NIM_FALLBACK_MODELS: "",
@@ -130,3 +131,49 @@ test("blocks inference before network access when production entitlement is abse
 });
 
 
+
+
+test("production cannot treat Developer Program preview access as production entitlement", () => {
+  const productionEnv = { ...validEnv, CLOUDPILOT_ENV: "production" };
+  const readiness = getNvidiaNimReadiness(productionEnv, true, now);
+  assert.equal(readiness.status, "disabled");
+  assert.equal(readiness.configured, false);
+  assert.equal(readiness.runtime_enabled, true);
+  assert.equal(readiness.developer_access_verified, true);
+  assert.equal(readiness.zero_cost_verified, false);
+  assert.equal(readiness.production_eligible, false);
+  assert.equal(readiness.billing_mode, "developer_program_preview_not_production_eligible");
+  assert.equal(readiness.reason, "production_entitlement_unverified");
+  assert.equal(isNvidiaNimZeroCostConfirmed(productionEnv, now), false);
+  assert.equal(isNvidiaNimConfigured(productionEnv, now), false);
+});
+
+test("production preview inference is blocked before any provider network request", async () => {
+  let fetchCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    throw new Error("Production preview request must never reach NVIDIA");
+  };
+  try {
+    await assert.rejects(
+      completeNvidiaNim({
+        ...validEnv,
+        CLOUDPILOT_ENV: "production",
+        DB: {
+          prepare() {
+            const statement = {
+              bind() { return statement; },
+              async first() { return { enabled: 1 }; }
+            };
+            return statement;
+          }
+        }
+      }, request),
+      /not production-eligible/
+    );
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

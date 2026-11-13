@@ -789,6 +789,7 @@ test("controlled inference executes the exact owner-approved agent action and fi
     const env = controlledInferenceEnv(DB);
     let inferenceCalls = 0;
     let prewriteChecks = 0;
+    let postwriteChecks = 0;
     let writeCompletions = 0;
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input);
@@ -798,14 +799,23 @@ test("controlled inference executes the exact owner-approved agent action and fi
         return streamedNimResponse("Provider preflight accepted for the owner-approved action.", 4, 3);
       }
       if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "GET") {
-        prewriteChecks++;
-        return new Response("Not Found", { status: 404 });
+        if (prewriteChecks === 0) {
+          prewriteChecks++;
+          return new Response("Not Found", { status: 404 });
+        }
+        postwriteChecks++;
+        return new Response(JSON.stringify({
+          type: "file",
+          sha: "c".repeat(40),
+          encoding: "base64",
+          content: Buffer.from("export const ambiguousOutcomeFixture = true;", "utf8").toString("base64"),
+        }), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (url.includes("/contents/packages/ambiguous-outcome-fixture.ts") && init.method === "PUT") {
         writeCompletions++;
         return new Response(JSON.stringify({
           commit: { sha: "a".repeat(40) },
-          content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/ambiguous-outcome-fixture.ts" },
+          content: { sha: "c".repeat(40), html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/ambiguous-outcome-fixture.ts" },
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
       throw new Error("Unexpected outbound request in controlled inference test");
@@ -816,6 +826,7 @@ test("controlled inference executes the exact owner-approved agent action and fi
     assert.deepEqual(dispatch, { dispatched: 1 });
     assert.equal(inferenceCalls, 1);
     assert.equal(prewriteChecks, 1);
+    assert.equal(postwriteChecks, 1);
     assert.equal(writeCompletions, 1);
     const step = sqlite.prepare("SELECT status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=?").get(taskId);
     assert.equal(step.status, "succeeded");
@@ -824,8 +835,14 @@ test("controlled inference executes the exact owner-approved agent action and fi
     assert.deepEqual(JSON.parse(step.evaluation_json), {
       decision: "accepted",
       accepted: true,
-      rationale: "The exact owner-approved tool action completed and returned a verifiable adapter response.",
+      rationale: "The exact owner-approved side effect completed and passed its independent provider read-after-write or health/readiness verification.",
       evidence_required: [],
+      verification: {
+        status: "verified",
+        method: "github_contents_read_after_write",
+        file_sha: "c".repeat(40),
+        commit_sha: "a".repeat(40),
+      },
     });
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE task_id=?").get(taskId).status, "consumed");
     assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "running");
@@ -835,6 +852,92 @@ test("controlled inference executes the exact owner-approved agent action and fi
     assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "succeeded");
     assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "completed");
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "linked");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("approved staging deployment is dispatched once and held for asynchronous verification", async () => {
+  const { DB, sqlite, close } = createD1();
+  const originalFetch = globalThis.fetch;
+  try {
+    const taskId = "tg-approved-staging-deploy-async";
+    const now = new Date().toISOString();
+    const step = {
+      id: "step-1",
+      agent: "operator",
+      tool: "cloudflare_staging",
+      description: "Deploy the isolated staging Worker.",
+      acceptance_criteria: "The staging workflow completes health and readiness checks.",
+      risk: "high",
+      depends_on: [],
+      tool_input: { environment: "staging", operation: "deploy" },
+    };
+    const plan = { version: 2, title: "Approved staging deployment", objective: "Deploy staging safely.", steps: [step] };
+    const action = buildToolAction(step);
+    const actionJson = JSON.stringify(action);
+    const actionHash = await hashToolAction(action);
+    const approvalId = "95555555-5555-4555-8555-555555555555";
+
+    sqlite.prepare("INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,'telegram',?,?,?,'awaiting_provider',?,?)")
+      .run(taskId, "dispatch-" + taskId, OWNER, plan.objective, now, now);
+    sqlite.prepare("INSERT INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at,decided_at) VALUES (?,?,?,'approved',?,?,?)")
+      .run("approval-" + taskId, taskId, OWNER, now, "2099-01-01T00:00:00.000Z", now);
+    sqlite.prepare("INSERT INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at,started_at) VALUES (?,?,'awaiting_provider',0,3,?,?,?)")
+      .run("run-" + taskId, taskId, now, now, now);
+    sqlite.prepare("INSERT INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,2,'nvidia-nim','stepfun-ai/step-5-preview','approved',?,?,?)")
+      .run("plan-" + taskId, taskId, JSON.stringify(plan), now, now);
+    sqlite.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?)")
+      .run("job-" + taskId, taskId, now, now, now);
+    sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,?,?, 'retry',0,?,?,?)")
+      .run(taskId + ":step-1", taskId, step.id, step.agent, step.tool, JSON.stringify({ description: step.description, acceptance_criteria: step.acceptance_criteria, risk: step.risk, depends_on: [], tool_input: step.tool_input }), now, now);
+    sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'approved',?,?,?,?)")
+      .run(approvalId, taskId, step.id, OWNER, actionHash, actionJson, now, "2099-01-01T00:00:00.000Z");
+    sqlite.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,1,?,?)")
+      .run(OWNER, OWNER, now);
+
+    const env = {
+      ...controlledInferenceEnv(DB),
+      CLOUDPILOT_ENV: "staging",
+      CLOUDPILOT_D1_DATABASE_ID: "e7292f55-c90e-4d34-8b77-c97c3e5ec15a",
+      CLOUDPILOT_STAGING_BASE_URL: "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev",
+    };
+    let inferenceCalls = 0;
+    let workflowDispatches = 0;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (url.includes("/app/installations/")) {
+        return new Response(JSON.stringify({
+          token: "controlled-installation-token",
+          permissions: { contents: "write", actions: "write" },
+          repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }],
+        }), { status: 201 });
+      }
+      if (url.startsWith("https://integrate.api.nvidia.com/")) {
+        inferenceCalls++;
+        return streamedNimResponse("Provider preflight accepted for the already approved staging deployment.", 4, 3);
+      }
+      if (url.includes("/actions/workflows/deploy-staging.yml/dispatches")) {
+        workflowDispatches++;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected outbound request in approved staging deployment test");
+    };
+
+    const first = await processD1NativeApprovedJobs(env, Date.now(), now);
+    assert.deepEqual(first, { dispatched: 1 });
+    assert.equal(inferenceCalls, 1);
+    assert.equal(workflowDispatches, 1);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "consumed");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=?").get(taskId).status, "needs_review");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "blocked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.agent_dispatched'").get(taskId).total, 1);
+
+    const second = await processD1NativeApprovedJobs(env, Date.now(), new Date(Date.now() + 1000).toISOString());
+    assert.deepEqual(second, { dispatched: 0 });
+    assert.equal(inferenceCalls, 1, "a consumed approval must not repeat inference or workflow dispatch");
+    assert.equal(workflowDispatches, 1, "an accepted workflow dispatch must never be duplicated");
   } finally {
     globalThis.fetch = originalFetch;
     close();

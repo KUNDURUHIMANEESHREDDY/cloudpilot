@@ -675,7 +675,7 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   assert.match(sent[0].text, /API key secret: missing/);
   assert.match(sent[0].text, /Model configured: no/);
   assert.match(sent[0].text, /Zero-cost eligibility: not confirmed/);
-  assert.match(sent[0].text, /Inference: LOCKED by a missing configuration or runtime gate/);
+  assert.match(sent[0].text, /Inference: LOCKED by production eligibility, configuration, or runtime gate/);
   assert.match(sent[0].text, /Paid\/external fallback: none/);
 });
 

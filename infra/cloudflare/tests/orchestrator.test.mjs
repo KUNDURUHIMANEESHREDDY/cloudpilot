@@ -124,7 +124,10 @@ test("approved side-effect result is accepted only when the adapter confirms com
     objective: "Write an approved source file",
     step,
     stepApprovalVerified: true,
-    result: JSON.stringify({ tool: "repository_write", adapter_status: "completed", adapter_output: '{"commit":"abc"}' }),
+    result: JSON.stringify({ tool: "repository_write", adapter_status: "completed", adapter_output: JSON.stringify({
+      commit: "abc",
+      verification: { status: "verified", method: "github_contents_read_after_write", file_sha: "a".repeat(40), commit_sha: "b".repeat(40) },
+    }) }),
   });
   assert.equal(accepted.decision, "accepted");
   const blocked = await evaluateOrchestratorStep({}, {}, {

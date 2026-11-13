@@ -1,4 +1,4 @@
-import { evaluateOrchestratorStep, replanOrchestratorFailure, validateApprovedExecutionPlan, requiresOwnerStepApproval } from "./orchestrator.mjs";
+import { evaluateOrchestratorStep, replanOrchestratorFailure, validateApprovedExecutionPlan, requiresOwnerStepApproval, isStagingEnvironment } from "./orchestrator.mjs";
 import { runAgentWorker, isAgentExecutionEnabled } from "./agent-runtime.mjs";
 import { buildToolAction, hashToolAction } from "./tool-adapters.mjs";
 
@@ -7,8 +7,46 @@ export function hasAcceptedStepEvidence(rows) {
     if (row.status !== "succeeded" || typeof row.result_text !== "string" || !row.result_text.trim()) return false;
     try {
       const evidence = JSON.parse(row.evaluation_json || "null");
-      return evidence?.decision === "accepted" && evidence?.accepted === true
-        && typeof evidence.rationale === "string" && evidence.rationale.trim().length > 0;
+      if (evidence?.decision !== "accepted" || evidence?.accepted !== true
+          || typeof evidence.rationale !== "string" || !evidence.rationale.trim()) return false;
+      const verification = evidence.verification;
+      if (row.tool === "repository_write") {
+        return verification?.status === "verified"
+          && verification?.method === "github_contents_read_after_write"
+          && /^[0-9a-f]{40}$/i.test(String(verification?.file_sha || ""))
+          && /^[0-9a-f]{40}$/i.test(String(verification?.commit_sha || ""));
+      }
+      if (row.tool === "telegram_notify") {
+        return verification?.status === "provider_acknowledged"
+          && verification?.provider === "telegram"
+          && Number.isInteger(verification?.message_id)
+          && typeof verification?.chat_id === "string";
+      }
+      if (row.tool === "cloudflare_staging") {
+        let action;
+        try { action = JSON.parse(row.input_json || "{}"); } catch { action = null; }
+        const operation = action?.tool_input?.operation || "deploy";
+        if (operation === "verify") {
+          let adapter;
+          let output;
+          try {
+            adapter = JSON.parse(row.result_text);
+            output = JSON.parse(adapter?.adapter_output || "null");
+          } catch {
+            return false;
+          }
+          return adapter?.tool === "cloudflare_staging"
+            && adapter?.adapter_status === "completed"
+            && output?.health === "ok" && output?.ready === true
+            && output?.planner === "d1-native";
+        }
+        return verification?.status === "verified"
+          && verification?.method === "workflow_health_and_readiness"
+          && verification?.health === "ok" && verification?.ready === true
+          && typeof verification?.workflow_run_url === "string"
+          && typeof verification?.commit === "string";
+      }
+      return true;
     } catch {
       return false;
     }
@@ -36,9 +74,9 @@ export async function finalizeD1NativeCompletedJobs(env, now) {
     if (Number(claimed?.meta?.changes || 0) !== 1) continue;
     try {
       let plan;
-      try { plan = validateApprovedExecutionPlan(JSON.parse(job.plan_json)); }
+      try { plan = validateApprovedExecutionPlan(JSON.parse(job.plan_json), { allowStaging: isStagingEnvironment(env) }); }
       catch { throw new Error("Stored execution plan failed finalization validation"); }
-      const ledger = await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
+      const ledger = await env.DB.prepare("SELECT step_id,sequence_no,tool,input_json,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows = ledger?.results || [];
       if (rows.length !== plan.steps.length || !hasAcceptedStepEvidence(rows)) {
         await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
@@ -166,13 +204,13 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
     try {
       let plan;
       try { plan = JSON.parse(job.plan_json); } catch { throw new Error("Stored execution plan is invalid JSON"); }
-      plan = validateApprovedExecutionPlan(plan);
+      plan = validateApprovedExecutionPlan(plan, { allowStaging: isStagingEnvironment(env) });
       for (let i=0;i<plan.steps.length;i++) {
         const step=plan.steps[i];
         await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,step.tool,JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk,depends_on:step.depends_on,tool_input:step.tool_input}),now,now).run();
       }
       await env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Previous agent lease expired; replay withheld to avoid duplicate side effects',updated_at=? WHERE task_id=? AND status='leased' AND lease_until<=?").bind(now,job.task_id,now).run();
-      const ledger=await env.DB.prepare("SELECT step_id,sequence_no,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
+      const ledger=await env.DB.prepare("SELECT step_id,sequence_no,tool,input_json,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows=ledger?.results||[];
       if(rows.length!==plan.steps.length)throw new Error("Step ledger does not match approved plan");
       if (rows.every(row => row.status === "succeeded") && !hasAcceptedStepEvidence(rows)) {
@@ -236,6 +274,16 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
       ]);
       const priorResults=prior.filter(row=>row.status==="succeeded").map(row=>({step_id:row.step_id,result_text:row.result_text}));
       const worker=await runAgentWorker(env,step,{objective:job.description,priorResults,taskId:job.task_id,requiresApproval:requiresOwnerStepApproval(step),approvedAction});
+      if (worker.status === "pending") {
+        const detail = String(worker.result || "Approved asynchronous tool was dispatched; independent workflow verification is pending").slice(0, 5000);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error='Approved asynchronous tool dispatched; waiting for independent workflow verification',updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(now,job.task_id,pending.step_id,stepLease),
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Approved asynchronous tool dispatched; waiting for independent workflow verification',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.agent_dispatched",detail,now),
+        ]);
+        dispatched++;
+        continue;
+      }
       if(worker.status!=="completed") {
         const stepStatus="needs_review";
         const message=String(worker.error||"Agent step blocked; owner review required and automatic replay withheld").slice(0,500);

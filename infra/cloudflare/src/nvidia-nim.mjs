@@ -1,5 +1,6 @@
 const PROVIDER = "nvidia-nim";
-// No CloudPilot-imposed daily request or token ceiling. NVIDIA account limits and billing terms remain authoritative.
+// Development-only allowance. Production inference is blocked until a licensed endpoint
+// and independently enforced account-level budget controls are implemented.
 const MAX_REQUESTS_PER_DAY = Number.MAX_SAFE_INTEGER;
 const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
 const MAX_INPUT_BYTES = 8000;
@@ -35,12 +36,30 @@ export function getNvidiaNimModels(env) {
   return [primary];
 }
 
+function isProductionEnvironment(env) {
+  return String(env?.CLOUDPILOT_ENV || "").trim().toLowerCase() === "production";
+}
+
 export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
-  return isNvidiaNimDeveloperAccessConfirmed(env, now)
+  return !isProductionEnvironment(env)
+    && isNvidiaNimDeveloperAccessConfirmed(env, now)
     && env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0";
 }
 
 export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
+  if (isProductionEnvironment(env)) {
+    return {
+      status: "disabled",
+      configured: false,
+      runtime_enabled: Boolean(runtimeEnabled),
+      developer_access_verified: isNvidiaNimDeveloperAccessConfirmed(env, now),
+      zero_cost_verified: false,
+      production_eligible: false,
+      billing_mode: "developer_program_preview_not_production_eligible",
+      models: [],
+      reason: "production_entitlement_unverified",
+    };
+  }
   const developerAccess = isNvidiaNimDeveloperAccessConfirmed(env, now);
   const zeroCost = isNvidiaNimZeroCostConfirmed(env, now);
   const configured = isNvidiaNimConfigured(env, now);
@@ -65,6 +84,9 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
 }
 
 function validateConfig(env, now = Date.now()) {
+  if (isProductionEnvironment(env)) {
+    throw new Error("NVIDIA NIM Developer Program preview access is not production-eligible; production requires a separately licensed NVIDIA AI Enterprise deployment, an approved production endpoint, and independently enforced spend controls");
+  }
   if (!isNvidiaNimDeveloperAccessConfirmed(env, now)) {
     throw new Error("NVIDIA NIM disabled: fresh NVIDIA Developer Program access verification is required");
   }

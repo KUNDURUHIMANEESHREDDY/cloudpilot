@@ -218,6 +218,22 @@ function decodeBase64Utf8(value) {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
+export function verifyRepositoryWriteEvidence(expectedContent, writeResult, readBack) {
+  if (typeof expectedContent !== "string" || !readBack || readBack.type !== "file"
+      || typeof readBack.sha !== "string" || readBack.sha !== writeResult?.content?.sha
+      || readBack.encoding !== "base64" || typeof readBack.content !== "string"
+      || decodeBase64Utf8(readBack.content) !== expectedContent
+      || typeof writeResult?.commit?.sha !== "string" || !/^[0-9a-f]{40}$/i.test(writeResult.commit.sha)) {
+    throw new Error("Repository write read-after-write verification did not match the exact approved content");
+  }
+  return {
+    status: "verified",
+    method: "github_contents_read_after_write",
+    file_sha: readBack.sha,
+    commit_sha: writeResult.commit.sha,
+  };
+}
+
 function encodeBase64Utf8(value) {
   const bytes = new TextEncoder().encode(value);
   let binary = "";
@@ -318,7 +334,18 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
     } else throw new Error("GitHub pre-write check returned HTTP " + existing.status);
     const body = { message: "[CloudPilot approved] " + input.message, content: encodeBase64Utf8(input.content), branch: "main", ...(sha ? { sha } : {}) };
     const result = await githubRequest(env, "/contents/" + encodedPath, "PUT", body, token);
-    return { tool, status: "completed", output: JSON.stringify({ repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit?.sha || null, html_url: result.content?.html_url || null }) };
+    const verificationResponse = await fetch("https://api.github.com/repos/" + DEFAULT_REPOSITORY + "/contents/" + encodedPath + "?ref=main", {
+      method: "GET",
+      headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (!verificationResponse.ok) throw new Error("Repository write was accepted but read-after-write verification returned HTTP " + verificationResponse.status);
+    const verified = await verificationResponse.json();
+    const verification = verifyRepositoryWriteEvidence(input.content, result, verified);
+    return { tool, status: "completed", output: JSON.stringify({
+      repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit.sha, html_url: result.content?.html_url || null,
+      verification,
+    }) };
   }
   if (tool === "cloudflare_staging" && input.operation === "verify") {
     const rawBase = typeof env.CLOUDPILOT_STAGING_BASE_URL === "string" ? env.CLOUDPILOT_STAGING_BASE_URL.trim() : "";
@@ -366,8 +393,14 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
       redirect: "error", signal: AbortSignal.timeout(12000),
     });
     const data = await response.json().catch(() => null);
-    if (!response.ok || data?.ok !== true) throw new Error("Owner Telegram notification failed with HTTP " + response.status);
-    return { tool, status: "completed", output: JSON.stringify({ delivered_to_owner: true, message_id: data.result?.message_id || null }) };
+    if (!response.ok || data?.ok !== true || !Number.isInteger(data.result?.message_id)
+        || String(data.result?.chat?.id || "") !== ownerId) {
+      throw new Error("Owner Telegram notification failed provider acknowledgement with HTTP " + response.status);
+    }
+    return { tool, status: "completed", output: JSON.stringify({
+      delivered_to_owner: true, message_id: data.result.message_id,
+      verification: { status: "provider_acknowledged", provider: "telegram", chat_id: ownerId, message_id: data.result.message_id },
+    }) };
   }
   throw new Error("No authorized tool adapter is registered for " + String(tool));
 }

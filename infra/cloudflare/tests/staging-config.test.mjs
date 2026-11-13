@@ -63,8 +63,10 @@ test("production Worker remains bound only to its production D1 and queues", () 
   assert.equal(scalar(production, "MEM0_ENABLED"), "true", "production Mem0 synchronization is intentionally enabled after the live outbox-to-provider acceptance test");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
-  assert.equal(scalar(production, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "true", "production agent execution is enabled behind separate owner approvals and evidence gates");
-  assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "true", "production NIM inference is enabled with the zero-cost guard and no fallbacks");
+  assert.equal(scalar(production, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false", "production agent execution remains locked until a licensed provider is verified");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "false");
+  assert.equal(scalar(production, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
+  assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "false", "Developer Program preview inference is not production-eligible");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
   assert.deepEqual(configuredQueues, ["cloudpilot-events", "cloudpilot-events"]);
   assert.match(production, /dead_letter_queue = "cloudpilot-events-dlq"/);
@@ -89,6 +91,9 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0013_memory_lifecycle.sql",
     "0014_nvidia_runtime_control.sql",
     "0015_orchestrator_step_evidence.sql",
+    "0016_model_registry_and_task_routing.sql",
+    "0017_telegram_outbox_delivery_leases.sql",
+    "0018_model_runtime_usage.sql",
   ]);
   const runtimeControl = readFileSync(resolve(migrationsDir, "0014_nvidia_runtime_control.sql"), "utf8");
   assert.match(runtimeControl, /CREATE TABLE IF NOT EXISTS nvidia_runtime_control/);

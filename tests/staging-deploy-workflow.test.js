@@ -43,3 +43,34 @@ test('staging bot ID runbook uses a hidden prompt and keeps the token out of com
   assert.match(runbook, /→ Secrets/);
   assert.match(runbook, /do not set it to the production bot ID/i);
 });
+
+test('staging acceptance performs a Worker redeploy and verifies durable state afterward', () => {
+  const acceptance = readFileSync(resolve(ROOT, 'infra', 'cloudflare', 'scripts', 'staging-acceptance.mjs'), 'utf8');
+  const restart = readFileSync(resolve(ROOT, 'infra', 'cloudflare', 'scripts', 'staging-restart-verification.mjs'), 'utf8');
+  const acceptanceStep = workflow.indexOf('      - name: Run live staging Telegram task acceptance tests');
+  const restartStep = workflow.indexOf('      - name: Restart staging Worker after persisting acceptance state');
+  const verifyStep = workflow.indexOf('      - name: Verify task state survived Worker restart');
+
+  assert.ok(acceptanceStep >= 0 && restartStep > acceptanceStep && verifyStep > restartStep);
+  assert.match(acceptance, /GITHUB_OUTPUT/);
+  assert.match(acceptance, /task_id=/);
+  assert.match(acceptance, /memory_key=/);
+  assert.match(restart, /SELECT COUNT\(\*\) AS total FROM tasks WHERE id=\?/);
+  assert.match(restart, /SELECT COUNT\(\*\) AS total FROM agent_memory WHERE owner_id=\? AND memory_key=\?/);
+  assert.match(restart, /STAGING_RESTART_PERSISTENCE_OK/);
+});
+
+test('staging acceptance performs encrypted D1 backup and isolated restore without production resources', () => {
+  const backupStep = workflow.indexOf('      - name: Verify encrypted staging D1 backup can be restored');
+  const successRecord = workflow.indexOf('      - name: Record successful approved staging action in D1');
+  const backup = workflow.slice(backupStep, successRecord);
+
+  assert.ok(backupStep >= 0 && successRecord > backupStep);
+  assert.match(backup, /d1 export cloudpilot-staging --remote/);
+  assert.match(backup, /d1-backup-crypto\.mjs encrypt staging\.sql staging\.sql\.enc/);
+  assert.match(backup, /d1-backup-crypto\.mjs decrypt staging\.sql\.enc staging-verification\.sql/);
+  assert.match(backup, /d1-restore-drill\.mjs staging-verification\.sql/);
+  assert.match(backup, /finally/);
+  assert.match(backup, /staging-verification\.sql/);
+  assert.doesNotMatch(backup, /cloudpilot --remote|35047d34-b8f4-4a2a-9321-fb5b5e48e409|wrangler\.toml/);
+});

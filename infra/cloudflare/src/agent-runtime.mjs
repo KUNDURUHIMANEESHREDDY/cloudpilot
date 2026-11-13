@@ -74,6 +74,16 @@ export async function runAgentWorker(env, step, context = {}) {
       });
       if (!preflight.output.trim()) throw new Error("NVIDIA NIM returned an empty preflight acknowledgement");
       const adapterResult = await executeToolAdapter(env, step.tool, step.tool_input || {}, adapterContext);
+      if (adapterResult.status === "dispatched") {
+        return {
+          status: "pending",
+          result: JSON.stringify({ tool: step.tool, adapter_status: adapterResult.status, adapter_output: adapterResult.output }),
+          provider: preflight.provider,
+          model: preflight.model,
+          usage: preflight.usage,
+          adapter: { tool: adapterResult.tool, status: adapterResult.status },
+        };
+      }
       if (adapterResult.status !== "completed") throw new Error("Approved side-effect adapter did not confirm completion");
       return {
         status: "completed",

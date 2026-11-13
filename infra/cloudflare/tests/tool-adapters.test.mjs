@@ -102,29 +102,43 @@ test("GitHub App authentication converts downloaded PKCS1 keys and requests a re
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("repository write performs a SHA preflight and writes only the approved main-branch action", async () => {
+test("repository write performs a SHA preflight, writes only the approved action and verifies it by read-after-write", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
+  let contentReads = 0;
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
     if (String(url).includes("/app/installations/")) return new Response(JSON.stringify({ token: "test-installation-token", permissions: { contents: "write", actions: "write" }, repositories: [{ full_name: "KUNDURUHIMANEESHREDDY/cloudpilot" }] }), { status: 201 });
-    if (options.method === "GET") return new Response("not found", { status: 404 });
-    return new Response(JSON.stringify({ content: { html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/new.ts" }, commit: { sha: "commit-sha" } }), { status: 201 });
+    if (options.method === "GET") {
+      contentReads++;
+      if (contentReads === 1) return new Response("not found", { status: 404 });
+      return new Response(JSON.stringify({
+        type: "file", sha: "a".repeat(40), encoding: "base64",
+        content: Buffer.from("export const x = 1;", "utf8").toString("base64"),
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      content: { sha: "a".repeat(40), html_url: "https://github.com/KUNDURUHIMANEESHREDDY/cloudpilot/blob/main/packages/new.ts" },
+      commit: { sha: "b".repeat(40) },
+    }), { status: 201 });
   };
   try {
     const result = await executeToolAdapter(env, "repository_write", {
       path: "packages/new.ts", content: "export const x = 1;", message: "Add example", expected_sha: null, branch: "main",
     });
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     assert.equal(calls[0].options.method, "POST");
     assert.equal(calls[1].options.method, "GET");
     assert.equal(calls[2].options.method, "PUT");
+    assert.equal(calls[3].options.method, "GET");
     assert.equal(calls[1].options.headers.authorization, "Bearer test-installation-token");
     const body = JSON.parse(calls[2].options.body);
     assert.equal(body.branch, "main");
     assert.equal(decodeURIComponent(escape(atob(body.content))), "export const x = 1;");
     assert.match(body.message, /^\[CloudPilot approved\]/);
-    assert.equal(JSON.parse(result.output).commit, "commit-sha");
+    assert.equal(JSON.parse(result.output).commit, "b".repeat(40));
+    assert.equal(JSON.parse(result.output).verification.status, "verified");
+    assert.equal(JSON.parse(result.output).verification.method, "github_contents_read_after_write");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -159,7 +173,7 @@ test("Telegram adapter can notify only the configured owner", async () => {
   globalThis.fetch = async (url, options) => {
     assert.match(String(url), /^https:\/\/api\.telegram\.org\/bottest-telegram-token\/sendMessage$/);
     payload = JSON.parse(options.body);
-    return new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 42, chat: { id: 8593447241 } } }), { status: 200 });
   };
   try {
     const result = await executeToolAdapter(env, "telegram_notify", { message: "Approval required" });

@@ -5,12 +5,13 @@ import { readFileSync } from "node:fs";
 const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const release = readFileSync(new URL("../../../.github/workflows/deploy-production.yml", import.meta.url), "utf8");
 
-test("production config enables inference and agent execution with NVIDIA planning", () => {
+test("production config keeps inference and agent execution locked without a licensed provider", () => {
   assert.match(config, /CLOUDPILOT_ENV\s*=\s*"production"/);
-  assert.match(config, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"/);
-  assert.match(config, /NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"/);
-  assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"/);
-  assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"/);
+  assert.match(config, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"/);
+  assert.match(config, /NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"/);
+  assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"/);
+  assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"/);
+  assert.match(config, /preview access is development-only, not production entitlement/i);
   assert.match(config, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT\s*=\s*"[^"]+"/);
   assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
@@ -18,7 +19,7 @@ test("production config enables inference and agent execution with NVIDIA planni
 
 test("production release gate is independent of staging and requires enabled execution flags", () => {
   assert.doesNotMatch(release, /CLOUDFLARE_STAGING_BASE_URL|Require successful isolated staging acceptance|cloudpilot-edge-staging/);
-  assert.match(release, /Enforce production-only, NVIDIA planning and approval-gated execution release configuration/);
+  assert.match(release, /Enforce production-only resources and locked inference configuration/);
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);

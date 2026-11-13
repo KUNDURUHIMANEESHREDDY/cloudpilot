@@ -3,7 +3,15 @@ import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
 const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "telegram_notify", "none"]);
+const STAGING_DATABASE_ID = "e7292f55-c90e-4d34-8b77-c97c3e5ec15a";
+const STAGING_BASE_URL = "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev";
 const MAX_STEPS = 8;
+
+export function isStagingEnvironment(env) {
+  return env?.CLOUDPILOT_ENV === "staging"
+    && env?.CLOUDPILOT_D1_DATABASE_ID === STAGING_DATABASE_ID
+    && env?.CLOUDPILOT_STAGING_BASE_URL === STAGING_BASE_URL;
+}
 const MAX_DESCRIPTION = 4000;
 
 
@@ -11,14 +19,15 @@ const MAX_DESCRIPTION = 4000;
  * Validate the persisted plan again at dispatch time. The D1 row is durable
  * state, not a trust boundary: it may be stale, malformed, or manually edited.
  */
-export function validateApprovedExecutionPlan(plan) {
+export function validateApprovedExecutionPlan(plan, { allowStaging = false } = {}) {
   if (!plan || typeof plan !== "object" || !Array.isArray(plan.steps)
       || plan.steps.length < 1 || plan.steps.length > MAX_STEPS) {
     throw new Error("Stored execution plan failed step-count validation");
   }
+  const allowedTools = allowStaging ? new Set([...TOOLS, "cloudflare_staging"]) : TOOLS;
   const steps = plan.steps.map((step, index) => {
     const expectedId = "step-" + (index + 1);
-    if (!step || step.id !== expectedId || !AGENTS.has(step.agent) || !TOOLS.has(step.tool)
+    if (!step || step.id !== expectedId || !AGENTS.has(step.agent) || !allowedTools.has(step.tool)
         || typeof step.description !== "string" || !step.description.trim()
         || step.description.length > 500
         || typeof step.acceptance_criteria !== "string" || !step.acceptance_criteria.trim()
@@ -87,7 +96,7 @@ function fallbackPlan(objective, reason = "Model planning is disabled; determini
   };
 }
 
-function parseAndValidatePlan(raw, objective) {
+function parseAndValidatePlan(raw, objective, { allowStaging = false } = {}) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch { throw new Error("Planner output was not valid JSON"); }
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.steps)
@@ -95,8 +104,9 @@ function parseAndValidatePlan(raw, objective) {
       || parsed.steps.length < 1 || parsed.steps.length > MAX_STEPS) {
     throw new Error("Planner output did not match the required plan schema");
   }
+  const allowedTools = allowStaging ? new Set([...TOOLS, "cloudflare_staging"]) : TOOLS;
   const steps = parsed.steps.map((step, index) => {
-    if (!step || !AGENTS.has(step.agent) || !TOOLS.has(step.tool)
+    if (!step || !AGENTS.has(step.agent) || !allowedTools.has(step.tool)
         || typeof step.description !== "string" || !step.description.trim()
         || typeof step.acceptance_criteria !== "string" || !step.acceptance_criteria.trim()
         || !["low", "medium", "high"].includes(step.risk)
@@ -157,7 +167,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
       maxOutputTokens: 900,
       estimatedCostInr: 0,
     });
-    return parseAndValidatePlan(completion.output, cleanObjective);
+    return parseAndValidatePlan(completion.output, cleanObjective, { allowStaging: isStagingEnvironment(env) });
   } catch (error) {
     // Invalid model output or provider failure never turns into execution.
     return fallbackPlan(cleanObjective, "Model planning failed closed: " + String(error?.message || "unknown error").slice(0, 240));
@@ -179,18 +189,57 @@ export async function evaluateOrchestratorStep(env, db, input) {
   }
   if (requiresOwnerStepApproval(input?.step) && input?.stepApprovalVerified === true) {
     let adapterEvidence;
-    try { adapterEvidence = JSON.parse(String(input?.result || "")); } catch { adapterEvidence = null; }
-    if (adapterEvidence?.tool === input.step.tool && adapterEvidence?.adapter_status === "completed" && typeof adapterEvidence?.adapter_output === "string" && adapterEvidence.adapter_output.length > 0) {
+    let adapterOutput;
+    try {
+      adapterEvidence = JSON.parse(String(input?.result || ""));
+      adapterOutput = JSON.parse(String(adapterEvidence?.adapter_output || ""));
+    } catch {
+      adapterEvidence = null;
+      adapterOutput = null;
+    }
+    const responsePresent = adapterEvidence?.tool === input.step.tool
+      && adapterEvidence?.adapter_status === "completed"
+      && typeof adapterEvidence?.adapter_output === "string"
+      && adapterEvidence.adapter_output.length > 0;
+    if (responsePresent && !isSideEffectStep(input.step)) {
       return {
         decision: "accepted", accepted: true,
-        rationale: "The exact owner-approved tool action completed and returned a verifiable adapter response.",
+        rationale: "The exact owner-approved read-only tool completed and returned adapter evidence.",
         evidence_required: [],
+        verification: { status: "adapter_completed", tool: input.step.tool },
+      };
+    }
+    const verification = adapterOutput?.verification;
+    let independentlyVerified = false;
+    if (input.step.tool === "repository_write") {
+      independentlyVerified = verification?.status === "verified"
+        && verification?.method === "github_contents_read_after_write"
+        && /^[0-9a-f]{40}$/i.test(String(verification?.file_sha || ""))
+        && /^[0-9a-f]{40}$/i.test(String(verification?.commit_sha || ""));
+    } else if (input.step.tool === "telegram_notify") {
+      independentlyVerified = verification?.status === "provider_acknowledged"
+        && verification?.provider === "telegram"
+        && String(verification?.chat_id || "") === String(env.TELEGRAM_OWNER_ID || "")
+        && Number.isInteger(verification?.message_id);
+    } else if (input.step.tool === "cloudflare_staging" && (input.step.tool_input?.operation || "deploy") === "deploy") {
+      independentlyVerified = verification?.status === "verified"
+        && verification?.method === "workflow_health_and_readiness"
+        && verification?.health === "ok" && verification?.ready === true
+        && typeof verification?.workflow_run_url === "string"
+        && typeof verification?.commit === "string";
+    }
+    if (responsePresent && independentlyVerified) {
+      return {
+        decision: "accepted", accepted: true,
+        rationale: "The exact owner-approved side effect completed and passed its independent provider read-after-write or health/readiness verification.",
+        evidence_required: [],
+        verification,
       };
     }
     return {
       decision: "human_review", accepted: false,
-      rationale: "Owner-approved action did not return a verifiable completed adapter response.",
-      evidence_required: ["manual verification of the external side effect", "result artifact or provider confirmation"],
+      rationale: "Owner-approved side effect lacks independent provider evidence; completion is not accepted.",
+      evidence_required: ["independent read-after-write or provider verification", "verifiable result artifact"],
     };
   }
   if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"

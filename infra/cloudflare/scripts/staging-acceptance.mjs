@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { appendFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 
 const baseUrl = required("CLOUDFLARE_STAGING_BASE_URL").replace(/\/$/, "");
@@ -280,6 +281,9 @@ async function main() {
     { task: "cancelled", approval: "rejected", run: "cancelled", plan: "rejected", job: "cancelled" },
   );
 
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(process.env.GITHUB_OUTPUT, "task_id=" + duplicateTask.taskId + "\n" + "memory_key=" + memoryKey + "\n", { encoding: "utf8" });
+  }
   console.log("STAGING_ACCEPTANCE_OK: health, readiness, task creation, task approval/rejection, per-step inspection/hash approval/resume/rejection, duplicate-delivery recovery, D1 persistence and execution lock verified.");
   console.log("Synthetic acceptance messages were delivered to the staging Telegram chat. No inference or production resource was used; agent dispatch remained locked.");
 }

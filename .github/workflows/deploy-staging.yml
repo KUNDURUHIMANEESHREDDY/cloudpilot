@@ -239,9 +239,49 @@ jobs:
           if ($info.ok -ne $true -or $info.result.url -ne $expected) { throw "Staging Telegram webhook URL verification failed." }
 
       - name: Run live staging Telegram task acceptance tests
+        id: acceptance
         run: |
           node infra/cloudflare/scripts/staging-acceptance.mjs
           if ($LASTEXITCODE -ne 0) { throw "Live staging Telegram acceptance failed; production remains untouched." }
+
+      - name: Restart staging Worker after persisting acceptance state
+        run: |
+          pnpm dlx wrangler@4 deploy --config infra/cloudflare/wrangler.staging.toml
+          if ($LASTEXITCODE -ne 0) { throw "Staging Worker redeploy/restart failed." }
+
+      - name: Verify task state survived Worker restart
+        env:
+          CLOUDPILOT_STAGING_TASK_ID: ${{ steps.acceptance.outputs.task_id }}
+          CLOUDPILOT_STAGING_MEMORY_KEY: ${{ steps.acceptance.outputs.memory_key }}
+        run: |
+          node infra/cloudflare/scripts/staging-restart-verification.mjs
+          if ($LASTEXITCODE -ne 0) { throw "D1 task state did not survive the staging Worker restart." }
+
+      - name: Verify encrypted staging D1 backup can be restored
+        run: |
+          $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $bytes = New-Object byte[] 48
+          try {
+            $random.GetBytes($bytes)
+            $env:D1_BACKUP_ENCRYPTION_PASSPHRASE = [Convert]::ToBase64String($bytes)
+            pnpm exec wrangler d1 export cloudpilot-staging --remote --output staging.sql --config infra/cloudflare/wrangler.staging.toml
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "staging.sql") -or (Get-Item "staging.sql").Length -le 0) { throw "Staging D1 export failed or was empty." }
+            node scripts/d1-backup-crypto.mjs encrypt staging.sql staging.sql.enc
+            if ($LASTEXITCODE -ne 0) { throw "Staging D1 backup encryption failed." }
+            $plainHash = (node scripts/d1-backup-crypto.mjs sha256 staging.sql | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $plainHash -notmatch '^[a-f0-9]{64}$') { throw "Staging backup plaintext checksum failed." }
+            node scripts/d1-backup-crypto.mjs decrypt staging.sql.enc staging-verification.sql $plainHash
+            if ($LASTEXITCODE -ne 0) { throw "Staging backup authenticated decryption failed." }
+            $restoredHash = (node scripts/d1-backup-crypto.mjs sha256 staging-verification.sql | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $restoredHash -ne $plainHash) { throw "Staging backup restore checksum mismatch." }
+            node scripts/d1-restore-drill.mjs staging-verification.sql
+            if ($LASTEXITCODE -ne 0) { throw "Isolated staging D1 restore drill failed." }
+          } finally {
+            $random.Dispose()
+            [Array]::Clear($bytes, 0, $bytes.Length)
+            $env:D1_BACKUP_ENCRYPTION_PASSPHRASE = $null
+            @("staging.sql", "staging.sql.enc", "staging-verification.sql") | ForEach-Object { if (Test-Path $_) { Remove-Item $_ -Force } }
+          }
 
       - name: Record successful approved staging action in D1
         if: success() && steps.approval.outputs.verified == 'true'
@@ -251,8 +291,9 @@ jobs:
           $stepId = $env:CLOUDPILOT_APPROVAL_STEP_ID
           $databaseId = $env:CLOUDPILOT_APPROVAL_DATABASE_ID
           $runUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          $resultText = @{ environment = "staging"; workflow_run_url = $runUrl; commit = $env:GITHUB_SHA; acceptance = "passed"; verified_at = $now } | ConvertTo-Json -Compress -Depth 8
-          $evaluationJson = @{ decision = "accepted"; accepted = $true; rationale = "The staging deployment workflow completed its health, readiness, migration and acceptance checks; the workflow run URL and commit are persisted as evidence."; evidence_required = @() } | ConvertTo-Json -Compress -Depth 8
+          $verification = @{ status = "verified"; method = "workflow_health_and_readiness"; health = "ok"; ready = $true; workflow_run_url = $runUrl; commit = $env:GITHUB_SHA }
+          $resultText = @{ environment = "staging"; workflow_run_url = $runUrl; commit = $env:GITHUB_SHA; migrations = "0015"; acceptance = "passed"; verification = $verification; verified_at = $now } | ConvertTo-Json -Compress -Depth 8
+          $evaluationJson = @{ decision = "accepted"; accepted = $true; rationale = "The staging deployment workflow independently verified Worker health, D1-native readiness, migrations through 0015 and the live acceptance suite."; evidence_required = @(); verification = $verification } | ConvertTo-Json -Compress -Depth 8
           $headers = @{ Authorization = "Bearer " + $env:CLOUDFLARE_API_TOKEN }
           $uri = "https://api.cloudflare.com/client/v4/accounts/" + $env:CLOUDFLARE_ACCOUNT_ID + "/d1/database/" + $databaseId + "/query"
           $sql = "UPDATE orchestrator_step_runs SET status='succeeded',lease_token=NULL,lease_until=NULL,result_text=?,evaluation_json=?,last_error=NULL,completed_at=?,updated_at=? WHERE task_id=? AND step_id=? AND tool='cloudflare_staging' AND status IN ('queued','retry','leased','needs_review')"
