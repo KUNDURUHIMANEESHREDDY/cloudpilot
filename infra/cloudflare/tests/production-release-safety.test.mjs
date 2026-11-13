@@ -43,9 +43,9 @@ test("production Worker upload permission is verified before D1 migrations and t
 });
 
 test("production deployment is manual-only and requires typed confirmation", () => {
-  assert.match(release, /^on:\\s*\\n\\s+workflow_dispatch:/m);
-  assert.doesNotMatch(release, /^\\s+push:/m);
-  assert.doesNotMatch(release, /github\\.event_name == 'push'|head_commit\\.message/);
-  assert.equal((release.match(/github\\.event_name == 'workflow_dispatch'/g) || []).length, 2);
-  assert.equal((release.match(/inputs\\.confirm_production == 'DEPLOY'/g) || []).length, 2);
+  assert.match(release, /^on:\s*\n\s+workflow_dispatch:/m);
+  assert.doesNotMatch(release, /^\s+push:/m);
+  assert.doesNotMatch(release, /github\.event_name == 'push'|head_commit\.message/);
+  assert.equal((release.match(/github\.event_name == 'workflow_dispatch'/g) || []).length, 2);
+  assert.equal((release.match(/inputs\.confirm_production == 'DEPLOY'/g) || []).length, 2);
 });
