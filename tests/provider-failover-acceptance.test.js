@@ -12,6 +12,13 @@ function fakeDb({ quotaAvailable = true } = {}) {
       return { bind(...params) { return { async first() {
         calls.push({ sql, params });
         if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
+        if (sql.includes("FROM nvidia_provider_registry")) return {
+          provider: "nvidia-nim", endpoint: "https://integrate.api.nvidia.com",
+          model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
+          allowed_environment: "development", enabled: 1, production_eligible: 0,
+          entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
+          max_tokens_per_day: 20000, max_cost_microunits: 0
+        };
         if (sql.includes("INSERT INTO inference_quota_daily")) return quotaAvailable ? { requests_reserved: 1, tokens_reserved: params[2] } : null;
         if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1, tokens_used: 20 };
         return null;
@@ -49,10 +56,11 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
     assert.equal(calls[0].init.headers.accept, "text/event-stream");
     assert.equal(JSON.parse(calls[0].init.body).stream, true);
     assert.deepEqual(JSON.parse(calls[0].init.body).stream_options, { include_usage: true });
-    assert.equal(DB.calls.length, 3);
+    assert.equal(DB.calls.length, 4);
     assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
-    assert.match(DB.calls[1].sql, /INSERT INTO inference_quota_daily/);
-    assert.match(DB.calls[2].sql, /UPDATE inference_quota_daily/);
+    assert.match(DB.calls[1].sql, /FROM nvidia_provider_registry/);
+    assert.match(DB.calls[2].sql, /INSERT INTO inference_quota_daily/);
+    assert.match(DB.calls[3].sql, /UPDATE inference_quota_daily/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -141,8 +149,9 @@ test("positive estimated cost is rejected before reservation or network access",
   globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
   try {
     await assert.rejects(completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 }), /estimated cost must be exactly INR 0/);
-    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 1);
+    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 2);
     assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
+    assert.match(DB.calls[1].sql, /FROM nvidia_provider_registry/);
   } finally { globalThis.fetch = originalFetch; }
 });
 

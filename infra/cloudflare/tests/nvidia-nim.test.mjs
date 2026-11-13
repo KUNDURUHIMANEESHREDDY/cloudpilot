@@ -193,11 +193,56 @@ test("production preview inference is blocked before any provider network reques
   }
 });
 
+test("D1 provider registry blocks development inference until its explicit verification row is enabled", async () => {
+  let fetchCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("registry gate must block before network access"); };
+  const db = {
+    prepare(sql) {
+      const statement = {
+        bind() { return statement; },
+        async first() {
+          if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
+          if (sql.includes("FROM nvidia_provider_registry")) return {
+            provider: "nvidia-nim", endpoint: "https://integrate.api.nvidia.com",
+            model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
+            allowed_environment: "development", enabled: 0, production_eligible: 0,
+            entitlement_status: "unverified", max_requests_per_day: 10,
+            max_tokens_per_day: 20000, max_cost_microunits: 0
+          };
+          return null;
+        }
+      };
+      return statement;
+    }
+  };
+  try {
+    await assert.rejects(
+      completeNvidiaNim({ ...validEnv, DB: db }, request),
+      /provider registry is not enabled for verified development/
+    );
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("daily quota cap is enforced atomically before a second NVIDIA request", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE nvidia_runtime_control (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
     INSERT INTO nvidia_runtime_control (owner_id, enabled) VALUES ('owner', 1);
+    CREATE TABLE nvidia_provider_registry (
+      provider TEXT NOT NULL, endpoint TEXT NOT NULL, model_id TEXT NOT NULL,
+      credential_binding TEXT NOT NULL, allowed_environment TEXT NOT NULL,
+      enabled INTEGER NOT NULL, production_eligible INTEGER NOT NULL,
+      entitlement_status TEXT NOT NULL, max_requests_per_day INTEGER NOT NULL,
+      max_tokens_per_day INTEGER NOT NULL, max_cost_microunits INTEGER NOT NULL
+    );
+    INSERT INTO nvidia_provider_registry VALUES (
+      'nvidia-nim','https://integrate.api.nvidia.com','stepfun-ai/step-5-preview',
+      'NVIDIA_NIM_API_KEY','development',1,0,'developer_preview_verified',10,20000,0
+    );
     CREATE TABLE inference_quota_daily (
       quota_date TEXT NOT NULL,
       provider TEXT NOT NULL,

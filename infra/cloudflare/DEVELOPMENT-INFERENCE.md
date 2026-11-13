@@ -35,7 +35,21 @@ CloudPilot enforces local daily caps independently of NVIDIA:
 
 These are conservative CloudPilot guardrails, not representations of NVIDIA's quota. Lower them to stay within the limits displayed by your NVIDIA account. Same-day persisted quota limits can tighten but cannot silently increase.
 
-## 4. Run local tests
+## 4. D1 provider registry
+
+Migration `0019_nvidia_provider_registry.sql` creates a dedicated, non-secret registry for the Cloudflare edge adapter. It records only the fixed Step-5 endpoint/model, the `NVIDIA_NIM_API_KEY` secret-binding name, development-only scope, zero-cost ceiling, and conservative daily limits. The key itself is never copied into D1. The registry entry is created disabled and unverified.
+
+After personally checking the current NVIDIA account terms and limits in step 2, and only in the local D1 database, enable the registry entry:
+
+```powershell
+npx wrangler d1 execute cloudpilot-local --local --config infra/cloudflare/wrangler.local.toml --command "UPDATE nvidia_provider_registry SET enabled=1, entitlement_status='developer_preview_verified', updated_at=datetime('now') WHERE id='nvidia-nim-step-5-preview' AND allowed_environment='development' AND production_eligible=0 AND max_cost_microunits=0;"
+```
+
+The adapter requires both this local registry attestation and the fresh `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` value before inference. The production D1 registry entry remains disabled, unverified, development-only, and permanently `production_eligible=0`. Do not enable it or copy the local attestation into production.
+
+The older `model_providers` table is a generic encrypted-key registry and is not used by the Cloudflare D1-native NIM adapter. Do not insert a plaintext key or a fake encrypted-key placeholder there.
+
+## 5. Run local tests
 
 ```powershell
 pnpm test:cloudflare-nim
@@ -49,7 +63,7 @@ npx wrangler dev --local --config infra/cloudflare/wrangler.local.toml
 
 Local D1 migrations are applied to the local database. Production D1 and production queues are not referenced by this config.
 
-## 5. Enable inference only after verification
+## 6. Enable inference only after verification
 
 Keep these flags false until the key, model, no-cost terms, and quotas are checked:
 - `NVIDIA_NIM_EXECUTION_ENABLED`

@@ -1,4 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimZeroCostConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
+import { getNvidiaProviderRegistryStatus } from "./provider-registry.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 import { isInnovationCycleDue, runInnovationCycle, evaluateInnovationCandidate } from "./innovation-pipeline.mjs";
@@ -646,7 +647,11 @@ export default {
     const checkedMs=checkedAt?Date.parse(checkedAt):0;
     const mem0Fresh=Number.isFinite(checkedMs)&&checkedMs>0&&Date.now()>=checkedMs&&Date.now()-checkedMs<=30*60*1000;
     const runtime=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
-    const inference=getNvidiaNimReadiness(env,runtime);
+    const providerRegistry=await getNvidiaProviderRegistryStatus(env.DB);
+    let inference=getNvidiaNimReadiness(env,runtime);
+    if(inference.status==="ready"&&!providerRegistry.eligible_for_development){
+     inference={...inference,status:"disabled",reason:providerRegistry.reason||"provider_registry_disabled"};
+    }
     const inferenceReady=inference.status==="ready";
     const planningEnabled=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&env.NVIDIA_NIM_PLANNING_ENABLED==="true";
     const executionEnabled=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&env.NVIDIA_NIM_EXECUTION_ENABLED==="true";
@@ -662,7 +667,7 @@ export default {
      reason:!inferenceReady?inference.reason:!planningEnabled?"model_planning_flags_disabled":!executionEnabled?"agent_execution_flags_disabled":!runtime?"owner_runtime_switch_off":"end_to_end_acceptance_not_verified"
     };
     // Top-level ready means the edge API and D1 intake path are available; it is not an autonomy claim.
-    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference,autonomy,memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
+    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference,provider_registry:providerRegistry,autonomy,memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
    }
    if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{

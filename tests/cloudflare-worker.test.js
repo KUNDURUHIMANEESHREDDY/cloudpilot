@@ -162,6 +162,14 @@ test("D1-native readiness requires the complete local schema and configured bind
         models: [],
         reason: "developer_access_unverified",
       },
+      provider_registry: {
+        status: "missing",
+        registered: false,
+        enabled: false,
+        eligible_for_development: false,
+        production_eligible: false,
+        reason: "provider_registry_entry_missing",
+      },
       autonomy: {
         status: "blocked",
         operational: false,

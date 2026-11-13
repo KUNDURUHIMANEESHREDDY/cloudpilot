@@ -1,3 +1,5 @@
+import { assertNvidiaProviderRegisteredForDevelopment } from "./provider-registry.mjs";
+
 const PROVIDER = "nvidia-nim";
 // NVIDIA Developer Program inference is restricted to private development/testing.
 // Production inference is independently blocked until a licensed endpoint and budget controls exist.
@@ -271,6 +273,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
   if (!ownerId || !env.DB || typeof env.DB.prepare !== "function") throw new Error("NVIDIA NIM service control store unavailable; inference blocked");
   const serviceState = await env.DB.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(ownerId).first();
   if (Number(serviceState?.enabled || 0) !== 1) throw new Error("NVIDIA NIM service is OFF; owner must enable it through Telegram");
+  await assertNvidiaProviderRegisteredForDevelopment(env.DB);
   if (!request || request.estimatedCostInr !== 0) throw new Error("NVIDIA NIM dispatch blocked: estimated cost must be exactly INR 0");
   if (typeof request.input !== "string" || !request.input.trim()) throw new Error("NVIDIA NIM input must be non-empty");
   const systemPrompt = typeof request.systemPrompt === "string" ? request.systemPrompt : "";

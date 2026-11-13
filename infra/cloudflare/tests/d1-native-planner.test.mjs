@@ -44,6 +44,8 @@ test("D1-native readiness separates healthy API intake from a locked autonomous 
   const response=await worker.fetch(new Request("https://edge.test/ready"),env(db));assert.equal(response.status,200);
   const body=await response.json();
   assert.equal(body.ready,true);
+  assert.equal(body.provider_registry.status,"missing");
+  assert.equal(body.provider_registry.reason,"provider_registry_entry_missing");
   assert.deepEqual(body.inference,{status:"disabled",configured:false,runtime_enabled:false,developer_access_verified:false,zero_cost_verified:false,billing_mode:"nvidia_developer_program_free_endpoint",models:[],reason:"developer_access_unverified"});
   assert.deepEqual(body.autonomy,{status:"blocked",operational:false,ready_for_acceptance:false,inference_ready:false,planning_enabled:false,execution_enabled:false,runtime_enabled:false,reason:"developer_access_unverified"});
   assert.deepEqual(body.memory,{provider:"d1-fallback",mem0:"stale",checked_at:null});

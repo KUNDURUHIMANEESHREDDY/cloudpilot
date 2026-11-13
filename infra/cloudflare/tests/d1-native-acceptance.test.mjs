@@ -34,6 +34,9 @@ function createD1() {
   for (const migration of migrations) {
     sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
   }
+  // Tests that exercise the local development adapter explicitly simulate the
+  // owner's out-of-band Developer Program and zero-cost attestation.
+  sqlite.prepare("UPDATE nvidia_provider_registry SET enabled=1,entitlement_status='developer_preview_verified'").run();
 
   const DB = {
     prepare(sql) {
@@ -420,6 +423,14 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
       ready: true,
       planner: "d1-native",
       inference: { status: "disabled", configured: false, runtime_enabled: false, developer_access_verified: false, zero_cost_verified: false, billing_mode: "nvidia_developer_program_free_endpoint", models: [], reason: "developer_access_unverified" },
+      provider_registry: {
+        status: "enabled", registered: true, provider: "nvidia-nim",
+        endpoint: "https://integrate.api.nvidia.com", model_id: "stepfun-ai/step-5-preview",
+        credential_binding: "NVIDIA_NIM_API_KEY", allowed_environment: "development",
+        enabled: true, eligible_for_development: true, production_eligible: false,
+        entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
+        max_tokens_per_day: 20000, max_cost_microunits: 0, reason: null
+      },
       autonomy: { status: "blocked", operational: false, ready_for_acceptance: false, inference_ready: false, planning_enabled: false, execution_enabled: false, runtime_enabled: false, reason: "developer_access_unverified" },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });

@@ -28,6 +28,13 @@ function nimEnv() {
             return {
               async first() {
                 if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
+                if (sql.includes("FROM nvidia_provider_registry")) return {
+                  provider: "nvidia-nim", endpoint: "https://integrate.api.nvidia.com",
+                  model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
+                  allowed_environment: "development", enabled: 1, production_eligible: 0,
+                  entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
+                  max_tokens_per_day: 20000, max_cost_microunits: 0
+                };
                 return sql.includes("INSERT INTO inference_quota_daily")
                   ? { quota_date: "2026-11-10", requests_reserved: 1, tokens_reserved: 100 }
                   : { requests_used: 1, tokens_used: 28 };
