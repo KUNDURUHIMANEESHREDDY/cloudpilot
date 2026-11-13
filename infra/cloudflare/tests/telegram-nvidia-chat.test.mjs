@@ -235,3 +235,60 @@ test("saved owner memory is injected into chat prompt context", async () => {
   }
 });
 
+
+
+test("Telegram GitHub report requests fetch public repository evidence before NIM summarization", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested = [];
+  let inferenceBody;
+  globalThis.fetch = async (url, options = {}) => {
+    const target = String(url);
+    requested.push(target);
+    if (target.startsWith("https://api.github.com/")) {
+      if (target.endsWith("/repos/acme/widget")) return new Response(JSON.stringify({
+        private: false, default_branch: "main", description: "Example repository", language: "TypeScript",
+        stargazers_count: 3, forks_count: 1, open_issues_count: 0
+      }), { status: 200 });
+      if (target.includes("/contents?ref=main")) return new Response(JSON.stringify([
+        { name: "README.md", type: "file" }, { name: "src", type: "dir" }
+      ]), { status: 200 });
+      if (target.includes("/contents/README.md?ref=main")) return new Response(JSON.stringify({
+        type: "file", encoding: "base64", size: 22,
+        content: btoa(unescape(encodeURIComponent("# Example repository\\nPurpose and architecture")))
+      }), { status: 200 });
+      if (target.includes("/commits?per_page=5")) return new Response(JSON.stringify([]), { status: 200 });
+      return new Response("not found", { status: 404 });
+    }
+    if (target.startsWith("https://integrate.api.nvidia.com/")) {
+      inferenceBody = JSON.parse(options.body);
+      return streamedNimResponse("Repository report generated", 40, 20);
+    }
+    throw new Error("Unexpected outbound host: " + target);
+  };
+  try {
+    const reply = await makeReply({
+      update_id: 501,
+      message: {
+        text: "https://github.com/acme/widget get the report of this repo",
+        from: { id: 12345 },
+        chat: { id: 12345, type: "private" }
+      }
+    }, {
+      TELEGRAM_OWNER_ID: "12345",
+      NVIDIA_NIM_EXECUTION_ENABLED: "true",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_API_KEY: "test-key",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+      DB: fakeDb()
+    });
+    assert.equal(reply, "Repository report generated");
+    assert.ok(requested.some(url => url === "https://api.github.com/repos/acme/widget"));
+    assert.ok(requested.some(url => url.includes("/contents/README.md?ref=main")));
+    assert.match(inferenceBody.messages.at(-1).content, /Example repository/);
+    assert.match(inferenceBody.messages.at(-1).content, /Purpose and architecture/);
+    assert.ok(requested.every(url => url.startsWith("https://api.github.com/") || url.startsWith("https://integrate.api.nvidia.com/")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
