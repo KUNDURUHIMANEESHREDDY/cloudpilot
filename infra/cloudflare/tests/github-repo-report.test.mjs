@@ -96,7 +96,7 @@ test("refuses private repositories and does not attempt to read their contents",
     return new Response(JSON.stringify({ private: true, default_branch: "main" }), { status: 200 });
   };
   try {
-    await assert.rejects(fetchGitHubRepositoryReport("https://github.com/acme/private"), /public GitHub repositories only/);
+    await assert.rejects(fetchGitHubRepositoryReport("https://github.com/acme/private"), /not public/);
     assert.equal(requested.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
