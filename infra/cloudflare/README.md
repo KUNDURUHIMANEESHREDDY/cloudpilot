@@ -31,20 +31,29 @@ Current configuration and bindings:
 
 From the repository root:
 
-```sh
+```powershell
 npx wrangler --version
-npx wrangler d1 migrations apply cloudpilot --local
+npx wrangler d1 migrations apply cloudpilot --local --config infra/cloudflare/wrangler.local.toml
+```
+
+For NVIDIA NIM local development, use the isolated local-only config and follow [DEVELOPMENT-INFERENCE.md](./DEVELOPMENT-INFERENCE.md):
+
+```powershell
+Copy-Item infra/cloudflare/.dev.vars.example infra/cloudflare/.dev.vars
+npx wrangler dev --local --config infra/cloudflare/wrangler.local.toml
+```
+
+Do not run `wrangler deploy` with the local config. It references only local D1 and queue resources. The production config continues to keep inference and agent execution disabled.
+
+To run the production-configured Worker locally (without inference), use:
+
+```powershell
 npx wrangler dev --config infra/cloudflare/wrangler.toml
 ```
 
-For an intentionally authorized future deployment after code review and runtime verification:
+Any future production deployment requires separate explicit authorization and the repository's production release gates. Do not use this local-development workflow to deploy production.
 
-```sh
-npx wrangler d1 migrations apply cloudpilot --remote --config infra/cloudflare/wrangler.toml
-npx wrangler deploy --config infra/cloudflare/wrangler.toml
-```
-
-Never put secret values in command-line arguments, shell history, CI logs, or committed files. Use Wrangler's interactive secret prompt or the Cloudflare dashboard.
+Never put secret values in command-line arguments, shell history, CI logs, or committed files. Keep the NVIDIA key only in the ignored local `.dev.vars` file or a protected Worker secret for a specifically authorized environment.
 
 ## Important limitations
 

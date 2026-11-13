@@ -1,0 +1,13 @@
+# Copy this file to .dev.vars beside wrangler.local.toml.
+# Never commit .dev.vars or paste API keys into chat.
+NVIDIA_NIM_API_KEY=replace_with_your_build_nvidia_api_key
+# Keep blank until you personally verify the selected model and current no-cost terms/quotas.
+NVIDIA_NIM_FREE_TIER_VERIFIED_AT=
+# Use only the currently reviewed model ID. The adapter currently allowlists Step 5 Preview.
+NVIDIA_NIM_MODEL=stepfun-ai/step-5-preview
+NVIDIA_NIM_ZERO_COST_LIMIT_INR=0
+NVIDIA_NIM_MAX_REQUESTS_PER_DAY=10
+NVIDIA_NIM_MAX_TOKENS_PER_DAY=20000
+NVIDIA_NIM_TIMEOUT_MS=30000
+# Set your own Telegram numeric owner ID only if testing the Telegram path locally.
+TELEGRAM_OWNER_ID=

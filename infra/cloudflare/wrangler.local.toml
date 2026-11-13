@@ -1,0 +1,41 @@
+# Local-only development runtime. This file points exclusively at local D1 and queues.
+# Do not deploy this config or replace its local database ID with a remote ID.
+name = "cloudpilot-edge-local"
+main = "src/index.mjs"
+compatibility_date = "2026-11-09"
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cloudpilot-local"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "EVENTS"
+queue = "cloudpilot-events-local"
+
+[[queues.consumers]]
+queue = "cloudpilot-events-local"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 1
+dead_letter_queue = "cloudpilot-events-dlq-local"
+
+[vars]
+CLOUDPILOT_ENV = "development"
+CLOUDPILOT_D1_DATABASE_ID = "00000000-0000-0000-0000-000000000001"
+CLOUDPILOT_PLANNER_MODE = "d1-native"
+CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false"
+CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "false"
+NVIDIA_NIM_PLANNING_ENABLED = "false"
+NVIDIA_NIM_EXECUTION_ENABLED = "false"
+NVIDIA_NIM_MODEL = "stepfun-ai/step-5-preview"
+NVIDIA_NIM_FALLBACK_MODELS = ""
+NVIDIA_NIM_ZERO_COST_LIMIT_INR = "0"
+NVIDIA_NIM_MAX_REQUESTS_PER_DAY = "10"
+NVIDIA_NIM_MAX_TOKENS_PER_DAY = "20000"
+NVIDIA_NIM_TIMEOUT_MS = "30000"
+
+[observability]
+enabled = true

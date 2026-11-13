@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import {
   completeNvidiaNim,
   getNvidiaNimModels,
@@ -7,6 +8,7 @@ import {
   isNvidiaNimDeveloperAccessConfirmed,
   isNvidiaNimZeroCostConfirmed,
   isNvidiaNimConfigured,
+  getNvidiaNimLimits,
   NVIDIA_NIM_LIMITS
 } from "../src/nvidia-nim.mjs";
 
@@ -77,9 +79,22 @@ test("reports ready only when entitlement, zero-cost terms, configuration, flags
   assert.equal(readiness.zero_cost_verified, true);
 });
 
-test("does not impose daily request or token ceilings and retains per-request safety bounds", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, Number.MAX_SAFE_INTEGER);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
+test("enforces conservative configurable daily request and token caps", () => {
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 20000);
+  assert.deepEqual(getNvidiaNimLimits({
+    NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "4",
+    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "8000"
+  }), {
+    maxRequestsPerDay: 4,
+    maxTokensPerDay: 8000,
+    maxInputBytes: 8000,
+    maxOutputTokens: 1000,
+    defaultTimeoutMs: 15000,
+    maxTimeoutMs: 120000
+  });
+  assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "0" }), /must be between 1 and 1000/);
+  assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1000001" }), /must be between 1 and 1000000/);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
@@ -175,5 +190,70 @@ test("production preview inference is blocked before any provider network reques
     assert.equal(fetchCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("daily quota cap is enforced atomically before a second NVIDIA request", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`
+    CREATE TABLE nvidia_runtime_control (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+    INSERT INTO nvidia_runtime_control (owner_id, enabled) VALUES ('owner', 1);
+    CREATE TABLE inference_quota_daily (
+      quota_date TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      requests_reserved INTEGER NOT NULL,
+      requests_used INTEGER NOT NULL,
+      tokens_reserved INTEGER NOT NULL,
+      tokens_used INTEGER NOT NULL,
+      max_requests INTEGER NOT NULL,
+      max_tokens INTEGER NOT NULL,
+      cost_microunits INTEGER NOT NULL,
+      max_cost_microunits INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (quota_date, provider)
+    );
+  `);
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return sqlite.prepare(sql).get(...params) ?? null; }
+      };
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    const chunks = [
+      'data: {"model":"stepfun-ai/step-5-preview","choices":[{"delta":{"content":"ok"}}]}',
+      'data: {"model":"stepfun-ai/step-5-preview","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}',
+      "data: [DONE]",
+      ""
+    ].join("\n");
+    return new Response(chunks, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  const env = {
+    ...validEnv,
+    DB,
+    NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "1",
+    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1000"
+  };
+  try {
+    const first = await completeNvidiaNim(env, request);
+    assert.equal(first.output, "ok");
+    assert.equal(fetchCalls, 1);
+    await assert.rejects(completeNvidiaNim(env, request), /quota is paused or unavailable/);
+    assert.equal(fetchCalls, 1, "quota exhaustion must block before contacting NVIDIA");
+    const row = sqlite.prepare("SELECT requests_used, tokens_used, max_requests, max_tokens FROM inference_quota_daily").get();
+    assert.equal(row.requests_used, 1);
+    assert.equal(row.tokens_used, 3);
+    assert.equal(row.max_requests, 1);
+    assert.equal(row.max_tokens, 1000);
+  } finally {
+    globalThis.fetch = originalFetch;
+    sqlite.close();
   }
 });

@@ -146,9 +146,9 @@ test("positive estimated cost is rejected before reservation or network access",
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("NVIDIA limits remain bounded", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, Number.MAX_SAFE_INTEGER);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, Number.MAX_SAFE_INTEGER);
+test("NVIDIA limits remain bounded by conservative daily request and token caps", () => {
+  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
+  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 20000);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
   assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);

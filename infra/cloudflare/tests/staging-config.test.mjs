@@ -9,6 +9,9 @@ const cloudflareDir = resolve(here, "..");
 const migrationsDir = resolve(cloudflareDir, "migrations");
 const staging = readFileSync(resolve(cloudflareDir, "wrangler.staging.toml"), "utf8");
 const production = readFileSync(resolve(cloudflareDir, "wrangler.toml"), "utf8");
+const local = readFileSync(resolve(cloudflareDir, "wrangler.local.toml"), "utf8");
+const devVarsExample = readFileSync(resolve(cloudflareDir, ".dev.vars.example"), "utf8");
+const gitignore = readFileSync(resolve(cloudflareDir, "../../.gitignore"), "utf8");
 const deployWorkflow = readFileSync(resolve(cloudflareDir, "../../.github/workflows/deploy-staging.yml"), "utf8");
 
 function scalar(config, key) {
@@ -16,6 +19,24 @@ function scalar(config, key) {
   assert.ok(match, "missing TOML scalar: " + key);
   return match[1];
 }
+
+test("local inference runtime is isolated from every remote environment and keeps secrets ignored", () => {
+  assert.equal(scalar(local, "name"), "cloudpilot-edge-local");
+  assert.equal(scalar(local, "CLOUDPILOT_ENV"), "development");
+  assert.equal(scalar(local, "database_name"), "cloudpilot-local");
+  assert.equal(scalar(local, "database_id"), "00000000-0000-0000-0000-000000000001");
+  assert.equal(scalar(local, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false");
+  assert.equal(scalar(local, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "false");
+  assert.equal(scalar(local, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
+  assert.equal(scalar(local, "NVIDIA_NIM_EXECUTION_ENABLED"), "false");
+  assert.doesNotMatch(local, /35047d34-b8f4-4a2a-9321-fb5b5e48e409|e7292f55-c90e-4d34-8b77-c97c3e5ec15a|cloudpilot-events-staging/);
+  assert.match(local, /cloudpilot-events-local/);
+  assert.match(devVarsExample, /NVIDIA_NIM_API_KEY=replace_with_your_build_nvidia_api_key/);
+  assert.match(devVarsExample, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT=$/m);
+  assert.doesNotMatch(devVarsExample, /sk-[A-Za-z0-9]{12,}|nvapi-[A-Za-z0-9_-]{12,}/);
+  assert.match(gitignore, /^\.dev\.vars\*/m);
+  assert.match(gitignore, /^!\.dev\.vars\.example$/m);
+});
 
 test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "name"), "cloudpilot-edge-staging");

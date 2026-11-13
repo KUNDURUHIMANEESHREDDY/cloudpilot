@@ -1,9 +1,38 @@
 const PROVIDER = "nvidia-nim";
-// Development-only allowance. Production inference is blocked until a licensed endpoint
-// and independently enforced account-level budget controls are implemented.
-const MAX_REQUESTS_PER_DAY = Number.MAX_SAFE_INTEGER;
-const MAX_TOKENS_PER_DAY = Number.MAX_SAFE_INTEGER;
+// NVIDIA Developer Program inference is restricted to private development/testing.
+// Production inference is independently blocked until a licensed endpoint and budget controls exist.
+// Conservative CloudPilot-side development caps. These are internal guardrails,
+// not claims about NVIDIA's provider-enforced quota. Operators may lower them;
+// increases require checking the current NVIDIA account limits first.
+const DEFAULT_MAX_REQUESTS_PER_DAY = 10;
+const DEFAULT_MAX_TOKENS_PER_DAY = 20000;
+const HARD_MAX_REQUESTS_PER_DAY = 1000;
+const HARD_MAX_TOKENS_PER_DAY = 1000000;
 const MAX_INPUT_BYTES = 8000;
+
+function configuredLimit(env, name, fallback, hardMaximum) {
+  const raw = env[name];
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    throw new Error(name + " must be a positive integer");
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1 || value > hardMaximum) {
+    throw new Error(name + " must be between 1 and " + hardMaximum);
+  }
+  return value;
+}
+
+export function getNvidiaNimLimits(env = {}) {
+  return {
+    maxRequestsPerDay: configuredLimit(env, "NVIDIA_NIM_MAX_REQUESTS_PER_DAY", DEFAULT_MAX_REQUESTS_PER_DAY, HARD_MAX_REQUESTS_PER_DAY),
+    maxTokensPerDay: configuredLimit(env, "NVIDIA_NIM_MAX_TOKENS_PER_DAY", DEFAULT_MAX_TOKENS_PER_DAY, HARD_MAX_TOKENS_PER_DAY),
+    maxInputBytes: MAX_INPUT_BYTES,
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
+    defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
+    maxTimeoutMs: MAX_TIMEOUT_MS,
+  };
+}
 const MAX_OUTPUT_TOKENS = 1000;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 120000;
@@ -108,7 +137,8 @@ function validateConfig(env, now = Date.now()) {
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > MAX_TIMEOUT_MS) {
     throw new Error("NVIDIA NIM timeout must be between 1000 and 120000 ms");
   }
-  return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), models: getNvidiaNimModels(env), base, timeout };
+  const limits = getNvidiaNimLimits(env);
+  return { apiKey: env.NVIDIA_NIM_API_KEY, model: env.NVIDIA_NIM_MODEL.trim(), models: getNvidiaNimModels(env), base, timeout, limits };
 }
 
 export function isNvidiaNimConfigured(env, now = Date.now()) {
@@ -178,14 +208,14 @@ async function readNvidiaNimStream(response, expectedModel) {
   return { output, model: returnedModel, usage };
 }
 
-async function reserveDailyQuota(db, provider, tokens, now = new Date()) {
+async function reserveDailyQuota(db, provider, tokens, limits, now = new Date()) {
   if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
-  if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > MAX_TOKENS_PER_DAY) {
+  if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > limits.maxTokensPerDay) {
     throw new Error("NVIDIA NIM token reservation exceeds the safe accounting range");
   }
   const day = now.toISOString().slice(0, 10);
   const updatedAt = now.toISOString();
-  // Single conditional UPSERT is atomic; daily counters remain observable without imposing a practical CloudPilot ceiling.
+  // Atomic reservation. Existing same-day limits can only tighten, never silently expand.
   const result = await db.prepare(`
     INSERT INTO inference_quota_daily
       (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
@@ -194,14 +224,16 @@ async function reserveDailyQuota(db, provider, tokens, now = new Date()) {
     ON CONFLICT(quota_date, provider) DO UPDATE SET
       requests_reserved = inference_quota_daily.requests_reserved + 1,
       tokens_reserved = inference_quota_daily.tokens_reserved + excluded.tokens_reserved,
+      max_requests = MIN(inference_quota_daily.max_requests, excluded.max_requests),
+      max_tokens = MIN(inference_quota_daily.max_tokens, excluded.max_tokens),
       updated_at = excluded.updated_at
     WHERE inference_quota_daily.status = 'active'
       AND inference_quota_daily.cost_microunits = 0
       AND inference_quota_daily.max_cost_microunits = 0
-      AND inference_quota_daily.requests_reserved + inference_quota_daily.requests_used < inference_quota_daily.max_requests
-      AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= inference_quota_daily.max_tokens
+      AND inference_quota_daily.requests_reserved + inference_quota_daily.requests_used < MIN(inference_quota_daily.max_requests, excluded.max_requests)
+      AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= MIN(inference_quota_daily.max_tokens, excluded.max_tokens)
     RETURNING quota_date, provider, requests_reserved, tokens_reserved
-  `).bind(day, provider, tokens, MAX_REQUESTS_PER_DAY, MAX_TOKENS_PER_DAY, updatedAt).first();
+  `).bind(day, provider, tokens, limits.maxRequestsPerDay, limits.maxTokensPerDay, updatedAt).first();
   if (!result) throw new Error("NVIDIA NIM zero-cost quota is paused or unavailable; inference blocked");
   return { day, tokens };
 }
@@ -254,7 +286,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
     const provider = PROVIDER + ":" + model;
     let retry429 = true;
     while (true) {
-      const reservation = await reserveDailyQuota(env.DB, provider, inputBytes + outputTokens, new Date(now));
+      const reservation = await reserveDailyQuota(env.DB, provider, inputBytes + outputTokens, config.limits, new Date(now));
       const requestStartedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
@@ -334,11 +366,4 @@ export async function completeNvidiaNim(env, request, options = {}) {
     "The configured NVIDIA NIM Step 5 Preview endpoint rejected the request; no model or provider fallback was attempted");
 }
 
-export const NVIDIA_NIM_LIMITS = Object.freeze({
-  maxRequestsPerDay: MAX_REQUESTS_PER_DAY,
-  maxTokensPerDay: MAX_TOKENS_PER_DAY,
-  maxInputBytes: MAX_INPUT_BYTES,
-  maxOutputTokens: MAX_OUTPUT_TOKENS,
-  defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
-  maxTimeoutMs: MAX_TIMEOUT_MS
-});
+export const NVIDIA_NIM_LIMITS = Object.freeze(getNvidiaNimLimits());
