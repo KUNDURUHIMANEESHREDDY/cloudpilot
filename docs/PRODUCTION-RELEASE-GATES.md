@@ -20,6 +20,7 @@ The production workflow repeats build, tests, dependency audit and secret scan o
 - `/task`, `/approvals`, `/approve` and `/reject` use the D1-native path. Approval decisions are guarded and persisted in a D1 batch.
 - An approved task remains blocked until the separate inference and agent-execution gates are enabled. Planning is configured for NVIDIA NIM only when its current zero-cost entitlement marker, key and model are valid; deterministic fallback remains a non-executing draft.
 - Production D1-native parity is not yet accepted end to end. Do not infer live Telegram ingress or live NVIDIA inference from configuration or staging acceptance.
+- The production /ready endpoint distinguishes edge API readiness from autonomous-runtime readiness. ready=true means the API/D1 intake is available; autonomy is not operational until a production-eligible inference provider, both planning/execution gates, the owner runtime switch, and a successful end-to-end acceptance are all verified.
 
 ## Approved-task-to-agent-step lifecycle gate
 
@@ -36,7 +37,7 @@ Required validation before execution can be enabled:
 - Force expired step leases and transport/provider ambiguity; prove side effects are not replayed without fresh owner authorization.
 - Prove model output without evaluator acceptance cannot complete a step or task.
 - Run controlled inference tests against isolated staging D1 only after the owner verifies the provider's zero-cost entitlement and supplies staging-only secrets.
-- Keep production agent execution and inference protected by multi-layer runtime gates: D1 dynamic runtime switch (`nvidia_runtime_control`), owner task approval, immutable per-step hash approvals, and persistent evaluator evidence (`0015`). While `wrangler.toml` declares execution flags enabled for production readiness, autonomous side-effects remain strictly blocked until explicitly authorized by the owner. Staging keeps execution flags permanently disabled.
+- Keep production agent execution and inference protected by multi-layer runtime gates: the production-eligible provider check, explicit planning/execution flags, D1 dynamic runtime switch (`nvidia_runtime_control`), owner task approval, immutable per-step hash approvals, and persistent evaluator evidence (`0015`). As of the 13 November 2026 live audit, all four planning/execution flags and the D1 runtime switch are `false`; do not infer production autonomy from a healthy Worker or `/ready` response. Enable them only after the provider production entitlement and zero-cost terms are verified and a controlled end-to-end acceptance passes.
 
 
 ## Required GitHub configuration

@@ -1,6 +1,8 @@
-# CloudPilot autonomous-execution acceptance — 11 November 2026
+# CloudPilot autonomous-execution acceptance — historical checkpoint, 11 November 2026
 
-## Decision
+> **Historical record, not current production sign-off.** The 11 November configuration and runtime claims below are superseded by the live production inspection on 13 November 2026. At that inspection, all inference/execution feature flags were false, the D1 NVIDIA runtime switch was off, and the current hosted NVIDIA Developer Program endpoint was not production-eligible. See [the 13 November runtime status](AUTONOMOUS-RUNTIME-STATUS-2026-11-13.md). Do not use this historical checkpoint to authorize production autonomy.
+
+## Historical decision recorded on 11 November 2026
 
 **Production operational with verified runtime safety gates. Staging infrastructure and schema fully provisioned.**
 

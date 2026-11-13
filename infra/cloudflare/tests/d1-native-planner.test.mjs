@@ -38,9 +38,35 @@ function nativeDb(){
 function env(db){return {DB:db,EVENTS:{send:async()=>{}},TELEGRAM_BOT_TOKEN:BOT,TELEGRAM_OWNER_ID:OWNER,TELEGRAM_WEBHOOK_SECRET:SECRET,CLOUDPILOT_PLANNER_MODE:"d1-native"};}
 function queued(text,updateId=42){let ack=false;return {message:{body:{type:"telegram.update",updateId,receivedAt:new Date().toISOString(),payload:{update_id:updateId,message:{text,from:{id:OWNER},chat:{id:OWNER,type:"private"}}}},ack(){ack=true;}},acknowledged:()=>ack};}
 
-test("D1-native readiness checks local schema and does not call external planner",async()=>{
+test("D1-native readiness separates healthy API intake from a locked autonomous runtime",async()=>{
  const {db}=nativeDb();let externalCalls=0;const original=globalThis.fetch;globalThis.fetch=async()=>{externalCalls++;throw new Error("external planner must not be called");};
- try{const response=await worker.fetch(new Request("https://edge.test/ready"),env(db));assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference:{status:"disabled",configured:false,runtime_enabled:false,developer_access_verified:false,zero_cost_verified:false,billing_mode:"nvidia_developer_program_free_endpoint",models:[],reason:"developer_access_unverified"},memory:{provider:"d1-fallback",mem0:"stale",checked_at:null}});assert.equal(externalCalls,0);}finally{globalThis.fetch=original;}
+ try{
+  const response=await worker.fetch(new Request("https://edge.test/ready"),env(db));assert.equal(response.status,200);
+  const body=await response.json();
+  assert.equal(body.ready,true);
+  assert.deepEqual(body.inference,{status:"disabled",configured:false,runtime_enabled:false,developer_access_verified:false,zero_cost_verified:false,billing_mode:"nvidia_developer_program_free_endpoint",models:[],reason:"developer_access_unverified"});
+  assert.deepEqual(body.autonomy,{status:"blocked",operational:false,ready_for_acceptance:false,inference_ready:false,planning_enabled:false,execution_enabled:false,runtime_enabled:false,reason:"developer_access_unverified"});
+  assert.deepEqual(body.memory,{provider:"d1-fallback",mem0:"stale",checked_at:null});
+  assert.equal(externalCalls,0);
+ }finally{globalThis.fetch=original;}
+});
+
+test("production Developer Program preview cannot be reported as autonomous even with every feature flag enabled",async()=>{
+ const {db}=nativeDb();
+ const productionEnv={...env(db),CLOUDPILOT_ENV:"production",CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED:"true",NVIDIA_NIM_PLANNING_ENABLED:"true",CLOUDPILOT_AGENT_EXECUTION_ENABLED:"true",NVIDIA_NIM_EXECUTION_ENABLED:"true",NVIDIA_NIM_FREE_TIER_VERIFIED_AT:new Date().toISOString(),NVIDIA_NIM_API_KEY:"test-key",NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview"};
+ const response=await worker.fetch(new Request("https://edge.test/ready"),productionEnv);
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.ready,true,"edge API can be ready while autonomous execution is unavailable");
+ assert.equal(body.inference.status,"disabled");
+ assert.equal(body.inference.production_eligible,false);
+ assert.equal(body.inference.reason,"production_entitlement_unverified");
+ assert.equal(body.autonomy.operational,false);
+ assert.equal(body.autonomy.ready_for_acceptance,false);
+ assert.equal(body.autonomy.reason,"production_entitlement_unverified");
+ assert.equal(body.autonomy.planning_enabled,true);
+ assert.equal(body.autonomy.execution_enabled,true);
+ assert.equal(body.autonomy.runtime_enabled,false);
 });
 
 test("D1-native task creation persists a draft, owner approval and blocked job without external planner or inference",async()=>{

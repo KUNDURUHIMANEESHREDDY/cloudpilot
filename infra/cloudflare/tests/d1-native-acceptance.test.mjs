@@ -420,6 +420,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
       ready: true,
       planner: "d1-native",
       inference: { status: "disabled", configured: false, runtime_enabled: false, developer_access_verified: false, zero_cost_verified: false, billing_mode: "nvidia_developer_program_free_endpoint", models: [], reason: "developer_access_unverified" },
+      autonomy: { status: "blocked", operational: false, ready_for_acceptance: false, inference_ready: false, planning_enabled: false, execution_enabled: false, runtime_enabled: false, reason: "developer_access_unverified" },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
   } finally {

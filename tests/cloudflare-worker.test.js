@@ -162,6 +162,16 @@ test("D1-native readiness requires the complete local schema and configured bind
         models: [],
         reason: "developer_access_unverified",
       },
+      autonomy: {
+        status: "blocked",
+        operational: false,
+        ready_for_acceptance: false,
+        inference_ready: false,
+        planning_enabled: false,
+        execution_enabled: false,
+        runtime_enabled: false,
+        reason: "developer_access_unverified",
+      },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
 
