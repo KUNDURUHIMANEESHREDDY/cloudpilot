@@ -79,21 +79,14 @@ for (const key of ["CONTROL_PLANE_API_TOKEN","CONTROL_PLANE_APPROVAL_TOKEN"]) {
 }
 if (values.CONTROL_PLANE_API_TOKEN === values.CONTROL_PLANE_APPROVAL_TOKEN) throw new Error("API and approval credentials must be different");
 
-const secondary = ["SECONDARY_PROVIDER_ID","SECONDARY_PROVIDER_BASE_URL","SECONDARY_PROVIDER_API_KEY","SECONDARY_PROVIDER_MODEL","SECONDARY_PROVIDER_FREE_TIER_VERIFIED_AT","SECONDARY_PROVIDER_MONTHLY_REQUEST_CAP","SECONDARY_PROVIDER_MONTHLY_TOKEN_CAP"];
-const secondaryCount = secondary.filter((key) => Boolean(values[key]?.trim())).length;
-if (secondaryCount !== 0 && secondaryCount !== secondary.length) throw new Error("Secondary provider configuration is partial; fill every field or leave all fields blank");
-if (secondaryCount === secondary.length) {
-  const secondaryDate = Date.parse(values.SECONDARY_PROVIDER_FREE_TIER_VERIFIED_AT);
-  if (!Number.isFinite(secondaryDate) || secondaryDate > Date.now() + 300000 || Date.now() - secondaryDate > 30 * 86400000) {
-    throw new Error("Secondary provider free-tier verification must be from the last 30 days");
-  }
-  if (!/^https:\/\//i.test(values.SECONDARY_PROVIDER_BASE_URL) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?\/v1\/?$/i.test(values.SECONDARY_PROVIDER_BASE_URL)) {
-    throw new Error("Secondary provider endpoint must use HTTPS or loopback HTTP");
-  }
-  if (!values.SECONDARY_PROVIDER_BASE_URL.replace(/\/+$/,"").endsWith("/v1")) throw new Error("Secondary provider base URL must end in /v1");
-  for (const key of ["SECONDARY_PROVIDER_MONTHLY_REQUEST_CAP","SECONDARY_PROVIDER_MONTHLY_TOKEN_CAP"]) {
-    if (!/^[1-9][0-9]*$/.test(values[key]) || !Number.isSafeInteger(Number(values[key]))) throw new Error(key + " must be a positive integer");
-  }
+const alternateProviderKeys = Object.keys(values).filter((key) =>
+  /^(?:SECONDARY_PROVIDER_|GROQ_|OPENAI_COMPATIBLE_)/.test(key) && Boolean(values[key]?.trim())
+);
+if (alternateProviderKeys.length) {
+  throw new Error("CloudPilot is locked to NVIDIA NIM stepfun-ai/step-5-preview; alternate provider configuration is prohibited");
+}
+if (values.NVIDIA_NIM_MODEL !== "stepfun-ai/step-5-preview") {
+  throw new Error("NVIDIA_NIM_MODEL must be exactly stepfun-ai/step-5-preview");
 }
 const github = ["GITHUB_APP_ID","GITHUB_APP_INSTALLATION_ID","GITHUB_APP_PRIVATE_KEY"];
 const githubCount = github.filter((key) => Boolean(values[key]?.trim())).length;
@@ -128,10 +121,12 @@ async function verifyProviderModel(label,baseUrl,apiKey,model) {
   if (!(payload?.data?.some((item) => item?.id === model) ?? false)) throw new Error(label + " configured model is not listed by the provider endpoint");
 }
 const nimBaseUrl = values.NVIDIA_NIM_BASE_URL?.trim() || "https://integrate.api.nvidia.com";
-await verifyProviderModel("NVIDIA NIM",nimBaseUrl,values.NVIDIA_NIM_API_KEY,values.NVIDIA_NIM_MODEL);
-if (secondaryCount === secondary.length) {
-  await verifyProviderModel("Secondary provider",values.SECONDARY_PROVIDER_BASE_URL,values.SECONDARY_PROVIDER_API_KEY,values.SECONDARY_PROVIDER_MODEL);
+const nimEndpoint = new URL(nimBaseUrl);
+if (nimEndpoint.origin !== "https://integrate.api.nvidia.com" || nimEndpoint.pathname !== "/"
+    || nimEndpoint.username || nimEndpoint.password || nimEndpoint.search || nimEndpoint.hash) {
+  throw new Error("CloudPilot NVIDIA NIM endpoint is pinned to https://integrate.api.nvidia.com");
 }
+await verifyProviderModel("NVIDIA NIM",nimBaseUrl,values.NVIDIA_NIM_API_KEY,values.NVIDIA_NIM_MODEL);
 function runNode(file) {
   const result = spawnSync(process.execPath,["--experimental-strip-types",file],{
     cwd:process.cwd(),env:runtimeEnv,encoding:"utf8",maxBuffer:4*1024*1024

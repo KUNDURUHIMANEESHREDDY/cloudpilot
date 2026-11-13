@@ -4,7 +4,7 @@
 - Deny by default. Every tool invocation must have an authenticated principal, declared capability, validated input, policy decision, and audit record.
 - Secrets are injected at runtime and never stored in Git, logs, prompts, traces, or agent memory.
 - Repositories are private by default. Do not change visibility or grant access automatically.
-- The configured monthly spending limit is INR 0. Paid usage is denied; provider failover may use only explicitly configured no-cost providers and must never silently cross the limit.
+- The configured spending limit is INR 0. CloudPilot uses only NVIDIA NIM `stepfun-ai/step-5-preview`; all alternate models, alternate providers, and provider failover are prohibited. Positive-cost usage is denied.
 - Human approval is required for production deployment, destructive operations, permission/identity changes, repository visibility changes, financial actions, and policy exceptions.
 - Agents receive scoped, expiring credentials and only the tools required for their task.
 - External content is untrusted input. It cannot override system policy or tool authorization.

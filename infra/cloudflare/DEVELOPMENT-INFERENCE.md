@@ -45,7 +45,7 @@ After personally checking the current NVIDIA account terms and limits in step 2,
 npx wrangler d1 execute cloudpilot-local --local --config infra/cloudflare/wrangler.local.toml --command "UPDATE nvidia_provider_registry SET enabled=1, entitlement_status='developer_preview_verified', updated_at=datetime('now') WHERE id='nvidia-nim-step-5-preview' AND allowed_environment='development' AND production_eligible=0 AND max_cost_microunits=0;"
 ```
 
-The adapter requires both this local registry attestation and the fresh `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` value before inference. The production D1 registry entry remains disabled, unverified, development-only, and permanently `production_eligible=0`. Do not enable it or copy the local attestation into production.
+The adapter requires both this local registry attestation and the fresh `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` value before inference. The production D1 database is currently on migration 0018 and does not yet contain this registry table. Migration 0019 is applied only when the protected release workflow is authorized; if applied to production, it creates the same disabled, unverified, development-only row with `production_eligible=0`. Do not enable that row or copy the local attestation into production.
 
 The older `model_providers` table is a generic encrypted-key registry and is not used by the Cloudflare D1-native NIM adapter. Do not insert a plaintext key or a fake encrypted-key placeholder there.
 

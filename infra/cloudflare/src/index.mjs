@@ -297,7 +297,7 @@ export async function makeReply(update,env){
    "\nProvider configuration eligible: "+(providerConfigured?"yes":"no")+
    "\nDaily quota ledger: "+(quota?.status||"not yet initialized")+
    "\nProduction inference: "+(production?"BLOCKED":"not available outside the private development path")+
-   "\nNIM fallback models: "+(env.NVIDIA_NIM_FALLBACK_MODELS||"none configured")+
+   "\nModel/provider fallback: prohibited (Step-5 only)"+
    "\nAmbiguous failures: no replay; reservation retained"+
    "\nOwner approval: required for task execution. No inference was sent by this status command.";
  }

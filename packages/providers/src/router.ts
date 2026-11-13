@@ -32,7 +32,7 @@ interface CircuitState {
   epoch: number;
 }
 
-/** Sequential failover across explicitly authorized no-cost providers only. */
+/** Single-provider router with circuit protection; cross-provider failover is prohibited. */
 export class ProviderRouter {
   readonly #providers: readonly ZeroCostProvider[];
   readonly #states = new Map<string,CircuitState>();
@@ -43,6 +43,12 @@ export class ProviderRouter {
 
   constructor(providers: readonly ZeroCostProvider[],options: ProviderRouterOptions = {}) {
     this.#providers = [...providers];
+    if (this.#providers.length > 1) {
+      throw new Error("CloudPilot permits exactly one inference provider: NVIDIA NIM stepfun-ai/step-5-preview; provider failover is prohibited");
+    }
+    if (this.#providers.some((provider) => provider.id !== "nvidia-nim" || provider.model !== "stepfun-ai/step-5-preview")) {
+      throw new Error("CloudPilot router accepts only NVIDIA NIM stepfun-ai/step-5-preview");
+    }
     if (new Set(this.#providers.map((provider) => provider.id)).size !== this.#providers.length) throw new Error("Provider IDs must be unique");
     if (this.#providers.some((provider) => !provider.id.trim())) throw new Error("Provider IDs cannot be empty");
     this.#failureThreshold = options.failureThreshold ?? 3;

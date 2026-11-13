@@ -4,8 +4,8 @@ import { NvidiaNimProvider } from "../dist/packages/providers/src/nvidia-nim.js"
 
 const config = {
   apiKey: "test-nim-key",
-  model: "nvidia/test-model",
-  baseUrl: "https://nim.test",
+  model: "stepfun-ai/step-5-preview",
+  baseUrl: "https://integrate.api.nvidia.com",
   freeTierVerifiedAt: new Date().toISOString(),
   timeoutMs: 1000
 };
@@ -30,7 +30,7 @@ test("NVIDIA NIM discovers the configured model and performs authenticated infer
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
     if (String(url).endsWith("/v1/models")) {
-      return json({ data: [{ id: "nvidia/test-model" }] });
+      return json({ data: [{ id: "stepfun-ai/step-5-preview" }] });
     }
     return json({
       choices: [{ message: { content: "An index speeds up data lookup." } }],
@@ -101,6 +101,11 @@ test("NVIDIA NIM stops before inference when the persistent quota reservation fa
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("NVIDIA NIM rejects every model except Step 5 Preview and every alternate endpoint", () => {
+  assert.throws(() => new NvidiaNimProvider({ ...config, model: "z-ai/glm-5-3-flash" }, quota()), /locked to NVIDIA NIM stepfun-ai\/step-5-preview/);
+  assert.throws(() => new NvidiaNimProvider({ ...config, baseUrl: "https://api.groq.com" }, quota()), /endpoint is pinned/);
 });
 
 test("NVIDIA NIM requires a recent explicit free-tier verification", () => {

@@ -2,6 +2,9 @@ import { Buffer } from "node:buffer";
 import type { ProviderRequest, ProviderResponse } from "../../contracts/src/index.js";
 import type { PostgresProviderQuota } from "../../storage/src/provider-quota.js";
 
+const PINNED_NIM_MODEL = "stepfun-ai/step-5-preview";
+const PINNED_NIM_ORIGIN = "https://integrate.api.nvidia.com";
+
 export interface NvidiaNimConfig {
   apiKey: string;
   model: string;
@@ -28,7 +31,7 @@ export class NvidiaNimProvider {
 
   constructor(config: NvidiaNimConfig, quota: PostgresProviderQuota) {
     if (!config.apiKey.trim()) throw new Error("NVIDIA_NIM_API_KEY is required");
-    if (!config.model.trim()) throw new Error("NVIDIA_NIM_MODEL is required; discover it from /v1/models");
+    if (config.model !== PINNED_NIM_MODEL) throw new Error("CloudPilot is locked to NVIDIA NIM stepfun-ai/step-5-preview; alternate models are prohibited");
     const verifiedAt = Date.parse(config.freeTierVerifiedAt);
     if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 30 * 24 * 60 * 60 * 1000 || verifiedAt > Date.now() + 5 * 60 * 1000) {
       throw new Error("NVIDIA NIM free-tier terms and quota must be verified within the last 30 days");
@@ -36,10 +39,11 @@ export class NvidiaNimProvider {
     this.#apiKey = config.apiKey;
     this.#model = config.model;
     this.model = config.model;
-    this.#baseUrl = new URL(config.baseUrl ?? "https://integrate.api.nvidia.com");
-    const localHttp = this.#baseUrl.protocol === "http:" && ["localhost","127.0.0.1","::1"].includes(this.#baseUrl.hostname);
-    if (this.#baseUrl.protocol !== "https:" && !localHttp) throw new Error("NVIDIA NIM endpoint must use HTTPS (except loopback self-hosted NIM)");
-    if (this.#baseUrl.username || this.#baseUrl.password || this.#baseUrl.search || this.#baseUrl.hash) throw new Error("NVIDIA NIM base URL must not contain credentials, query parameters or fragments");
+    this.#baseUrl = new URL(config.baseUrl ?? PINNED_NIM_ORIGIN);
+    if (this.#baseUrl.origin !== PINNED_NIM_ORIGIN || this.#baseUrl.pathname !== "/"
+        || this.#baseUrl.username || this.#baseUrl.password || this.#baseUrl.search || this.#baseUrl.hash) {
+      throw new Error("CloudPilot NVIDIA NIM endpoint is pinned to https://integrate.api.nvidia.com");
+    }
     this.#timeoutMs = config.timeoutMs ?? 45000;
     if (!Number.isInteger(this.#timeoutMs) || this.#timeoutMs < 1000 || this.#timeoutMs > 180000) throw new Error("NIM timeout must be between 1000 and 180000 ms");
     this.#quota = quota;

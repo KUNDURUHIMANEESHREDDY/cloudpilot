@@ -7,7 +7,7 @@ This runbook installs the CloudPilot core runtime on a dedicated Linux host. It 
 - Ubuntu 22.04/24.04 or another systemd-based Linux distribution with systemd 247 or newer.
 - Dedicated host; recommended starting point 4 vCPU, 8 GB RAM and persistent encrypted storage.
 - Node.js 22+ at `/usr/bin/node`, pnpm 10.0.0 at `/usr/bin/pnpm`, Git, curl and systemd.
-- Network access to the private GitHub repository, the configured PostgreSQL server and the configured no-cost provider endpoints.
+- Network access to the private GitHub repository, the configured PostgreSQL server and NVIDIA's hosted NIM endpoint.
 - A PostgreSQL database and owner identity subject.
 - NVIDIA NIM account credentials and current account-specific evidence that the selected model is available at no cost. Monthly request and token caps must be finite and positive.
 - A dedicated Linux host is required for the Docker sandbox. Docker is checked by the installer but is not yet connected to the GitHub engineering execution loop.
@@ -55,7 +55,7 @@ Optional integrations are enabled only when fully configured:
 - Telegram bot token plus explicit owner user-ID allowlist.
 - WhatsApp Business Cloud credentials, sender allowlist and an HTTPS `PUBLIC_BASE_URL`.
 
-The secondary provider is optional. Leave every secondary-provider field blank until its exact model, free-tier terms and request/token caps have been independently verified. The bootstrap rejects partial secondary configuration.
+CloudPilot is pinned to NVIDIA NIM `stepfun-ai/step-5-preview`. Alternate provider settings are rejected by the bootstrap; provider outages pause inference rather than fail over.
 
 Rerun the installer after editing the environment file. It re-runs locked installation and tests, applies migrations, bootstraps the owner, installs hardened systemd units, and starts the API, worker and scheduler. Telegram starts only when configured. WhatsApp is deliberately not started by this installer because its public TLS ingress and Meta webhook reachability must be configured separately.
 
@@ -85,6 +85,6 @@ Then ask ChatGPT to check the device connection again. This remote-computer conn
 
 - The complete monorepo test suite must pass before migrations or service activation.
 - The installer checks whether Docker is reachable but does not mount the Docker socket into CloudPilot services. The sandbox runner remains a separate execution primitive until it is integrated and tested with the GitHub engineering executor.
-- No live paid-provider fallback is allowed. A configured provider must be attested as no-cost and remain inside explicit request/token caps.
+- Only NVIDIA NIM `stepfun-ai/step-5-preview` is permitted. Alternate providers, alternate models and cross-provider failover are prohibited; inference pauses on provider failure.
 - This installer does not schedule encrypted backups, configure Nginx, issue TLS certificates, open firewall ports, or certify the daily/48-hour pipeline.
 - The dashboard remains stage 11 and is not needed to operate the core API, worker or scheduler.

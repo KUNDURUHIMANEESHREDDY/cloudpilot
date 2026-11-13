@@ -23,6 +23,10 @@ const migrationFiles = [
   "0013_memory_lifecycle.sql",
   "0014_nvidia_runtime_control.sql",
   "0015_orchestrator_step_evidence.sql",
+  "0016_model_registry_and_task_routing.sql",
+  "0017_telegram_outbox_delivery_leases.sql",
+  "0018_model_runtime_usage.sql",
+  "0019_nvidia_provider_registry.sql",
 ];
 
 test("task lifecycle migration preserves ledger data, bridge metadata, indexes and foreign keys", () => {
