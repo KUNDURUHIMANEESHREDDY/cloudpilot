@@ -96,7 +96,7 @@ async function fetchTextFile(owner, repository, path, branch, maxChars) {
         || Number(data.size || 0) > 65536) return null;
     return redactSecrets(decodeBase64Utf8(data.content)).slice(0, maxChars);
   } catch (error) {
-    if (String(error?.message || "").includes("HTTP 404")) return null;
+    if (String(error?.message || "").includes("Repository is private or not found")) return null;
     throw error;
   }
 }
