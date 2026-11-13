@@ -90,10 +90,10 @@ function createD1() {
   return { DB, sqlite, close: () => sqlite.close() };
 }
 
-function makeEnv(DB) {
+function makeEnv(DB, queuedEvents = []) {
   return {
     DB,
-    EVENTS: { send: async () => {} },
+    EVENTS: { send: async (event) => { queuedEvents.push(event); } },
     TELEGRAM_BOT_TOKEN: BOT,
     TELEGRAM_OWNER_ID: OWNER,
     TELEGRAM_WEBHOOK_SECRET: SECRET,
@@ -127,12 +127,12 @@ function queueMessage(text, updateId, extraMessage = {}) {
   };
 }
 
-async function processTelegram(DB, text, updateId, fetchHandler, extraMessage = {}) {
+async function processTelegram(DB, text, updateId, fetchHandler, extraMessage = {}, queuedEvents = []) {
   const item = queueMessage(text, updateId, extraMessage);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = fetchHandler;
   try {
-    await worker.queue({ messages: [item.message] }, makeEnv(DB));
+    await worker.queue({ messages: [item.message] }, makeEnv(DB, queuedEvents));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -293,14 +293,21 @@ test("approval acceptance: owner approval is atomic, audited and still cannot di
   try {
     const sent = [];
     const { taskId, approvalId } = await createTask(DB, 702, sent);
+    const queuedEvents = [];
     const decision = await processTelegram(
       DB,
       `/approve ${approvalId} staging-review-passed`,
       703,
       telegramOk(sent),
+      {},
+      queuedEvents,
     );
     assert.equal(decision.acknowledged(), true);
-    assert.match(sent.at(-1).text, /Execution remains blocked/);
+    assert.match(sent.at(-1).text, /worker will still hold execution/);
+    assert.equal(queuedEvents.length, 1);
+    assert.equal(queuedEvents[0].type, "orchestrator.dispatch");
+    assert.equal(queuedEvents[0].ownerId, OWNER);
+    assert.equal(queuedEvents[0].taskId, taskId);
     assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id=?").get(approvalId).status, "approved");
     assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "awaiting_provider");
     assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state, "awaiting_provider");
@@ -469,8 +476,12 @@ test("step approval acceptance: hash-bound owner approval resumes only the revie
     const taskId = "tg-step-approved";
     const { actionHash } = createStepApprovalFixture(sqlite,approvalId,taskId);
     const sent = [];
-    const item = await processTelegram(DB,"/approve-step "+approvalId+" "+actionHash.slice(0,16)+" reviewed-exact-file-write",802,telegramOk(sent));
+    const queuedEvents = [];
+    const item = await processTelegram(DB,"/approve-step "+approvalId+" "+actionHash.slice(0,16)+" reviewed-exact-file-write",802,telegramOk(sent),{},queuedEvents);
     assert.equal(item.acknowledged(),true);
+    assert.equal(queuedEvents.length,1);
+    assert.equal(queuedEvents[0].type,"orchestrator.dispatch");
+    assert.equal(queuedEvents[0].taskId,taskId);
     assert.match(sent.at(-1).text,/Step approved/);
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status,"approved");
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-1'").get(taskId).status,"retry");
@@ -940,6 +951,33 @@ test("approved staging deployment is dispatched once and held for asynchronous v
     assert.equal(workflowDispatches, 1, "an accepted workflow dispatch must never be duplicated");
   } finally {
     globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+
+test("queue-driven orchestration dispatch is owner-scoped and remains fail-closed while production execution flags are disabled", async () => {
+  const { DB, close } = createD1();
+  try {
+    const queuedEvents = [];
+    let acknowledged = false;
+    const event = {
+      body: { type: "orchestrator.dispatch", ownerId: OWNER, taskId: "tg-queue-gated" },
+      ack() { acknowledged = true; },
+    };
+    await worker.queue({ messages: [event] }, makeEnv(DB, queuedEvents));
+    assert.equal(acknowledged, true);
+    assert.equal(queuedEvents.length, 0, "a disabled dispatcher must not self-enqueue");
+
+    let forgedAcknowledged = false;
+    const forged = {
+      body: { type: "orchestrator.dispatch", ownerId: "attacker", taskId: "tg-forged" },
+      ack() { forgedAcknowledged = true; },
+    };
+    await worker.queue({ messages: [forged] }, makeEnv(DB, queuedEvents));
+    assert.equal(forgedAcknowledged, true);
+    assert.equal(queuedEvents.length, 0);
+  } finally {
     close();
   }
 });

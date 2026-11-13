@@ -243,6 +243,17 @@ async function setNvidiaRuntimeEnabled(db, ownerId, enabled, now=new Date().toIS
  await db.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
   .bind(String(ownerId),enabled?1:0,String(ownerId),now).run();
 }
+async function enqueueD1NativeDispatch(env, taskId, reason) {
+ if (typeof env.EVENTS?.send !== "function") return false;
+ await env.EVENTS.send({
+  type: "orchestrator.dispatch",
+  ownerId: String(env.TELEGRAM_OWNER_ID || ""),
+  taskId: String(taskId || ""),
+  reason: String(reason || "owner_approval").slice(0, 80),
+  queuedAt: new Date().toISOString()
+ });
+ return true;
+}
 export async function makeReply(update,env){
  const m=telegramMessage(update);if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||m.chat?.type!=="private")return null;
@@ -453,7 +464,8 @@ export async function makeReply(update,env){
   const decision=command==="/approve-step"?"approved":"rejected",now=new Date().toISOString();
   const result=await decideD1NativeStepApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,hashPrefix,reason,now);
   if(!result.ok)return result.message;
-  return "Step "+decision+"\nTask: "+result.taskId+"\nStep: "+result.stepId+"\nApproval: "+approvalId+"\nAction hash: "+result.actionHash+"\n"+(decision==="approved"?"The exact approved action is queued for the next 15-minute dispatcher cycle. The approval is single-use.":"The step and remaining task execution are cancelled.");
+  const dispatchQueued=decision==="approved"?await enqueueD1NativeDispatch(env,result.taskId,"step_approval"):false;
+  return "Step "+decision+"\nTask: "+result.taskId+"\nStep: "+result.stepId+"\nApproval: "+approvalId+"\nAction hash: "+result.actionHash+"\n"+(decision==="approved"?(dispatchQueued?"A single-use dispatch event was queued. Execution still requires every provider and runtime gate to pass.":"Approval saved, but the dispatch queue is unavailable; the scheduler will retry."):"The step and remaining task execution are cancelled.");
  }
  if((command==="/approve"||command==="/reject")&&isD1NativePlanner(env)){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
@@ -461,7 +473,8 @@ export async function makeReply(update,env){
   const decision=command==="/approve"?"approved":"rejected",now=new Date().toISOString();
   const result=await decideD1NativeApproval(env,approvalId,String(env.TELEGRAM_OWNER_ID),decision,reason,now);
   if(!result.ok)return result.message;
-  return "Task "+decision+" in the D1-native planner\nTask ID: "+result.taskId+"\nApproval: "+approvalId+"\n"+(decision==="approved"?"Execution remains blocked until inference is independently verified and enabled. No job was dispatched.":"The task is cancelled; no execution was dispatched.");
+  const dispatchQueued=decision==="approved"?await enqueueD1NativeDispatch(env,result.taskId,"task_approval"):false;
+  return "Task "+decision+" in the D1-native planner\nTask ID: "+result.taskId+"\nApproval: "+approvalId+"\n"+(decision==="approved"?(dispatchQueued?"A dispatch event was queued. The worker will still hold execution unless production provider, entitlement, and runtime gates all pass.":"Approval saved, but the dispatch queue is unavailable; the scheduler will retry."):"The task is cancelled; no execution was dispatched.");
  }
  if(command==="/approve"||command==="/reject"){
   const parts=text.split(/\s+/),approvalId=parts[1]||"",reason=parts.slice(2).join(" ").trim();
@@ -680,6 +693,27 @@ export default {
    }
    if(event?.type==="memory.sync"&&typeof event.ownerId==="string"){
     await processMemorySyncOutbox(env.DB,env,new Date().toISOString(),5);
+    message.ack();
+    continue;
+   }
+   if(event?.type==="orchestrator.dispatch"){
+    if(!isD1NativePlanner(env)||String(event.ownerId||"")!==String(env.TELEGRAM_OWNER_ID||"")){
+     message.ack();
+     continue;
+    }
+    const now=new Date().toISOString();
+    const finalized=await finalizeD1NativeCompletedJobs(env,now);
+    const dispatch=await processD1NativeApprovedJobs(env,Date.now(),now);
+    if(Number(dispatch?.dispatched||0)>0){
+     await env.EVENTS.send({
+      type:"orchestrator.dispatch",
+      ownerId:String(env.TELEGRAM_OWNER_ID),
+      taskId:String(event.taskId||""),
+      reason:"next_agent_step",
+      queuedAt:new Date().toISOString()
+     });
+    }
+    console.log(JSON.stringify({event:"cloudpilot_orchestrator_queue_dispatch",task_id:String(event.taskId||""),dispatched:Number(dispatch?.dispatched||0),finalized:Number(finalized?.finalized||0),blocked_reason:dispatch?.reason||null}));
     message.ack();
     continue;
    }

@@ -60,7 +60,7 @@ test("D1-native approval uses an atomic local D1 batch and never dispatches exec
  const {db,statements}=nativeDb(),item=queued("/approve 11111111-1111-4111-8111-111111111111 reviewed-and-approved");const sent=[];const original=globalThis.fetch;
  globalThis.fetch=async(url,init)=>{assert.equal(String(url),"https://api.telegram.org/bot"+BOT+"/sendMessage");sent.push(JSON.parse(init.body));return new Response(JSON.stringify({ok:true,result:{message_id:2}}),{status:200,headers:{"content-type":"application/json"}});};
  try{await worker.queue({messages:[item.message]},env(db));}finally{globalThis.fetch=original;}
- assert.equal(item.acknowledged(),true);assert.match(sent[0].text,/Execution remains blocked/);assert.ok(statements.some(x=>x.sql.includes("UPDATE task_approvals SET status=?")));
+ assert.equal(item.acknowledged(),true);assert.match(sent[0].text,/worker will still hold execution/);assert.ok(statements.some(x=>x.sql.includes("UPDATE task_approvals SET status=?")));
  assert.ok(statements.some(x=>x.sql.includes("UPDATE tasks SET status=?")&&x.values[0]==="awaiting_provider"));
  assert.ok(statements.some(x=>x.sql.includes("UPDATE task_runs SET state=?")&&x.values[0]==="awaiting_provider"));
  assert.ok(statements.some(x=>x.sql.includes("INSERT INTO task_run_events")&&x.sql.includes("NOT EXISTS")));
