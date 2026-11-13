@@ -16,7 +16,7 @@ on:
         options: ["NO", "YES"]
         default: "NO"
       confirm_production_protection:
-        description: "Owner verified cloudpilot-production required reviewers, main-only deployment branch and scoped production token."
+        description: "Owner verified cloudpilot-production main-only deployment branch and scoped production token. Required reviewers are intentionally not used."
         required: true
         type: choice
         options: ["NO", "YES"]
@@ -55,7 +55,7 @@ jobs:
           $checks = @{
             "Cloudflare Free plan and quota headroom" = "${{ inputs.confirm_free_plan }}"
             "Backup and isolated restore rehearsal" = "${{ inputs.confirm_backup_restore }}"
-            "Production environment protection and scoped token" = "${{ inputs.confirm_production_protection }}"
+            "Production main-only branch policy and scoped token" = "${{ inputs.confirm_production_protection }}"
             "Production Telegram credential rotation" = "${{ inputs.confirm_telegram_rotation }}"
           }
           $failed = @($checks.GetEnumerator() | Where-Object { $_.Value -ne "YES" })
@@ -107,10 +107,18 @@ jobs:
               $prod -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
             throw "Production resource identity mismatch."
           }
-          if ($prod -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a' -or
-              $prod -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"' -or
-              $prod -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"') {
-            throw "Production config contains staging resources or required execution flags are not enabled."
+          if ($prod -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a') {
+            throw "Production config contains staging resources."
+          }
+          foreach ($locked in @(
+            'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"',
+            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"',
+            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"'
+          )) {
+            if ($prod -notmatch $locked) {
+              throw "Production execution must remain disabled: $locked"
+            }
           }
           if ($stage -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
               $stage -notmatch 'database_id\s*=\s*"e7292f55-c90e-4d34-8b77-c97c3e5ec15a"' -or
