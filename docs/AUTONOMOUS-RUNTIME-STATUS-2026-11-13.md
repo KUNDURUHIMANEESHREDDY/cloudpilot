@@ -8,10 +8,10 @@ This is the authoritative live checkpoint and supersedes the optimistic 11 Novem
 
 ## Live production evidence
 
-- Repository: KUNDURUHIMANEESHREDDY/cloudpilot, branch main, inspected source head d54d6fe.
-- Worker: cloudpilot-edge, production version #75 (6e229939-228b-4311-86ac-6a9d2615a9f6), 100% traffic.
+- Repository: KUNDURUHIMANEESHREDDY/cloudpilot, branch main, verified commit e551615a49b8711b0a221ef7d210125b3fcd85a3.
+- Worker: cloudpilot-edge, production version #76 (88881a46-3b40-43d8-8885-59e9c64c71e0), 100% traffic; deployment ID 213f1df6-a697-46da-b588-545c9ab46f7e.
 - /health: HTTP 200.
-- /ready: HTTP 200, ready=true, planner=d1-native. This is API/D1 intake readiness, not autonomous-runtime acceptance.
+- /ready: HTTP 200, ready=true, planner=d1-native, autonomy.status=blocked, autonomy.operational=false, reason=production_entitlement_unverified. This is API/D1 intake readiness, not autonomous-runtime acceptance.
 - Inference readiness: disabled; production_eligible=false; reason production_entitlement_unverified.
 - Production feature flags: CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED=false, NVIDIA_NIM_PLANNING_ENABLED=false, CLOUDPILOT_AGENT_EXECUTION_ENABLED=false, NVIDIA_NIM_EXECUTION_ENABLED=false.
 - D1 runtime control: owner row is enabled=0.
@@ -50,4 +50,4 @@ A developer API key, configured model and CloudPilot-side INR 0 limit do not con
 
 The production /ready response now keeps API readiness separate from autonomy. It reports an autonomy object with operational=false, whether the configuration is eligible for end-to-end acceptance, each planning/execution/runtime gate, and a specific blocking reason. It does not enable inference, change D1 state or dispatch tasks.
 
-No production secrets, queue messages, D1 rows, approvals, model settings, feature flags or runtime switches were changed in this checkpoint.
+No production secrets, queue messages, D1 rows, approvals, model settings, feature flags or runtime switches were changed in this checkpoint. The diagnostic Worker deploy uploaded version #76 to 100% production traffic; the D1 runtime switch remained disabled and the two owner-review jobs remained blocked.
