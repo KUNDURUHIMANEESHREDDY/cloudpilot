@@ -98,7 +98,7 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
 
-      - name: Verify production resource identity and runtime safety locks
+      - name: Verify production resource identity and persistent autonomy switches
         run: |
           $prod = Get-Content "infra/cloudflare/wrangler.toml" -Raw
           if ($prod -notmatch 'name\s*=\s*"cloudpilot-edge"' -or
@@ -106,14 +106,17 @@ jobs:
               $prod -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
             throw "Production resource identity mismatch."
           }
-          foreach ($locked in @(
-            'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"',
-            'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"',
-            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"',
-            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"'
+          foreach ($enabled in @(
+            'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"',
+            'CLOUDPILOT_MODEL_PLANNING_ENABLED\s*=\s*"true"',
+            'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"',
+            'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"',
+            'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"',
+            'CLOUDPILOT_MODEL_EXECUTION_ENABLED\s*=\s*"true"',
+            'CLOUDPILOT_MODEL_CHAT_ENABLED\s*=\s*"true"'
           )) {
-            if ($prod -notmatch $locked) {
-              throw "Production execution must remain disabled: $locked"
+            if ($prod -notmatch $enabled) {
+              throw "Owner-requested production switch is not enabled: $enabled"
             }
           }
 
@@ -130,8 +133,15 @@ jobs:
           if ($ready.ok -ne $true -or $ready.ready -ne $true) {
             throw "Production /ready failed."
           }
+          if ($ready.inference.runtime_enabled -ne $true -or
+              $ready.inference.planning_enabled -ne $true -or
+              $ready.inference.execution_enabled -ne $true -or
+              $ready.inference.chat_enabled -ne $true) {
+            throw "Persistent production runtime/planning/chat/execution switches are not active."
+          }
 
       - name: Publish readiness boundary
         run: |
           Write-Host "PRODUCTION_READINESS_GATE_PASSED"
-          Write-Host "This workflow performs verification only. It does not migrate production D1, deploy a Worker, change a webhook, enable Cron, or unlock agent/inference execution."
+          Write-Host "Persistent production runtime, planning, chat, and execution switches are ON."
+          Write-Host "This verification does not configure or qualify an external provider, send inference, execute an agent task, migrate production D1, deploy a Worker, change a webhook, or enable Cron."

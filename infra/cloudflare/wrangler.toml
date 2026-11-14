@@ -32,18 +32,21 @@ MEM0_COMPACTION_THRESHOLD_PERCENT = "70"
 CLOUDPILOT_ENV = "production"
 CLOUDPILOT_D1_DATABASE_ID = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
 CLOUDPILOT_PLANNER_MODE = "d1-native"
-# Production autonomy remains locked until a production-licensed inference provider and budget guard exist.
-CLOUDPILOT_AGENT_EXECUTION_ENABLED = "false"
-CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "false"
-NVIDIA_NIM_PLANNING_ENABLED = "false"
+# Owner-requested runtime switches persist ON. Provider eligibility remains an independent gate.
+CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"
+CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"
+CLOUDPILOT_MODEL_PLANNING_ENABLED = "true"
+CLOUDPILOT_MODEL_EXECUTION_ENABLED = "true"
+CLOUDPILOT_MODEL_CHAT_ENABLED = "true"
+NVIDIA_NIM_PLANNING_ENABLED = "true"
 TELEGRAM_OWNER_ID = "8593447241"
 # The API key remains a Worker secret and is never committed.
 NVIDIA_NIM_MODEL = "stepfun-ai/step-5-preview"
 NVIDIA_NIM_FALLBACK_MODELS = ""
 NVIDIA_NIM_MAX_REQUESTS_PER_DAY = "10"
 NVIDIA_NIM_MAX_TOKENS_PER_DAY = "20000"
-# Preview access is development-only, not production entitlement.
-NVIDIA_NIM_EXECUTION_ENABLED = "false"
+# NVIDIA preview remains non-production-eligible; this flag does not bypass its production rejection.
+NVIDIA_NIM_EXECUTION_ENABLED = "true"
 NVIDIA_NIM_TIMEOUT_MS = "120000"
 
 # Keep production observability under source control; match the live Worker settings.

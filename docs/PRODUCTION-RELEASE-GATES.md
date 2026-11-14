@@ -20,9 +20,11 @@ The production workflow repeats these checks on every `main` push:
 - Cloudflare Worker, D1-native planner, orchestration, and inference fail-closed tests.
 - High/critical dependency vulnerability audit.
 - Tracked-file secret-pattern scan.
-- Production Worker name, D1 identity, environment, and runtime safety-lock checks.
+- Production Worker name, D1 identity, environment, and persistent runtime-switch checks.
 - Cloudflare production account/token identity verification.
-- Post-deployment production health and readiness checks.
+- Post-deployment production health, readiness, and ON-switch checks.
+
+A production release must preserve the owner-requested runtime, planning, chat, and execution switches as `true`. A later code change that turns one off must fail the release tests and deployment gate.
 
 ## Required GitHub configuration
 
@@ -36,19 +38,26 @@ The production workflow repeats these checks on every `main` push:
 
 The workflow verifies token identity before migrations and deployment. A successful `wrangler whoami` alone is not evidence that Worker version upload permission is available.
 
-## Production runtime safety
+## Production runtime switches and provider eligibility
 
-Deployment and autonomous execution are separate controls. A successful production release does not authorize model inference or agent execution.
+The owner-requested production switches are **persistently ON** in source-controlled production configuration:
+- `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED=true`
+- `CLOUDPILOT_MODEL_PLANNING_ENABLED=true`
+- `NVIDIA_NIM_PLANNING_ENABLED=true`
+- `CLOUDPILOT_AGENT_EXECUTION_ENABLED=true`
+- `CLOUDPILOT_MODEL_EXECUTION_ENABLED=true`
+- `CLOUDPILOT_MODEL_CHAT_ENABLED=true`
+- `NVIDIA_NIM_EXECUTION_ENABLED=true`
 
-Keep these production flags disabled until the owner verifies the external provider's applicable production entitlement, configures a valid provider credential and budget guard, and explicitly authorizes a controlled production acceptance:
-- `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED=false`
-- `NVIDIA_NIM_PLANNING_ENABLED=false`
-- `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false`
-- `NVIDIA_NIM_EXECUTION_ENABLED=false`
+The production D1 owner runtime-control row is also set to `enabled=1`. Production release checks enforce these settings on every push to `main`; they are not temporary dashboard toggles.
 
-The runtime must additionally enforce owner approval, immutable per-step action-hash approval, lease/replay protections, and persisted evaluator evidence. A healthy Worker or `/ready` response is not proof of successful inference or autonomous execution.
+**ON switches do not bypass provider eligibility.** At this revision, no production external model adapter is registered or selected, and the production model-provider registry has no configured provider. Consequently `/ready` must report provider status `unconfigured`, `production_eligible=false`, and autonomy as blocked until a valid external production provider is configured. This is a provider-configuration blocker, not an OFF runtime switch.
 
-Cloudflare is used as infrastructure only. Cloudflare-hosted inference models are not permitted. External inference providers may be used subject to their current terms, entitlements, and budget controls.
+NVIDIA API Catalog / Developer Program preview credentials are development/testing only and must not be treated as a production entitlement. The NVIDIA preview adapter deliberately rejects production requests. Do not copy a development verification timestamp into production or mark its D1 registry entry production-eligible. A separately production-eligible external provider must be registered, selected, configured with a protected secret, and supplied with provider-specific budget controls before production inference can run.
+
+The runtime must continue enforcing owner approval, immutable per-step action-hash approval, lease/replay protections, integration lifecycle protections, and persisted evaluator evidence. Enabling persistent switches does not authorize bypassing per-task/per-step approvals or protected-integration restrictions.
+
+Cloudflare is used as infrastructure only. Cloudflare-hosted inference models are not permitted. External inference providers may be used subject to their current production terms, entitlements, and budget controls.
 
 ## Operational requirements
 
@@ -57,7 +66,7 @@ Cloudflare is used as infrastructure only. Cloudflare-hosted inference models ar
 - Rotate any previously exposed production Telegram credential before enabling production Telegram traffic.
 - Keep production D1 migrations forward-only and reviewed. Do not run destructive migrations or mutate production data outside an approved release/operations procedure.
 - If post-deploy health or readiness fails, stop further releases, inspect the deployed version and logs, and use the reviewed rollback procedure. Do not silently retry a failed side effect.
-- Never enable inference or agent execution merely to make a deployment check pass.
+- Keep the owner-requested runtime switches ON across releases, but never represent an unconfigured or ineligible provider as usable and never bypass provider eligibility to make a readiness check pass.
 
 ## Scope of this policy
 

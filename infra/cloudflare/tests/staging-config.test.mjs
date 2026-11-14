@@ -81,10 +81,13 @@ test("production Worker remains bound only to its production D1 and queues", () 
   assert.equal(scalar(production, "MEM0_ENABLED"), "true", "production Mem0 synchronization is intentionally enabled after the live outbox-to-provider acceptance test");
   assert.equal(scalar(production, "database_name"), "cloudpilot");
   assert.equal(scalar(production, "database_id"), "35047d34-b8f4-4a2a-9321-fb5b5e48e409");
-  assert.equal(scalar(production, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false", "production agent execution remains locked until a licensed provider is verified");
-  assert.equal(scalar(production, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "false");
-  assert.equal(scalar(production, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
-  assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "false", "Developer Program preview inference is not production-eligible");
+  assert.equal(scalar(production, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "true", "owner-requested agent execution switch stays on");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED"), "true");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_PLANNING_ENABLED"), "true");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_EXECUTION_ENABLED"), "true");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_CHAT_ENABLED"), "true");
+  assert.equal(scalar(production, "NVIDIA_NIM_PLANNING_ENABLED"), "true");
+  assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "true", "the switch stays on, but Developer Program preview inference remains blocked in production");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
   assert.deepEqual(configuredQueues, ["cloudpilot-events", "cloudpilot-events"]);
   assert.match(production, /dead_letter_queue = "cloudpilot-events-dlq"/);

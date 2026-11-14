@@ -6,6 +6,7 @@ import {
   isProductionModelEnvironment,
   registerModelProviderAdapter,
   MODEL_PROVIDER_IDS,
+  getModelProviderStatus,
 } from "../src/model-provider.mjs";
 
 test("CloudPilot model provider boundary has no Cloudflare model route", async () => {
@@ -87,4 +88,23 @@ test("unknown production providers fail closed without inference", async () => {
     completeModel(env, { input: "must not be sent" }),
     /No configured, production-eligible external model provider is registered/
   );
+});
+
+test("an empty production provider is reported as unconfigured even when development-only NVIDIA secrets remain bound", async () => {
+  const status = await getModelProviderStatus({
+    CLOUDPILOT_ENV: "production",
+    NVIDIA_NIM_API_KEY: "protected-development-secret",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+    CLOUDPILOT_MODEL_PLANNING_ENABLED: "true",
+    CLOUDPILOT_MODEL_EXECUTION_ENABLED: "true",
+    CLOUDPILOT_MODEL_CHAT_ENABLED: "true",
+  }, true);
+  assert.equal(status.status, "disabled");
+  assert.equal(status.provider, "unconfigured");
+  assert.equal(status.reason, "no_configured_production_external_provider");
+  assert.equal(status.runtime_enabled, true);
+  assert.equal(status.planning_enabled, true);
+  assert.equal(status.execution_enabled, true);
+  assert.equal(status.chat_enabled, true);
+  assert.equal(status.production_eligible, false);
 });

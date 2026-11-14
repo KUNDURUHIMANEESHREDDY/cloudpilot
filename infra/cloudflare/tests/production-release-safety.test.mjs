@@ -4,25 +4,43 @@ import { readFileSync } from "node:fs";
 
 const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const release = readFileSync(new URL("../../../.github/workflows/deploy-production.yml", import.meta.url), "utf8");
+const readiness = readFileSync(new URL("../../../.github/workflows/production-readiness.yml", import.meta.url), "utf8");
 
-test("production config keeps inference and agent execution locked without a licensed provider", () => {
+test("production autonomy switches stay ON while provider eligibility remains an independent gate", () => {
   assert.match(config, /CLOUDPILOT_ENV\s*=\s*"production"/);
-  assert.match(config, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"/);
-  assert.match(config, /NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"false"/);
-  assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"/);
-  assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"/);
-  assert.match(config, /preview access is development-only, not production entitlement/i);
+  assert.match(config, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"/);
+  assert.match(config, /CLOUDPILOT_MODEL_PLANNING_ENABLED\s*=\s*"true"/);
+  assert.match(config, /NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"/);
+  assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"true"/);
+  assert.match(config, /CLOUDPILOT_MODEL_EXECUTION_ENABLED\s*=\s*"true"/);
+  assert.match(config, /CLOUDPILOT_MODEL_CHAT_ENABLED\s*=\s*"true"/);
+  assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"true"/);
   assert.doesNotMatch(config, /NVIDIA_NIM_ACCESS_VERIFIED_AT/, "development-only entitlement attestation must never be copied into production");
   assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
+  assert.match(config, /preview remains non-production-eligible/i);
 });
 
 test("production release gate is independent of staging and requires enabled execution flags", () => {
   assert.doesNotMatch(release, /CLOUDFLARE_STAGING_BASE_URL|Require successful isolated staging acceptance|cloudpilot-edge-staging/);
-  assert.match(release, /Enforce production-only resources and locked inference configuration/);
+  assert.match(release, /Enforce production-only resources and persistent autonomy switches/);
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
+});
+
+test("production readiness requires the persistent runtime, planning, chat and execution switches", () => {
+  assert.match(readiness, /persistent autonomy switches/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_PLANNING_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_EXECUTION_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_CHAT_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /NVIDIA_NIM_EXECUTION_ENABLED\\s\*=\\s\*"true"/);
+  assert.match(readiness, /inference\.runtime_enabled -ne \$true/);
+  assert.match(readiness, /inference\.planning_enabled -ne \$true/);
+  assert.match(readiness, /inference\.execution_enabled -ne \$true/);
+  assert.match(readiness, /inference\.chat_enabled -ne \$true/);
 });
 
 test("production release isolates D1 migration and Worker deployment credentials", () => {

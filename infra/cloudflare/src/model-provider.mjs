@@ -123,7 +123,7 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
       planning_enabled: isModelPlanningEnabled(env),
       execution_enabled: isModelExecutionEnabled(env),
       chat_enabled: isModelChatEnabled(env),
-      reason: configured ? null : (provider === NVIDIA_NIM || env.NVIDIA_NIM_API_KEY || env.NVIDIA_NIM_MODEL) ? "production_entitlement_unverified" : "no_configured_production_external_provider",
+      reason: configured ? null : !provider ? "no_configured_production_external_provider" : provider === NVIDIA_NIM ? "production_entitlement_unverified" : "external_provider_not_configured_or_production_eligible",
       ...details,
     };
   }

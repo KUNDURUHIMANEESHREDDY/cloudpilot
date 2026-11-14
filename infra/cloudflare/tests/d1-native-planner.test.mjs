@@ -55,17 +55,21 @@ test("D1-native readiness separates healthy API intake from a locked autonomous 
 
 test("production Developer Program preview cannot be reported as autonomous even with every feature flag enabled",async()=>{
  const {db}=nativeDb();
- const productionEnv={...env(db),CLOUDPILOT_ENV:"production",CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED:"true",CLOUDPILOT_MODEL_PLANNING_ENABLED:"true",CLOUDPILOT_AGENT_EXECUTION_ENABLED:"true",CLOUDPILOT_MODEL_EXECUTION_ENABLED:"true",NVIDIA_NIM_ACCESS_VERIFIED_AT:new Date().toISOString(),NVIDIA_NIM_API_KEY:"test-key",NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview"};
+ const productionEnv={...env(db),CLOUDPILOT_ENV:"production",CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED:"true",CLOUDPILOT_MODEL_PLANNING_ENABLED:"true",CLOUDPILOT_MODEL_CHAT_ENABLED:"true",CLOUDPILOT_AGENT_EXECUTION_ENABLED:"true",CLOUDPILOT_MODEL_EXECUTION_ENABLED:"true",NVIDIA_NIM_ACCESS_VERIFIED_AT:new Date().toISOString(),NVIDIA_NIM_API_KEY:"test-key",NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview"};
  const response=await worker.fetch(new Request("https://edge.test/ready"),productionEnv);
  assert.equal(response.status,200);
  const body=await response.json();
  assert.equal(body.ready,true,"edge API can be ready while autonomous execution is unavailable");
  assert.equal(body.inference.status,"disabled");
  assert.equal(body.inference.production_eligible,false);
- assert.equal(body.inference.reason,"production_entitlement_unverified");
+ assert.equal(body.inference.provider,"unconfigured");
+ assert.equal(body.inference.reason,"no_configured_production_external_provider");
+ assert.equal(body.inference.runtime_enabled,false);
+ assert.equal(body.inference.planning_enabled,true);
+ assert.equal(body.inference.execution_enabled,true);
  assert.equal(body.autonomy.operational,false);
  assert.equal(body.autonomy.ready_for_acceptance,false);
- assert.equal(body.autonomy.reason,"production_entitlement_unverified");
+ assert.equal(body.autonomy.reason,"no_configured_production_external_provider");
  assert.equal(body.autonomy.planning_enabled,true);
  assert.equal(body.autonomy.execution_enabled,true);
  assert.equal(body.autonomy.runtime_enabled,false);
