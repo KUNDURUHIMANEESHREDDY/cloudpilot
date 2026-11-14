@@ -203,12 +203,3 @@ jobs:
               $ready.inference.chat_enabled -ne $true) {
             throw "Persistent production runtime/planning/chat/execution switches are not active."
           }
-          if ($ready.inference.provider -ne "anthropic" -or $ready.inference.model_id -ne "claude-sonnet-5-5") {
-            throw "Production /ready does not report the source-controlled Anthropic provider/model selection."
-          }
-          if ($ready.inference.runtime_enabled -ne $true -or
-              $ready.inference.planning_enabled -ne $true -or
-              $ready.inference.execution_enabled -ne $true -or
-              $ready.inference.chat_enabled -ne $true) {
-            throw "Persistent production runtime/planning/chat/execution switches are not active."
-          }
