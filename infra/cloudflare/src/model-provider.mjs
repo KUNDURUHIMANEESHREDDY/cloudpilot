@@ -5,6 +5,7 @@ import {
 } from "./nvidia-nim.mjs";
 import { getNvidiaProviderRegistryStatus } from "./provider-registry.mjs";
 import { anthropicAdapter } from "./anthropic.mjs";
+import { assertRegisteredModelProvider, normalizeModelProviderId, MODEL_PROVIDER_CATALOG } from "./model-provider-catalog.mjs";
 
 const NVIDIA_NIM = "nvidia-nim";
 const externalAdapters = new Map();
@@ -20,13 +21,8 @@ export function isProductionModelEnvironment(env = {}) {
  * Cloudflare-hosted model adapters are deliberately barred.
  */
 export function registerModelProviderAdapter(providerId, adapter) {
-  const id = String(providerId || "").trim().toLowerCase();
-  if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(id)) {
-    throw new Error("Model provider ID is invalid");
-  }
-  if (id.includes("cloudflare") || id === "cloudflare" || id.includes("workers-ai")) {
-    throw new Error("Cloudflare-hosted model providers are not permitted");
-  }
+  const id = normalizeModelProviderId(providerId);
+  assertRegisteredModelProvider(id);
   if (!adapter || typeof adapter.complete !== "function"
       || typeof adapter.isConfigured !== "function"
       || typeof adapter.isProductionEligible !== "function") {
@@ -151,6 +147,8 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
 // Anthropic is the selected production adapter. It remains fail-closed until the
 // protected API key and explicit Console terms/billing attestation are present.
 registerModelProviderAdapter("anthropic", anthropicAdapter);
+
+export { MODEL_PROVIDER_CATALOG };
 
 export const MODEL_PROVIDER_IDS = Object.freeze({
   development: NVIDIA_NIM,
