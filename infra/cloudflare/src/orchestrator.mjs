@@ -1,4 +1,4 @@
-import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
+import { completeModel, isModelProviderConfigured, isModelPlanningEnabled, isModelExecutionEnabled } from "./model-provider.mjs";
 import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
@@ -141,9 +141,9 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
   const cleanObjective = String(objective || "").trim().slice(0, MAX_DESCRIPTION);
   if (!cleanObjective) throw new Error("Task objective is required");
   const modelEnabled = env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED === "true"
-    && env.NVIDIA_NIM_PLANNING_ENABLED === "true";
-  if (!modelEnabled) return fallbackPlan(cleanObjective);
-  if (!isNvidiaNimDeveloperAccessConfirmed(env)) return fallbackPlan(cleanObjective, "Model planning is enabled by configuration but NVIDIA Developer Program access verification is not current; inference was not attempted.");
+    && isModelPlanningEnabled(env)
+    && isModelProviderConfigured(env);
+  if (!modelEnabled) return fallbackPlan(cleanObjective, "Model planning is locked by provider eligibility or configuration; inference was not attempted.");
   const memory = memoryRows.slice(0, 8).map((item) =>
     String(item.memory_key).slice(0, 80) + ": " + String(item.memory_value).slice(0, 240)
   ).join("\n");
@@ -152,7 +152,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
     owner_memory_reference_only: memory,
     constraints: ["Do not execute tools", "Do not bypass approval", "Return a valid JSON plan", "No production actions"],
   };
-  // Keep JSON plus system prompt safely below the NVIDIA adapter's 8 KB input ceiling.
+  // Keep JSON plus system prompt safely below the configured provider's 8 KB input ceiling.
   while (new TextEncoder().encode(JSON.stringify(inputData)).byteLength > 6500 && inputData.owner_memory_reference_only) {
     inputData.owner_memory_reference_only = inputData.owner_memory_reference_only.slice(0, -200);
   }
@@ -161,7 +161,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
   }
   const input = JSON.stringify(inputData);
   try {
-    const completion = await completeNvidiaNim(env, {
+    const completion = await completeModel(env, {
       systemPrompt: SYSTEM_PROMPT,
       input,
       maxOutputTokens: 4096,
@@ -243,17 +243,17 @@ export async function evaluateOrchestratorStep(env, db, input) {
     };
   }
   if (env.CLOUDPILOT_AGENT_EXECUTION_ENABLED !== "true"
-      || env.NVIDIA_NIM_EXECUTION_ENABLED !== "true"
-      || !isNvidiaNimDeveloperAccessConfirmed(env)) {
+      || !isModelExecutionEnabled(env)
+      || !isModelProviderConfigured(env)) {
     return {
       decision: "human_review",
       accepted: false,
-      rationale: "Model-based result evaluation is locked until explicit agent-execution flags and NVIDIA Developer Program access verification is current.",
+      rationale: "Model-based result evaluation is locked until explicit agent-execution flags and production provider eligibility is verified.",
       evidence_required: ["step acceptance criteria", "verifiable result or artifact"],
     };
   }
   try {
-    const completion = await completeNvidiaNim(env, {
+    const completion = await completeModel(env, {
       systemPrompt: "Evaluate task-step evidence against the acceptance criteria. Return only JSON: {decision:'accepted'|'retry'|'replan'|'human_review',rationale:string,evidence_gaps:string[]}. Never claim to have executed tools. Choose accepted only when evidence directly satisfies criteria. High-risk or external side effects always require human review.",
       input: JSON.stringify(evidence),
       maxOutputTokens: 350,
