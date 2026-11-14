@@ -169,7 +169,9 @@ export async function getAnthropicStatus(env = {}) {
     : modelFrom(env) !== MODEL ? "anthropic_model_not_allowed" : "anthropic_provider_configuration_incomplete";
   else if (!attested) reason = "anthropic_terms_and_billing_attestation_missing";
   else if (!ledgerAvailable) reason = "anthropic_budget_ledger_unavailable";
-  else if (monthRow?.status === "paused" || monthlyRequests >= limits.requestsPerMonth
+  else if (monthlyBudgetMicros(limits) < estimateCostMicros(limits.inputBytes, limits.outputTokens)) {
+    reason = "anthropic_budget_below_worst_case_request";
+  } else if (monthRow?.status === "paused" || monthlyRequests >= limits.requestsPerMonth
       || monthlyMicros >= monthlyBudgetMicros(limits)) reason = "anthropic_monthly_budget_exhausted";
   const ready = configured && attested && ledgerAvailable && reason === null;
   return {
@@ -218,6 +220,12 @@ export async function completeAnthropic(env, request, options = {}) {
     tokens: inputBytes + maxOutputTokens,
     costMicros: estimateCostMicros(inputBytes,maxOutputTokens),
   };
+  if (reservation.tokens > limits.tokensPerDay) {
+    throw new Error("Anthropic request reservation exceeds the configured daily token budget");
+  }
+  if (reservation.costMicros > monthlyBudgetMicros(limits)) {
+    throw new Error("Anthropic single-request reservation exceeds the configured monthly spend budget");
+  }
   const daily = await reserveDaily(env.DB,reservation.tokens,limits,now);
   let monthly;
   try {
