@@ -160,9 +160,7 @@ test("monthly cost budget rejects a request before reaching Anthropic and releas
     );
     assert.equal(calls, 0);
     const daily = await db.prepare("SELECT * FROM inference_quota_daily").first();
-    assert.equal(daily.requests_reserved, 0);
-    assert.equal(daily.requests_used, 0);
-    assert.equal(daily.tokens_reserved, 0);
+    assert.equal(daily, null, "the one-request budget preflight blocks before reserving daily quota");
     const monthly = await db.prepare("SELECT * FROM inference_spend_monthly").first();
     assert.equal(monthly, null);
   } finally { db.close(); }
