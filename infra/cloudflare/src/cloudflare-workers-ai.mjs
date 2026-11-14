@@ -46,6 +46,7 @@ export async function verifyCloudflareWorkersAIFreePlan(env, now = new Date()) {
     };
   }
   const at = now.toISOString();
+  const verifiedAt = String(env.CLOUDPILOT_WORKERS_AI_FREE_TIER_VERIFIED_AT);
   await env.DB.prepare(`
     INSERT INTO cloudflare_workers_ai_provider_registry (
       provider,model_id,allowed_environment,enabled,billing_plan,
@@ -66,7 +67,7 @@ export async function verifyCloudflareWorkersAIFreePlan(env, now = new Date()) {
   `).bind(
     CLOUDFLARE_WORKERS_AI_PROVIDER,
     CLOUDFLARE_WORKERS_AI_MODEL,
-    at, at, at
+    verifiedAt, at, at
   ).run();
   return { ok: true, provider: CLOUDFLARE_WORKERS_AI_PROVIDER, model: CLOUDFLARE_WORKERS_AI_MODEL, verified_at: at };
 }
@@ -202,7 +203,16 @@ export async function completeCloudflareWorkersAI(env, request, options = {}) {
     throw new Error("Cloudflare Workers AI input must be non-empty");
   }
   const systemPrompt = typeof request.systemPrompt === "string" ? request.systemPrompt : "";
-  const inputBytes = new TextEncoder().encode(systemPrompt + request.input).byteLength;
+  let serializedMetadata;
+  try {
+    serializedMetadata = JSON.stringify({
+      tools: request.tools ?? [],
+      responseFormat: request.responseFormat ?? null,
+    });
+  } catch {
+    throw new Error("Cloudflare Workers AI tool and response-format metadata must be serializable");
+  }
+  const inputBytes = new TextEncoder().encode(systemPrompt + request.input + serializedMetadata).byteLength;
   if (inputBytes > MAX_INPUT_BYTES) throw new Error("Cloudflare Workers AI input exceeds the 8000-byte limit");
   const outputTokens = Number(request.maxOutputTokens);
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > MAX_OUTPUT_TOKENS) {
