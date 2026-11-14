@@ -37,6 +37,8 @@ test("custom OpenAI-compatible endpoints require a safe HTTPS origin", () => {
     "https://models.example.net/v1?token=secret",
     "https://localhost/v1",
     "https://127.0.0.1/v1",
+    "https://8.8.8.8/v1",
+    "https://[::1]/v1",
     "https://10.0.0.8/v1",
     "https://metadata.google.internal/v1",
     "https://api.workers.dev/v1",
