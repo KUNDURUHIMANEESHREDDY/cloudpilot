@@ -19,7 +19,7 @@ test("does not call inference when explicit model flags are absent", async () =>
   globalThis.fetch = async () => { calls++; throw new Error("unexpected inference"); };
   try {
     const plan = await createOrchestratorPlan({
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     }, {}, "Analyze this project");
@@ -107,7 +107,7 @@ test("model evaluator cannot approve a high-risk step even when inference is ena
   const result = await evaluateOrchestratorStep({
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
   }, {}, {
     objective: "Deploy a production release",
     step: { risk: "high", tool: "none", acceptance_criteria: "Release is healthy" },
