@@ -1,60 +1,66 @@
-# NVIDIA NIM provider configuration
+# CloudPilot model provider registry
 
-## Pinned provider
+## Supported provider catalog
 
-CloudPilot currently uses one inference provider and one model:
+The runtime now has a canonical external-provider catalog in
+`infra/cloudflare/src/model-provider-catalog.mjs`. It identifies provider
+protocols, fixed API origins, credential binding names, and custom endpoint
+policy for:
 
-- Provider: NVIDIA NIM hosted API
-- Base URL: `https://integrate.api.nvidia.com`
-- Model: `stepfun-ai/step-5-preview`
-- Model discovery: `GET /v1/models`
-- Chat inference: `POST /v1/chat/completions`
-- Authentication: bearer API key
+| Provider ID | Provider | Protocol |
+|---|---|---|
+| `openai` | OpenAI | OpenAI Chat Completions |
+| `anthropic` | Anthropic | Anthropic Messages |
+| `google-gemini` | Google Gemini | Gemini Generative Language |
+| `openrouter` | OpenRouter | OpenAI Chat Completions |
+| `nvidia-nim` | NVIDIA NIM | OpenAI Chat Completions |
+| `custom-openai-compatible` | Owner-supplied compatible endpoint | OpenAI Chat Completions |
 
-The model and endpoint remain explicitly allowlisted. No automatic model or provider failover is enabled; if the selected endpoint is unavailable or rate-limited, inference pauses rather than silently switching providers.
+The exported `getRegisteredModelProviderCatalog()` function distinguishes
+catalog entries from adapters that are actually implemented. A catalog entry
+is not evidence that inference is available. At present, Anthropic is registered
+as the production adapter and NVIDIA NIM is the development-only adapter.
+OpenAI, Gemini, OpenRouter, and custom endpoints are catalog entries only;
+their inference adapters and provider-specific usage accounting are not yet
+implemented. The dashboard must display this distinction and must not offer
+an unimplemented provider as ready.
 
-Official references:
-- [NVIDIA NIM LLM API reference](https://docs.api.nvidia.com/nim/reference/llm-apis)
-- [NVIDIA NIM product FAQ and Developer Program access](https://docs.api.nvidia.com/nim/docs/product)
-- [Step-5 Preview model page](https://build.nvidia.com/stepfun-ai/step-5-preview)
+## Security and activation policy
 
-## Personal-use and entitlement policy
+- Cloudflare is infrastructure only. Cloudflare Workers AI, Cloudflare-hosted
+  models, and Cloudflare AI Gateway inference endpoints are prohibited.
+- Provider catalog entries default to not production eligible. Registration
+  does not enable a provider, change the selected model, or send an inference
+  request.
+- The production provider remains selected independently through
+  `CLOUDPILOT_MODEL_PROVIDER`. Adding a catalog entry must not change it.
+- Provider credentials are secret values, never catalog metadata. Existing
+  Worker credentials remain in protected Worker secret bindings; never commit
+  API keys, echo them in API responses, put them in D1 plaintext, or log them.
+- Fixed provider endpoints are pinned in code. Custom endpoints must use HTTPS,
+  may not include URL credentials/query/fragment, and reject localhost,
+  private/link-local address literals, metadata hosts, and Cloudflare-hosted
+  endpoints. Runtime DNS/IP enforcement is still required before a custom
+  endpoint can be used for outbound requests.
+- Every inference adapter must implement endpoint and response validation,
+  authentication, bounded timeouts, request/token/spend accounting, ambiguous
+  outcome handling, and an explicit production eligibility check. Do not
+  silently retry or fail over to another provider.
+- NVIDIA Developer Program preview access remains development-only and does
+  not become production eligible merely because it appears in the catalog.
 
-CloudPilot is a private, personal project operated by one owner. API spending is allowed: CloudPilot must not require a zero-cost endpoint, reject positive-cost estimates, or enforce an INR 0 ceiling.
+## Current implementation boundary
 
-The Developer Program preview endpoint remains subject to NVIDIA's trial terms and is restricted to the uses those terms permit. This code keeps preview access separate from production entitlement: the hosted preview endpoint is blocked when `CLOUDPILOT_ENV=production`. A paid API key does not, by itself, change the endpoint's licensing status; use a separately licensed production entitlement if the deployment is classified as production under NVIDIA's terms.
+This change establishes the provider catalog and exposes adapter-registration
+status for the control plane to consume. It does **not** yet implement the
+provider-management dashboard, dynamic credential storage, model discovery,
+credential verification, or inference adapters for OpenAI, Gemini, OpenRouter,
+and custom endpoints. Do not paste API keys into the dashboard until a
+server-side encrypted credential store and authenticated management API have
+been implemented and tested. Keep using protected Worker secret bindings for
+the currently implemented adapters.
 
-Required values for private development inference:
-
-- `NVIDIA_NIM_API_KEY`: secret only; never commit or log.
-- `NVIDIA_NIM_MODEL`: currently `stepfun-ai/step-5-preview`.
-- `NVIDIA_NIM_ACCESS_VERIFIED_AT`: recent UTC ISO timestamp recording the owner's review of account access and applicable API terms.
-- `NVIDIA_NIM_MAX_REQUESTS_PER_DAY`: configurable local operational request cap.
-- `NVIDIA_NIM_MAX_TOKENS_PER_DAY`: configurable local operational token cap.
-- `NVIDIA_NIM_FALLBACK_MODELS`: must remain empty.
-- `NVIDIA_NIM_BASE_URL`: if set, must resolve exactly to `https://integrate.api.nvidia.com`.
-
-The request/token caps are CloudPilot operational guardrails, not monetary limits or representations of NVIDIA's quota. Provider billing is controlled by the NVIDIA account and its applicable plan/terms. Review usage and charges in NVIDIA's account dashboard. Readiness/status checks do not send inference requests.
-
-## Retry and usage safety
-
-- A bounded retry is permitted only for an explicit HTTP 429 rejection, using the same model and endpoint.
-- Network failures, timeouts, HTTP 5xx, malformed responses, missing usage, and ambiguous outcomes are not replayed.
-- No automatic model or provider fallback is enabled.
-- Daily request/token reservations are applied before inference; ambiguous outcomes retain their reservation.
-- Positive-cost usage is allowed; no INR 0 ceiling is enforced by CloudPilot.
-
-## Production readiness
-
-The production Worker may report API/D1 intake as ready while autonomy remains blocked. Production inference and agent execution remain disabled until an applicable production entitlement, explicit planning/execution flags, the owner runtime switch, and a successful end-to-end acceptance are independently verified. NVIDIA Developer Program preview access must not be treated as production entitlement.
-
-## Telegram integration
-
-The Cloudflare Worker receives Telegram updates through the secret-token-protected webhook, queues them, persists inbound events in D1, and sends replies through the Telegram Bot API. Owner status commands report secret presence and readiness without exposing secret values or sending inference.
-
-Task creation, task approval, per-step approval, and agent execution remain separate control-plane gates.
-
-## Acceptance coverage
+## Acceptance
 
 Run:
 
@@ -63,8 +69,7 @@ pnpm test
 pnpm test:cloudflare-nim
 ```
 
-Coverage includes Step-5 model pinning, endpoint pinning, rejection of unapproved provider configuration, usage quota enforcement, production entitlement blocking, owner runtime control, and evidence-gated orchestration. Passing tests do not prove the NVIDIA account's production entitlement or billing terms.
-
-## D1 registry
-
-The Cloudflare edge adapter uses a dedicated `nvidia_provider_registry` table, not the older generic `model_providers` table. Migration `0019_nvidia_provider_registry.sql` creates one non-secret Step-5 record with the fixed NVIDIA endpoint, `NVIDIA_NIM_API_KEY` binding name, development-only scope, and conservative daily usage caps. Migration `0020_remove_zero_cost_constraints.sql` removes the legacy zero-cost database columns and constraints. The registry starts disabled and unverified; production eligibility remains false for Developer Program preview access. The API key is never copied to D1. See [the development inference runbook](../infra/cloudflare/DEVELOPMENT-INFERENCE.md) for local-only verification steps.
+The catalog tests verify the six provider families, Cloudflare rejection,
+custom HTTPS endpoint validation, and the distinction between registered
+adapters and catalog-only entries. These tests do not prove provider account
+entitlements, billing terms, live API credentials, or production readiness.
