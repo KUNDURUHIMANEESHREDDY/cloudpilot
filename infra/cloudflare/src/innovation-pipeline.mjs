@@ -200,9 +200,9 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
     return { valid: false, adjustedScore: 0, reasons: ["Candidate is not a valid object."] };
   }
 
-  // Zero-cost mandate
-  if (candidate.cost_estimate_inr !== 0) {
-    reasons.push("Cost estimate is not INR 0.");
+  // Cost is allowed, but the model must provide a valid estimate for owner review.
+  if (!Number.isFinite(candidate.cost_estimate_inr) || candidate.cost_estimate_inr < 0) {
+    reasons.push("Cost estimate must be a valid non-negative INR amount.");
   }
 
   // Acceptance criteria check
@@ -338,20 +338,20 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
 
 /**
  * System prompt for candidate idea generation and scoring.
- * Enforces zero-cost INR 0, private repo, measurable criteria, and evidence scoring.
+ * Enforces cost transparency, private repo, measurable criteria, and evidence scoring.
  */
 const INNOVATION_SYSTEM_PROMPT = [
   "You are CloudPilot's autonomous innovation engine.",
   "Your task is to generate exactly one high-impact, evidence-backed project candidate for the CloudPilot ecosystem.",
   "Strict constraints:",
-  "1. Zero cost: Must operate entirely within free tiers or open-source local/edge tools (INR 0.00).",
+  "1. Cost transparency: Paid APIs and services are allowed; provide a realistic non-negative INR cost estimate and identify recurring charges.",
   "2. Repository: Scoped exclusively to private repository KUNDURUHIMANEESHREDDY/cloudpilot.",
-  "3. Safe and bounded: Must not require paid APIs, must include clear rollback strategy, and must define at least 3 concrete acceptance criteria and 2 measurable success metrics.",
+  "3. Safe and bounded: Must include a clear rollback strategy, explain cost drivers, and define at least 3 concrete acceptance criteria and 2 measurable success metrics. Any paid commitment remains subject to owner approval.",
   "4. Evidence: Provide at least 3 distinct evidence citations with url (public http/https), publisher name, claim text, and kind ('official'|'research'|'market_data'|'news'|'community') across at least 2 independent domains.",
-  "5. Evaluation: Score the candidate objectively from 0 to 100 based on utility, safety, zero-cost feasibility, and evidence basis.",
+  "5. Evaluation: Score the candidate objectively from 0 to 100 based on utility, safety, cost transparency, and evidence basis.",
   "6. Output format: Return ONLY valid JSON with no markdown formatting.",
   "JSON Schema:",
-  "{\"title\": string, \"problem_statement\": string, \"solution\": string, \"quality_score\": number (0-100), \"quality_rationale\": string, \"acceptance_criteria\": string[], \"metrics\": string[], \"evidence\": [{\"url\": string, \"publisher\": string, \"claim\": string, \"kind\": string}], \"cost_estimate_inr\": 0, \"build_recommended\": boolean}"
+  "{\"title\": string, \"problem_statement\": string, \"solution\": string, \"quality_score\": number (0-100), \"quality_rationale\": string, \"acceptance_criteria\": string[], \"metrics\": string[], \"evidence\": [{\"url\": string, \"publisher\": string, \"claim\": string, \"kind\": string}], \"cost_estimate_inr\": number (non-negative), \"build_recommended\": boolean}"
 ].join(" ");
 
 /**
@@ -375,7 +375,6 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
           input: prompt,
           systemPrompt: INNOVATION_SYSTEM_PROMPT,
           maxOutputTokens: 1024,
-          estimatedCostInr: 0
         });
         outputText = completion.output;
       }
@@ -407,10 +406,10 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
   // Fallbacks MUST NOT score >= 90 or recommend building without independent evidence
   return {
     title: "Edge Autonomous Heartbeat & State Verification Telemetry",
-    problem_statement: "Edge background loops require verifiable zero-cost health telemetry across cron executions.",
+    problem_statement: "Edge background loops require verifiable health telemetry across cron executions.",
     solution: "Implement lightweight D1-backed periodic telemetry summaries with cryptographic digest logging.",
     quality_score: 75,
-    quality_rationale: "Deterministic fallback proposal; requires independent evidence verification before crossing the build threshold (>= 90).",
+    quality_rationale: "Deterministic fallback proposal; requires independent evidence verification and owner cost review before crossing the build threshold (>= 90).",
     acceptance_criteria: [
       "Persists runtime heartbeats to D1 without external HTTP requests",
       "Calculates SHA-256 state digest across active orchestrator jobs",
@@ -418,7 +417,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
     ],
     metrics: [
       "100% scheduled run completion without uncaught exceptions",
-      "0 INR incurred across all telemetry cycles"
+      "Monthly infrastructure cost remains within the owner-approved estimate"
     ],
     evidence: [],
     cost_estimate_inr: 0,

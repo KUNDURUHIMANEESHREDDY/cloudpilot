@@ -235,22 +235,22 @@ test("actual end-to-end innovation pipeline: runInnovationCycle processes candid
   try {
     const mockModelCandidate = {
       title: "Edge Cryptographic Audit Ledger",
-      problem_statement: "Need autonomous zero-cost verification of cron runs.",
+      problem_statement: "Need autonomous verification of cron runs.",
       solution: "Persist SHA-256 chain of state digests into local D1.",
       quality_score: 93,
-      quality_rationale: "Zero-cost local D1 execution, multi-domain research backing.",
+      quality_rationale: "Low-cost local D1 execution, multi-domain research backing.",
       acceptance_criteria: [
         "Criterion 1: Computes state digests in under 10ms",
         "Criterion 2: Persists audit block to D1 with foreign key integrity",
         "Criterion 3: Verified rollback if database write encounters lock"
       ],
-      metrics: ["100% digest verification success", "INR 0.00 operational cost"],
+      metrics: ["100% digest verification success", "125 INR estimated monthly operational cost"],
       evidence: [
         { url: "https://developers.cloudflare.com/d1", publisher: "Cloudflare", claim: "Cloudflare D1 edge database transactions", kind: "official" },
         { url: "https://csrc.nist.gov/publications/fips-180", publisher: "NIST", claim: "Secure hash standard specification algorithms", kind: "research" },
         { url: "https://github.blog/engineering", publisher: "GitHub", claim: "Cryptographic commit attestation signatures", kind: "news" }
       ],
-      cost_estimate_inr: 0,
+      cost_estimate_inr: 125,
       build_recommended: true
     };
 
@@ -265,8 +265,7 @@ test("actual end-to-end innovation pipeline: runInnovationCycle processes candid
       TELEGRAM_OWNER_ID: "8593447241",
       CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED: "true",
       NVIDIA_NIM_PLANNING_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "nvapi-test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       // Inject deterministic model output for complete end-to-end pipeline execution
@@ -280,7 +279,7 @@ test("actual end-to-end innovation pipeline: runInnovationCycle processes candid
 
     // Verify candidate was substantive-evidence checked
     assert.ok(candidate);
-    assert.equal(candidate.cost_estimate_inr, 0);
+    assert.equal(candidate.cost_estimate_inr, 125);
 
     // Verify task state in database: strictly awaiting_provider (never automatically executing)
     assert.ok(createdTaskId, "Task should be created for verified score >= 90");

@@ -101,7 +101,6 @@ if [[ ! -f "$ENV_FILE_TARGET" ]]; then
     echo "CLOUDPILOT_DATABASE_NAME=cloudpilot"
     echo "CLOUDPILOT_DATABASE_PASSWORD=$(openssl rand -hex 24)"
     echo "CLOUDPILOT_CYCLE_INTERVAL_MS=900000"
-    echo "MONTHLY_SPEND_LIMIT_INR=0"
     echo "TAVILY_PAYG_DISABLED_CONFIRMED=false"
     echo "# TELEGRAM_BOT_TOKEN="
     echo "# TELEGRAM_ALLOWED_USER_IDS="

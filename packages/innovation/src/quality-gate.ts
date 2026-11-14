@@ -47,8 +47,8 @@ export function evaluateProjectQuality(spec: ProjectSpecification, opportunity: 
   if (!Array.isArray(spec.evidenceIds) || spec.evidenceIds.length < 3 || spec.evidenceIds.some((id) => !opportunity.evidenceIds.includes(id))) {
     reasons.push("Project specification must cite at least three evidence items from the scored opportunity.");
   }
-  if (!Number.isFinite(spec.estimatedMonthlyCostInr) || spec.estimatedMonthlyCostInr !== 0) {
-    reasons.push("Estimated monthly operating cost must be exactly INR 0.");
+  if (!Number.isFinite(spec.estimatedMonthlyCostInr) || spec.estimatedMonthlyCostInr < 0) {
+    reasons.push("Estimated monthly operating cost must be a valid non-negative INR amount.");
   }
   if (spec.repositoryVisibility !== "private") reasons.push("New project repositories must be private by default.");
   return { approved: reasons.length === 0, score: opportunity.score, threshold: 90, reasons: [...new Set(reasons)] };

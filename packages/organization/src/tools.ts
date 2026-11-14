@@ -1,6 +1,6 @@
 import type { TaskDepartment } from "../../contracts/src/index.js";
 import type { Action } from "../../policy/src/index.js";
-import { authorizeAction, MONTHLY_SPEND_LIMIT_INR, POLICY_VERSION } from "../../policy/src/index.js";
+import { authorizeAction, POLICY_VERSION } from "../../policy/src/index.js";
 import type { RiskLevel } from "../../contracts/src/index.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
 import type { ApprovalStore } from "../../storage/src/approvals.js";
@@ -356,7 +356,7 @@ export function registerOrganizationTools(gateway: ToolGateway, deps: Organizati
         action.estimatedCostInr = 0;
       }
       const decision = authorizeAction(action,requireRisk(input.risk));
-      return { ...decision, policyVersion: POLICY_VERSION, monthlySpendLimitInr: MONTHLY_SPEND_LIMIT_INR };
+      return { ...decision, policyVersion: POLICY_VERSION };
     }
   });
 

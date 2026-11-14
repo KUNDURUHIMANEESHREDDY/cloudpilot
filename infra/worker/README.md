@@ -44,10 +44,10 @@ The first run may stop for one of two deliberate gates:
 Required values:
 - `DATABASE_URL`: PostgreSQL connection URI.
 - `CLOUDPILOT_OWNER_SUBJECT`: stable, verified owner identity subject (not a password).
-- `NVIDIA_NIM_API_KEY`, `NVIDIA_NIM_MODEL`, `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`, `NVIDIA_NIM_MONTHLY_REQUEST_CAP`, and `NVIDIA_NIM_MONTHLY_TOKEN_CAP`.
-- `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` must be a recent timestamp (within 30 days); do not attest to free access unless you have checked the actual account/model terms and quotas.
+- `NVIDIA_NIM_API_KEY`, `NVIDIA_NIM_MODEL`, `NVIDIA_NIM_ACCESS_VERIFIED_AT`, `NVIDIA_NIM_MONTHLY_REQUEST_CAP`, and `NVIDIA_NIM_MONTHLY_TOKEN_CAP`.
+- `NVIDIA_NIM_ACCESS_VERIFIED_AT` must be a recent timestamp (within 30 days); record the date you reviewed the actual account access, API terms and usage limits.
 
-The installer uses `pnpm install --frozen-lockfile`, runs the full test suite, then generates separate random API and approval tokens if they are blank, keeps them in the root-only environment file, enforces `MONTHLY_SPEND_LIMIT_INR=0`, applies versioned migrations, and bootstraps the owner record. It writes the generated owner UUID back to the protected environment file. It does not print secret values.
+The installer uses `pnpm install --frozen-lockfile`, runs the full test suite, then generates separate random API and approval tokens if they are blank, keeps them in the root-only environment file, does not impose an application-level spend ceiling, applies versioned migrations, and bootstraps the owner record. It writes the generated owner UUID back to the protected environment file. It does not print secret values.
 
 Optional integrations are enabled only when fully configured:
 - GitHub App ID, installation ID and private key; add the repository-creation token only when its permissions and zero-cost policy are verified.
@@ -69,7 +69,7 @@ journalctl -u cloudpilot-api -u cloudpilot-worker -u cloudpilot-scheduler -f
 
 The readiness endpoint verifies the control-plane database schema only. Confirm worker and scheduler logs separately; a running process is not proof that NIM, GitHub, Tavily or messaging integrations work.
 
-The installer verifies the configured NIM model through the provider's `/v1/models` endpoint without sending an inference request. This confirms the API key and model listing, not the account's billing entitlement; the operator must still verify and attest to current no-cost terms and quotas. The installer never enables public ingress. Configure a domain, DNS, TLS certificate and firewall using [the Nginx ingress runbook](../nginx/README.md) before enabling WhatsApp or remote public access. Keep 8787 and 3001 bound to loopback.
+The installer verifies the configured NIM model through the provider's `/v1/models` endpoint without sending an inference request. This confirms the API key and model listing, not the account's billing entitlement; the operator must still verify and attest to current account access and applicable API terms. The installer never enables public ingress. Configure a domain, DNS, TLS certificate and firewall using [the Nginx ingress runbook](../nginx/README.md) before enabling WhatsApp or remote public access. Keep 8787 and 3001 bound to loopback.
 
 ## Desktop Commander remote access
 

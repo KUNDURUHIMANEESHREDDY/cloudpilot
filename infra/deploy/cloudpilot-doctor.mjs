@@ -30,7 +30,7 @@ const REQUIRED = [
 const OPTIONAL = [
   { name: "NVIDIA_NIM_API_KEY", feature: "model inference" },
   { name: "NVIDIA_NIM_MODEL", feature: "model inference" },
-  { name: "NVIDIA_NIM_FREE_TIER_VERIFIED_AT", feature: "zero-cost entitlement proof" },
+  { name: "NVIDIA_NIM_ACCESS_VERIFIED_AT", feature: "account access and API terms verification" },
   { name: "TAVILY_API_KEY", feature: "web research" },
   { name: "GITHUB_APP_ID", feature: "GitHub engineering" },
   { name: "GITHUB_APP_PRIVATE_KEY", feature: "GitHub engineering" },

@@ -51,7 +51,7 @@ async function persist(values) {
 const values = parseEnvironment(await readFile(envPath,"utf8"));
 const required = [
   "DATABASE_URL","CLOUDPILOT_OWNER_SUBJECT","NVIDIA_NIM_API_KEY","NVIDIA_NIM_MODEL",
-  "NVIDIA_NIM_FREE_TIER_VERIFIED_AT","NVIDIA_NIM_MONTHLY_REQUEST_CAP","NVIDIA_NIM_MONTHLY_TOKEN_CAP"
+  "NVIDIA_NIM_ACCESS_VERIFIED_AT","NVIDIA_NIM_MONTHLY_REQUEST_CAP","NVIDIA_NIM_MONTHLY_TOKEN_CAP"
 ];
 for (const key of required) if (!values[key]?.trim()) throw new Error("Required configuration is missing: " + key);
 if (!/^postgres(?:ql)?:\/\//i.test(values.DATABASE_URL)) throw new Error("DATABASE_URL must be a PostgreSQL connection URI");
@@ -60,12 +60,10 @@ if (values.CLOUDPILOT_OWNER_SUBJECT.length > 256) throw new Error("CLOUDPILOT_OW
 for (const key of ["NVIDIA_NIM_MONTHLY_REQUEST_CAP","NVIDIA_NIM_MONTHLY_TOKEN_CAP"]) {
   if (!/^[1-9][0-9]*$/.test(values[key]) || !Number.isSafeInteger(Number(values[key]))) throw new Error(key + " must be a positive integer");
 }
-const verifiedAt = Date.parse(values.NVIDIA_NIM_FREE_TIER_VERIFIED_AT);
+const verifiedAt = Date.parse(values.NVIDIA_NIM_ACCESS_VERIFIED_AT);
 if (!Number.isFinite(verifiedAt) || verifiedAt > Date.now() + 300000 || Date.now() - verifiedAt > 30 * 86400000) {
-  throw new Error("NVIDIA_NIM_FREE_TIER_VERIFIED_AT must be a valid verification from the last 30 days");
+  throw new Error("NVIDIA_NIM_ACCESS_VERIFIED_AT must be a valid verification from the last 30 days");
 }
-if (values.MONTHLY_SPEND_LIMIT_INR && values.MONTHLY_SPEND_LIMIT_INR !== "0") throw new Error("MONTHLY_SPEND_LIMIT_INR must remain 0");
-values.MONTHLY_SPEND_LIMIT_INR = "0";
 values.NODE_ENV = "production";
 values.HOST = "127.0.0.1";
 values.PORT = values.PORT || "8787";
@@ -168,5 +166,4 @@ process.stdout.write(JSON.stringify({
   whatsappConfigured:Boolean(values.WHATSAPP_ACCESS_TOKEN),
   githubConfigured:Boolean(values.GITHUB_APP_PRIVATE_KEY),
   researchConfigured:Boolean(values.TAVILY_API_KEY),
-  spendLimitInr:0
 }) + "\n");

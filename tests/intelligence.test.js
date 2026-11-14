@@ -27,7 +27,7 @@ test("opportunity with insufficient independent evidence is blocked", () => {
   assert.equal(score.eligible, false);
   assert.ok(score.reasons.some((reason) => reason.includes("three distinct evidence URLs")));
 });
-test("project quality gate requires private repo and zero monthly cost", () => {
+test("project quality gate accepts paid estimates while requiring a private repo", () => {
   const score = scoreOpportunity(candidate, asOf);
   const spec = {
     name: "Private Automation Project", elevatorPitch: "Automate the workflow safely.",
@@ -38,14 +38,14 @@ test("project quality gate requires private repo and zero monthly cost", () => {
     testStrategy: "Unit, integration and security tests.",
     securityPlan: "Least privilege and approval gates.",
     dataHandlingPlan: "Private by default with retention controls.",
-    deploymentPlan: "No-cost deployment after quota verification.",
+    deploymentPlan: "Owner-approved deployment with an itemized cost estimate.",
     monitoringPlan: "Health, queue and incident metrics.",
     rollbackPlan: "Revert to known-good artifact.",
     maintenancePlan: "Scheduled dependency and security reviews.",
     successMetrics: ["Activation", "Time saved"], evidenceIds: ["e1","e2","e3"],
-    estimatedMonthlyCostInr: 0, repositoryVisibility: "private"
+    estimatedMonthlyCostInr: 1250, repositoryVisibility: "private"
   };
   assert.equal(evaluateProjectQuality(spec, score).approved, true);
-  assert.equal(evaluateProjectQuality({ ...spec, estimatedMonthlyCostInr: 1 }, score).approved, false);
+  assert.equal(evaluateProjectQuality({ ...spec, estimatedMonthlyCostInr: -1 }, score).approved, false);
   assert.equal(evaluateProjectQuality({ ...spec, repositoryVisibility: "public" }, score).approved, false);
 });

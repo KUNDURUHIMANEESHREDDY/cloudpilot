@@ -93,7 +93,7 @@ Minimum for a Telegram-only organization:
 Then add, as you obtain them, the optional credentials. Each one is optional per feature and
 each missing one fails closed with a named message rather than degrading into a fake result:
 
-`NVIDIA_NIM_API_KEY`, `NVIDIA_NIM_MODEL`, `NVIDIA_NIM_FREE_TIER_VERIFIED_AT`,
+`NVIDIA_NIM_API_KEY`, `NVIDIA_NIM_MODEL`, `NVIDIA_NIM_ACCESS_VERIFIED_AT`,
 `NVIDIA_NIM_MONTHLY_REQUEST_CAP`, `NVIDIA_NIM_MONTHLY_TOKEN_CAP`,
 `TAVILY_API_KEY`, `TAVILY_PAYG_DISABLED_CONFIRMED`,
 `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`,
@@ -207,7 +207,7 @@ what protects them.
   ten-agent workforce, and the organisation cycle completed with a measured score and
   enqueued tasks.
 - The worker claimed a task, and when no provider was configured it failed closed with
-  "No verified no-cost provider is configured" and rescheduled the retry rather than
+  "No inference provider is configured" and rescheduled the retry rather than
   fabricating a result.
 - The control plane reported `health/ready: ready, database connected`, and the dashboard
   served with a per-request CSP nonce, no template leakage, and its inline script passing a
