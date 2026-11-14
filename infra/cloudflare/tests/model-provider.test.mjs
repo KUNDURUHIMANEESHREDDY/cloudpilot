@@ -11,7 +11,7 @@ import {
 
 test("CloudPilot model provider boundary has no Cloudflare model route", async () => {
   assert.equal(MODEL_PROVIDER_IDS.development, "nvidia-nim");
-  assert.equal(MODEL_PROVIDER_IDS.production, null);
+  assert.equal(MODEL_PROVIDER_IDS.production, "anthropic");
   assert.throws(
     () => registerModelProviderAdapter("cloudflare-workers-ai", {
       isConfigured: () => true,
@@ -107,4 +107,27 @@ test("an empty production provider is reported as unconfigured even when develop
   assert.equal(status.execution_enabled, true);
   assert.equal(status.chat_enabled, true);
   assert.equal(status.production_eligible, false);
+});
+
+
+test("Anthropic is the registered production adapter and stays fail-closed without Console enrollment", () => {
+  const base = {
+    CLOUDPILOT_ENV: "production",
+    CLOUDPILOT_MODEL_PROVIDER: "anthropic",
+    CLOUDPILOT_MODEL_ID: "claude-sonnet-5-5",
+    ANTHROPIC_MODEL_ID: "claude-sonnet-5-5",
+    DB: { prepare() {} },
+  };
+  assert.equal(isModelProviderConfigured(base), false);
+  const withKey = { ...base, ANTHROPIC_API_KEY: "test-anthropic-key-not-real" };
+  assert.equal(isModelProviderConfigured(withKey), false, "a key alone must not bypass commercial terms/billing attestation");
+  const enrolled = {
+    ...withKey,
+    ANTHROPIC_BILLING_AND_TERMS_ATTESTED: "ANTHROPIC_COMMERCIAL_PRODUCTION_CONFIRMED_V1",
+  };
+  assert.equal(isModelProviderConfigured(enrolled), true);
+  assert.equal(isModelProviderConfigured({
+    ...enrolled,
+    CLOUDPILOT_MODEL_ID: "another-model",
+  }), false);
 });
