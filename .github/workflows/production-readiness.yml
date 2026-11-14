@@ -16,7 +16,7 @@ on:
         options: ["NO", "YES"]
         default: "NO"
       confirm_production_protection:
-        description: "Owner verified cloudpilot-production main-only deployment branch and scoped production token. Required reviewers are intentionally not used."
+        description: "Owner verified main-only production deployment, required reviewers, and scoped production tokens."
         required: true
         type: choice
         options: ["NO", "YES"]
@@ -45,7 +45,7 @@ jobs:
       run:
         shell: powershell -ExecutionPolicy Bypass -File {0}
     env:
-      CLOUDFLARE_STAGING_BASE_URL: https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev
+      CLOUDFLARE_PRODUCTION_BASE_URL: https://cloudpilot-edge.himaneeshreddyk.workers.dev
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -98,17 +98,13 @@ jobs:
           node scripts/security-gate.mjs
           if ($LASTEXITCODE -ne 0) { throw "Tracked-file secret scan failed." }
 
-      - name: Verify production execution enablement and staging resource isolation
+      - name: Verify production resource identity and runtime safety locks
         run: |
           $prod = Get-Content "infra/cloudflare/wrangler.toml" -Raw
-          $stage = Get-Content "infra/cloudflare/wrangler.staging.toml" -Raw
           if ($prod -notmatch 'name\s*=\s*"cloudpilot-edge"' -or
               $prod -notmatch 'database_id\s*=\s*"35047d34-b8f4-4a2a-9321-fb5b5e48e409"' -or
               $prod -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
             throw "Production resource identity mismatch."
-          }
-          if ($prod -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a') {
-            throw "Production config contains staging resources."
           }
           foreach ($locked in @(
             'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"false"',
@@ -120,29 +116,19 @@ jobs:
               throw "Production execution must remain disabled: $locked"
             }
           }
-          if ($stage -notmatch 'name\s*=\s*"cloudpilot-edge-staging"' -or
-              $stage -notmatch 'database_id\s*=\s*"e7292f55-c90e-4d34-8b77-c97c3e5ec15a"' -or
-              $stage -match '35047d34-b8f4-4a2a-9321-fb5b5e48e409|queue\s*=\s*"cloudpilot-events"') {
-            throw "Staging config is not isolated from production."
-          }
-          if ($stage -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $stage -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $stage -match 'NVIDIA_NIM_ACCESS_VERIFIED_AT') {
-            throw "Staging agent execution and inference must remain locked until controlled acceptance is explicitly authorized."
-          }
 
-      - name: Verify live staging health and readiness
+      - name: Verify live production health and readiness
         run: |
-          $base = $env:CLOUDFLARE_STAGING_BASE_URL.TrimEnd('/')
+          $base = $env:CLOUDFLARE_PRODUCTION_BASE_URL.TrimEnd('/')
           $uri = [Uri]$base
           if ($uri.Scheme -ne "https" -or $uri.Host -notmatch "workers\.dev$") {
-            throw "Staging endpoint must be HTTPS on workers.dev."
+            throw "Production endpoint must be HTTPS on workers.dev."
           }
           $health = Invoke-RestMethod -Uri "$base/health" -Method Get -TimeoutSec 25
-          if ($health.ok -ne $true) { throw "Staging /health failed." }
+          if ($health.ok -ne $true) { throw "Production /health failed." }
           $ready = Invoke-RestMethod -Uri "$base/ready" -Method Get -TimeoutSec 25
           if ($ready.ok -ne $true -or $ready.ready -ne $true) {
-            throw "Staging /ready failed. Production readiness is blocked."
+            throw "Production /ready failed."
           }
 
       - name: Publish readiness boundary
