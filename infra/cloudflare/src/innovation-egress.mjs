@@ -96,6 +96,10 @@ async function resolvePublicAddress(hostname, resolver = DNS_RESOLVER, signal = 
     if (!isPublicEvidenceIp(normalizedHost)) throw new Error("DNS pin rejected a non-public IP literal");
     return normalizedHost;
   }
+  if (normalizedHost.endsWith(".") || normalizedHost.length > 253 ||
+      normalizedHost.split(".").some(label => !/^(?!-)[a-z0-9-]{1,63}(?<!-)$/i.test(label))) {
+    throw new Error("Evidence host is not a valid DNS hostname");
+  }
   if (signal?.aborted) throw signal.reason || new Error("Evidence source request aborted");
 
   const settled = await new Promise((resolve, reject) => {
