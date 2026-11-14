@@ -57,7 +57,7 @@ export async function runAgentWorker(env, step, context = {}) {
     priorResults: context.priorResults || [],
   };
 
-  // Verify the configured inference provider and reserve its quota before any
+  // Verify the configured inference provider and reserve usage quota before any
   // approved external side effect. Ambiguous adapter outcomes are never replayed.
   if (sideEffect) {
     try {
