@@ -159,6 +159,6 @@ test("NVIDIA limits remain bounded by conservative daily request and token caps"
   assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
   assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 20000);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 4096);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
 });
