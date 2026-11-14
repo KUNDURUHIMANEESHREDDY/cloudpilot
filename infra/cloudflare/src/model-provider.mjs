@@ -4,6 +4,7 @@ import {
   getNvidiaNimReadiness,
 } from "./nvidia-nim.mjs";
 import { getNvidiaProviderRegistryStatus } from "./provider-registry.mjs";
+import { anthropicAdapter } from "./anthropic.mjs";
 
 const NVIDIA_NIM = "nvidia-nim";
 const externalAdapters = new Map();
@@ -147,7 +148,11 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
   };
 }
 
+// Anthropic is the selected production adapter. It remains fail-closed until the
+// protected API key and explicit Console terms/billing attestation are present.
+registerModelProviderAdapter("anthropic", anthropicAdapter);
+
 export const MODEL_PROVIDER_IDS = Object.freeze({
   development: NVIDIA_NIM,
-  production: null,
+  production: "anthropic",
 });
