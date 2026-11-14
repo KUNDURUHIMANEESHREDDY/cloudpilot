@@ -35,7 +35,7 @@ export function getNvidiaNimLimits(env = {}) {
     maxTimeoutMs: MAX_TIMEOUT_MS,
   };
 }
-const MAX_OUTPUT_TOKENS = 1000;
+const MAX_OUTPUT_TOKENS = 4096;
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TIMEOUT_MS = 120000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -280,8 +280,12 @@ export async function completeNvidiaNim(env, request, options = {}) {
   const inputBytes = new TextEncoder().encode(systemPrompt + request.input).byteLength;
   if (inputBytes > MAX_INPUT_BYTES) throw new Error("NVIDIA NIM input exceeds the 8000-byte limit");
   const outputTokens = request.maxOutputTokens;
+  const reasoningEffort = request.reasoningEffort ?? "low";
+  if (!["low", "medium", "high"].includes(reasoningEffort)) {
+    throw new Error("NVIDIA NIM reasoningEffort must be low, medium, or high");
+  }
   if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > MAX_OUTPUT_TOKENS) {
-    throw new Error("NVIDIA NIM maxOutputTokens must be between 1 and 1000");
+    throw new Error("NVIDIA NIM maxOutputTokens must be between 1 and 4096");
   }
 
   const failures = [];
@@ -310,6 +314,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
               { role: "user", content: request.input }
             ],
             max_tokens: outputTokens,
+            reasoning_effort: reasoningEffort,
             temperature: 0.2,
             stream: true,
             stream_options: { include_usage: true }
@@ -326,7 +331,11 @@ export async function completeNvidiaNim(env, request, options = {}) {
           endpoint: config.base.origin,
           timeout_ms: config.timeout,
           latency_ms: Date.now() - requestStartedAt,
-          error_name: error instanceof Error ? error.name : "unknown"
+          error_name: error instanceof Error ? error.name : "unknown",
+          error_message: String(error?.message || "unknown").slice(0, 180),
+          cause_name: String(error?.cause?.name || "").slice(0, 80),
+          cause_code: String(error?.cause?.code || "").slice(0, 80),
+          cause_message: String(error?.cause?.message || "").slice(0, 180)
         }));
         throw new Error("NVIDIA NIM request failed or timed out; reservation retained and replay blocked");
       } finally {

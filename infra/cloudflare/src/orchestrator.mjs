@@ -164,7 +164,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
     const completion = await completeNvidiaNim(env, {
       systemPrompt: SYSTEM_PROMPT,
       input,
-      maxOutputTokens: 900,
+      maxOutputTokens: 4096,
       estimatedCostInr: 0,
     });
     return parseAndValidatePlan(completion.output, cleanObjective, { allowStaging: isStagingEnvironment(env) });

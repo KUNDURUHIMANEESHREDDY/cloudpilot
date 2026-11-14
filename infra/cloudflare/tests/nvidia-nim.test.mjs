@@ -89,14 +89,14 @@ test("enforces conservative configurable daily request and token caps", () => {
     maxRequestsPerDay: 4,
     maxTokensPerDay: 8000,
     maxInputBytes: 8000,
-    maxOutputTokens: 1000,
+    maxOutputTokens: 4096,
     defaultTimeoutMs: 15000,
     maxTimeoutMs: 120000
   });
   assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "0" }), /must be between 1 and 1000/);
   assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1000001" }), /must be between 1 and 1000000/);
   assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 1000);
+  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 4096);
   assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
 });
 
@@ -270,8 +270,9 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
   };
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_url, init) => {
     fetchCalls++;
+    assert.equal(JSON.parse(init.body).reasoning_effort, "low");
     const chunks = [
       'data: {"model":"stepfun-ai/step-5-preview","choices":[{"delta":{"content":"ok"}}]}',
       'data: {"model":"stepfun-ai/step-5-preview","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}',

@@ -1,6 +1,6 @@
 # Local NVIDIA NIM development
 
-This workflow uses the NVIDIA hosted Developer Program endpoint for private development/testing only. It does not deploy to Cloudflare, change the production Worker, or enable autonomous agent execution.
+This workflow uses the NVIDIA hosted Developer Program endpoint for private development/testing only. It does not deploy to Cloudflare or change the production Worker. Local agent execution is enabled by configuration, but every task remains owner-approval gated and side-effecting steps require separate approval.
 
 ## 1. Create local-only configuration
 
@@ -32,6 +32,7 @@ CloudPilot enforces local daily caps independently of NVIDIA:
 - 10 requests/day by default;
 - 20,000 reserved tokens/day by default;
 - 1,000 requests/day and 1,000,000 tokens/day are hard configuration ceilings.
+- Each completion is capped at 4,096 output tokens; the planning request uses the Step 5 model-card example budget.
 
 These are conservative CloudPilot guardrails, not representations of NVIDIA's quota. Lower them to stay within the limits displayed by your NVIDIA account. Same-day persisted quota limits can tighten but cannot silently increase.
 
@@ -63,14 +64,19 @@ npx wrangler dev --local --config infra/cloudflare/wrangler.local.toml
 
 Local D1 migrations are applied to the local database. Production D1 and production queues are not referenced by this config.
 
-## 6. Enable inference only after verification
+## 6. Local planning activation after account verification
 
-Keep these flags false until the key, model, no-cost terms, and quotas are checked:
-- `NVIDIA_NIM_EXECUTION_ENABLED`
-- `NVIDIA_NIM_PLANNING_ENABLED`
-- `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED`
+On 2026-11-13 the account owner confirmed that the signed-in NVIDIA account currently has free access to the approved `stepfun-ai/step-5-preview` endpoint and re-checked that status. CloudPilot records this as an owner attestation in the ignored local `.dev.vars` file; it is not an automated NVIDIA account/billing API check.
 
-For a controlled model-planning test, enable only the planning flags in the local `.dev.vars` and keep `CLOUDPILOT_AGENT_EXECUTION_ENABLED=false`. Keep task execution disabled; model output is a proposal requiring owner review. The owner runtime-control row must also be enabled in the local D1 database for the NIM adapter to dispatch a request.
+The local verification timestamp is `2026-11-13T19:01:44-08:00`. The local Wrangler configuration now enables `NVIDIA_NIM_PLANNING_ENABLED`, `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED`, `NVIDIA_NIM_EXECUTION_ENABLED`, and `CLOUDPILOT_AGENT_EXECUTION_ENABLED`. The local-only D1 provider registry and synthetic owner runtime-control row are enabled for the private development runtime. Local daily caps remain 10 requests and 20,000 reserved tokens with a zero-cost application ceiling; these CloudPilot limits are separate from NVIDIA's account-enforced limits.
+
+The NVIDIA API key is now present only in the ignored local `infra/cloudflare/.dev.vars` file; its value is never written to source, D1, logs, or this document. Wrangler was restarted after the key was added. The adapter still refuses inference without the secret, a fresh attestation, the local registry row, the owner runtime switch, and the exact Step 5 model allowlist.
+
+Owner approval is required for each task, with separate hash-bound owner approval for side-effecting steps. The synthetic local owner ID is only for this isolated local D1 profile; it is not a Telegram account identifier.
+
+A local end-to-end planning acceptance probe returned a model-proposed Step 5 plan with three steps and verified 2,136 tokens used in local D1. The generated test task remained pending owner approval and was removed after validation; no tool or agent execution occurred. The Cloudflare test suite passes 134/134.
+
+The NVIDIA Developer Program trial remains development/testing only. It must not be used in production. Production Worker flags, production D1, and production queues remain unchanged and disabled.
 
 ## Production boundary
 
