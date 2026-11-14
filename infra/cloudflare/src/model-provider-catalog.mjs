@@ -110,7 +110,7 @@ export function validateCustomModelEndpoint(value) {
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
     throw new Error("Custom model endpoint must use HTTPS and must not contain credentials, query parameters, or fragments");
   }
-  if (!host || host === "localhost" || host.endsWith(".localhost")
+  if (!host || isIpLiteral || host === "localhost" || host.endsWith(".localhost")
       || BLOCKED_HOSTS.has(host)
       || BLOCKED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith("." + suffix))
       || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)
