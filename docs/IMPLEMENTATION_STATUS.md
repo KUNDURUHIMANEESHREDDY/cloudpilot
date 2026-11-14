@@ -236,3 +236,12 @@ Next staging prerequisites: replace the revoked/invalid `TELEGRAM_BOT_TOKEN` sec
 - The application runtime now constructs exactly one NVIDIA NIM provider, pins its model and endpoint, and rejects configured secondary/Groq/OpenAI-compatible provider secrets. A provider outage pauses inference rather than switching providers.
 - Local verification after these changes: TypeScript build and application unit suite **136/136 passed**; Cloudflare Worker/D1 suite **134/134 passed**, including the new D1 registry, readiness and inference-gate tests. These are local tests, not a production deployment.
 - Production deployment remains blocked until a qualifying NVIDIA production entitlement and protected release authorization are verified. Do not enable planning, runtime or agent execution on the current free hosted Developer Program endpoint.
+
+
+## Provider-cost policy update — 14 November 2026
+
+This update supersedes earlier implementation notes that required zero-cost inference. CloudPilot is a private, single-owner project and may use paid inference APIs. The application no longer rejects positive-cost requests, requires a free-only provider marker, or enforces an INR 0 API ceiling. The NVIDIA access attestation is now named `NVIDIA_NIM_ACCESS_VERIFIED_AT`.
+
+Daily/monthly request and token caps remain operational usage guardrails; they are not monetary ceilings. Migration `0020_remove_zero_cost_constraints.sql` removes the legacy D1 zero-cost columns and constraints. Earlier zero-cost references in this historical status report describe the previous implementation and are superseded by this update.
+
+NVIDIA Developer Program preview access remains subject to NVIDIA's trial terms. The code continues to block that preview endpoint in the production environment; paid API usage does not automatically grant production entitlement.

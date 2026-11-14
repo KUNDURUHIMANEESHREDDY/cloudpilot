@@ -1,6 +1,5 @@
 -- Remove legacy INR 0-only columns and CHECK constraints.
 -- Request/token usage guardrails remain independent of provider billing.
-PRAGMA foreign_keys=OFF;
 CREATE TABLE inference_quota_daily_new (
  quota_date TEXT NOT NULL, provider TEXT NOT NULL,
  requests_reserved INTEGER NOT NULL DEFAULT 0 CHECK(requests_reserved >= 0),
@@ -37,4 +36,3 @@ SELECT id,provider,endpoint,model_id,credential_binding,allowed_environment,enab
 DROP TABLE nvidia_provider_registry;
 ALTER TABLE nvidia_provider_registry_new RENAME TO nvidia_provider_registry;
 CREATE INDEX IF NOT EXISTS idx_nvidia_provider_registry_enabled ON nvidia_provider_registry(enabled,allowed_environment);
-PRAGMA foreign_keys=ON;

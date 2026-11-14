@@ -51,3 +51,10 @@ A developer API key, configured model and CloudPilot-side INR 0 limit do not con
 The production /ready response now keeps API readiness separate from autonomy. It reports an autonomy object with operational=false, whether the configuration is eligible for end-to-end acceptance, each planning/execution/runtime gate, and a specific blocking reason. It does not enable inference, change D1 state or dispatch tasks.
 
 No production secrets, queue messages, D1 rows, approvals, model settings, feature flags or runtime switches were changed in this checkpoint. The diagnostic Worker deploy uploaded version #76 to 100% production traffic; the D1 runtime switch remained disabled and the two owner-review jobs remained blocked.
+
+
+## Provider-cost policy update — 14 November 2026
+
+The former INR 0 inference ceiling is removed. CloudPilot is a private personal project, and paid API usage is allowed. The application no longer requires free-only inference or blocks positive-cost requests. Request/token usage caps remain operational guardrails, not billing limits.
+
+The hosted NVIDIA Developer Program preview endpoint remains subject to its applicable trial terms and is still not treated as production entitlement. This update removes the cost restriction; it does not waive provider licensing or usage terms.

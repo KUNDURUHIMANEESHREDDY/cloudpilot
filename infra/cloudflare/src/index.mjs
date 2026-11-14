@@ -567,7 +567,7 @@ export async function makeReply(update,env){
     const after=await env.DB.prepare(quotaSql).bind(day,provider).first()||{};
     const settled=Number(after.requests_used||0)===Number(before.requests_used||0)+1
       &&Number(after.requests_reserved||0)===Number(before.requests_reserved||0)
-      &&Number(after.tokens_used||0)>Number(before.tokens_used||0)
+      &&Number(after.tokens_used||0)>Number(before.tokens_used||0);
     return "NVIDIA NIM LIVE CHECK "+liveCheck[1]+"\nResult: "+completion.output.trim()
       +"\nProvider: "+completion.provider+"\nReturned model: "+completion.model
       +"\nLatency: "+completion.latencyMs+" ms"
