@@ -34,8 +34,8 @@ test("production release gate is independent of staging and requires enabled exe
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
-  assert.match(release, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
-  assert.match(release, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.ok(release.includes(String.raw`CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"`));
+  assert.ok(release.includes(String.raw`CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"`));
   assert.match(release, /ANTHROPIC_MAX_MONTHLY_COST_CENTS/);
 });
 
@@ -51,8 +51,8 @@ test("production readiness requires the persistent runtime, planning, chat and e
   assert.match(readiness, /inference\.planning_enabled -ne \$true/);
   assert.match(readiness, /inference\.execution_enabled -ne \$true/);
   assert.match(readiness, /inference\.chat_enabled -ne \$true/);
-  assert.match(readiness, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
-  assert.match(readiness, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.ok(readiness.includes(String.raw`CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"`));
+  assert.ok(readiness.includes(String.raw`CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"`));
   assert.match(readiness, /ready\.inference\.provider -ne "anthropic"/);
   assert.match(readiness, /ready\.inference\.model_id -ne "claude-sonnet-5-5"/);
 });
