@@ -60,7 +60,7 @@ test("readiness remains disabled until the runtime switch is enabled", () => {
   assert.equal(readiness.reason, "runtime_disabled");
 });
 
-test("reports ready only when entitlement, zero-cost terms, configuration, flags and runtime are all verified", () => {
+test("reports ready when account access, configuration, flags and runtime are verified", () => {
   const readiness = getNvidiaNimReadiness(validEnv, true, now);
   assert.equal(readiness.status, "ready");
   assert.equal(readiness.reason, null);
@@ -223,7 +223,7 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
       credential_binding TEXT NOT NULL, allowed_environment TEXT NOT NULL,
       enabled INTEGER NOT NULL, production_eligible INTEGER NOT NULL,
       entitlement_status TEXT NOT NULL, max_requests_per_day INTEGER NOT NULL,
-      max_tokens_per_day INTEGER NOT NULL, max_cost_microunits INTEGER NOT NULL
+      max_tokens_per_day INTEGER NOT NULL
     );
     INSERT INTO nvidia_provider_registry VALUES (
       'nvidia-nim','https://integrate.api.nvidia.com','stepfun-ai/step-5-preview',

@@ -10,7 +10,7 @@ function fakeProvider(complete) {
   return { id: "nvidia-nim", model: "stepfun-ai/step-5-preview", complete };
 }
 
-test("provider router accepts inference without a zero-cost ceiling", async () => {
+test("provider router accepts inference without a monetary ceiling", async () => {
   const router = new ProviderRouter([fakeProvider(async () => response())]);
   assert.equal((await router.complete(request)).output, "ok");
 });

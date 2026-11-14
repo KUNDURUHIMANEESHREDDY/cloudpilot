@@ -92,7 +92,7 @@ test("NVIDIA NIM stops before inference when the persistent quota reservation fa
     calls.push(String(url));
     return json({ data: [{ id: config.model }] });
   };
-  const q = { reserve: async () => { throw new Error("Configured no-cost provider quota exhausted"); } };
+  const q = { reserve: async () => { throw new Error("Configured provider usage quota exhausted"); } };
   try {
     const provider = new NvidiaNimProvider(config, q);
     await assert.rejects(() => provider.complete(request), /quota exhausted/);
