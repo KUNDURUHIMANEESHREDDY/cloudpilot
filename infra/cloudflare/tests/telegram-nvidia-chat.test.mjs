@@ -27,9 +27,9 @@ function fakeDb() {
             model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
             allowed_environment: "development", enabled: 1, production_eligible: 0,
             entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
-            max_tokens_per_day: 20000, max_cost_microunits: 0
+            max_tokens_per_day: 20000
           };
-          if (sql.includes("SELECT requests_reserved,requests_used,tokens_reserved,tokens_used,cost_microunits")) return { ...quota };
+          if (sql.includes("SELECT requests_reserved,requests_used,tokens_reserved,tokens_used")) return { ...quota };
           if (sql.includes("INSERT INTO inference_quota_daily")) {
             quota.requests_reserved += 1;
             quota.tokens_reserved += Number(values[2] || 0);
@@ -49,7 +49,7 @@ function fakeDb() {
   };
 }
 
-test("ordinary Telegram messages fail closed until zero-cost NVIDIA entitlement is verified", async () => {
+test("ordinary Telegram messages fail closed until NVIDIA access and required runtime gates are verified", async () => {
   const reply = await makeReply({
     update_id: 101,
     message: { text: "Hello CloudPilot", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
@@ -80,8 +80,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
     }, {
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       DB: fakeDb()
@@ -111,8 +110,7 @@ test("unique NVIDIA live-check command confirms returned model, latency, and D1 
     }, {
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       NVIDIA_NIM_FALLBACK_MODELS: "",
@@ -153,8 +151,7 @@ test("owner-only NVIDIA command toggles runtime control without sending inferenc
   const env = {
     TELEGRAM_OWNER_ID: "12345",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_API_KEY: "test-key",
     NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     DB: db
@@ -214,8 +211,7 @@ test("owner-only /models command is the primary service switch and defaults to s
     TELEGRAM_OWNER_ID: "12345",
     CLOUDPILOT_ENV: "development",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_API_KEY: "test-key",
     NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     DB
@@ -284,8 +280,7 @@ test("production /models on cannot override the production entitlement gate", as
       CLOUDPILOT_ENV: "production",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
       NVIDIA_NIM_PLANNING_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       DB
@@ -340,8 +335,7 @@ test("saved owner memory is injected into chat prompt context", async () => {
     }, {
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       DB: db
@@ -397,8 +391,7 @@ test("Telegram GitHub report requests fetch public repository evidence before NI
     }, {
       TELEGRAM_OWNER_ID: "12345",
       NVIDIA_NIM_EXECUTION_ENABLED: "true",
-      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
       NVIDIA_NIM_API_KEY: "test-key",
       NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
       DB: fakeDb()

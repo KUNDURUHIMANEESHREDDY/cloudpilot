@@ -5,8 +5,7 @@ import worker from "../src/index.mjs";
 const secret="test-transactra-inference-secret-32-bytes-minimum";
 const env={
   TRANSACTRA_INFERENCE_SECRET:secret,
-  NVIDIA_NIM_FREE_TIER_VERIFIED_AT:"2026-11-12T00:00:00.000Z",
-  NVIDIA_NIM_ZERO_COST_LIMIT_INR:"0",
+  NVIDIA_NIM_ACCESS_VERIFIED_AT:"2026-11-12T00:00:00.000Z",
   NVIDIA_NIM_FALLBACK_MODELS:"",
   NVIDIA_NIM_API_KEY:"test",
   NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview",

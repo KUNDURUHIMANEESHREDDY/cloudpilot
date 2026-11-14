@@ -16,8 +16,7 @@ function nimEnv() {
   return {
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
-    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_API_KEY: "test-key",
     NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
     TELEGRAM_OWNER_ID: "12345",
@@ -33,7 +32,7 @@ function nimEnv() {
                   model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
                   allowed_environment: "development", enabled: 1, production_eligible: 0,
                   entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
-                  max_tokens_per_day: 20000, max_cost_microunits: 0
+                  max_tokens_per_day: 20000
                 };
                 return sql.includes("INSERT INTO inference_quota_daily")
                   ? { quota_date: "2026-11-10", requests_reserved: 1, tokens_reserved: 100 }
@@ -52,7 +51,7 @@ test("agent execution remains locked unless explicit flags, current entitlement,
   assert.equal(isAgentExecutionEnabled({
     CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
   }), false);
   assert.equal(isAgentExecutionEnabled(nimEnv()), true);
 });

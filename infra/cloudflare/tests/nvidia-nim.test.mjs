@@ -227,7 +227,7 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
     );
     INSERT INTO nvidia_provider_registry VALUES (
       'nvidia-nim','https://integrate.api.nvidia.com','stepfun-ai/step-5-preview',
-      'NVIDIA_NIM_API_KEY','development',1,0,'developer_preview_verified',10,20000,0
+      'NVIDIA_NIM_API_KEY','development',1,0,'developer_preview_verified',10,20000
     );
     CREATE TABLE inference_quota_daily (
       quota_date TEXT NOT NULL,

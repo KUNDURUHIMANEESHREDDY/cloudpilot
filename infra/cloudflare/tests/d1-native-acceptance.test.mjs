@@ -35,7 +35,7 @@ function createD1() {
     sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
   }
   // Tests that exercise the local development adapter explicitly simulate the
-  // owner's out-of-band Developer Program and zero-cost attestation.
+  // owner's out-of-band NVIDIA account-access and API-terms attestation.
   sqlite.prepare("UPDATE nvidia_provider_registry SET enabled=1,entitlement_status='developer_preview_verified'").run();
 
   const DB = {
@@ -234,7 +234,7 @@ test("status distinguishes stale Telegram ingress from configured NVIDIA plannin
     const env = makeEnv(DB);
     env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true";
     env.NVIDIA_NIM_PLANNING_ENABLED = "true";
-    env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT = new Date().toISOString();
+    env.NVIDIA_NIM_ACCESS_VERIFIED_AT = new Date().toISOString();
     env.NVIDIA_NIM_API_KEY = "test-key";
     env.NVIDIA_NIM_MODEL = "test-model";
     env.NVIDIA_NIM_EXECUTION_ENABLED = "false";
@@ -422,14 +422,14 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
       service: "cloudpilot-edge",
       ready: true,
       planner: "d1-native",
-      inference: { status: "disabled", configured: false, runtime_enabled: false, developer_access_verified: false, zero_cost_verified: false, billing_mode: "nvidia_developer_program_free_endpoint", models: [], reason: "developer_access_unverified" },
+      inference: { status: "disabled", configured: false, runtime_enabled: false, developer_access_verified: false, billing_mode: "nvidia_developer_program_preview", models: [], reason: "developer_access_unverified" },
       provider_registry: {
         status: "enabled", registered: true, provider: "nvidia-nim",
         endpoint: "https://integrate.api.nvidia.com", model_id: "stepfun-ai/step-5-preview",
         credential_binding: "NVIDIA_NIM_API_KEY", allowed_environment: "development",
         enabled: true, eligible_for_development: true, production_eligible: false,
         entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
-        max_tokens_per_day: 20000, max_cost_microunits: 0, reason: null
+        max_tokens_per_day: 20000, reason: null
       },
       autonomy: { status: "blocked", operational: false, ready_for_acceptance: false, inference_ready: false, planning_enabled: false, execution_enabled: false, runtime_enabled: false, reason: "developer_access_unverified" },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
@@ -676,8 +676,7 @@ function controlledInferenceEnv(DB) {
     NVIDIA_NIM_EXECUTION_ENABLED: "true",
     NVIDIA_NIM_API_KEY: "controlled-test-key",
     NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
-    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_TIMEOUT_MS: "1000",
     GITHUB_APP_ID: "12345",
     GITHUB_APP_INSTALLATION_ID: "98765",

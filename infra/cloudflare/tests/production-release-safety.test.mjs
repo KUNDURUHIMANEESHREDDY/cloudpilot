@@ -12,7 +12,7 @@ test("production config keeps inference and agent execution locked without a lic
   assert.match(config, /CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"/);
   assert.match(config, /NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"/);
   assert.match(config, /preview access is development-only, not production entitlement/i);
-  assert.doesNotMatch(config, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT/, "development-only entitlement attestation must never be copied into production");
+  assert.doesNotMatch(config, /NVIDIA_NIM_ACCESS_VERIFIED_AT/, "development-only entitlement attestation must never be copied into production");
   assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
 });
