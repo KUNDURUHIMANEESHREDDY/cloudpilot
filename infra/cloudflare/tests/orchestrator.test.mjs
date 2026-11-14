@@ -40,7 +40,7 @@ test("does not call inference when free entitlement is not verified", async () =
       NVIDIA_NIM_MODEL: "test-model",
     }, {}, "Analyze this project");
     assert.equal(plan.mode, "deterministic_fallback");
-    assert.match(plan.execution.reason, /NVIDIA Developer Program access verification is not current/);
+    assert.match(plan.execution.reason, /provider eligibility or configuration/);
     assert.equal(calls, 0);
   } finally { globalThis.fetch = originalFetch; }
 });
