@@ -8,7 +8,7 @@ CloudPilot is designed as a persistent, multi-agent organization that researches
 
 ## Non-negotiable product constraints
 
-- ₹0 monthly operating ceiling. No paid API fallback, automatic paid upgrade, or unapproved spend.
+- API spending is allowed; there is no INR 0 inference ceiling or free-only provider requirement. Provider billing follows the owner's NVIDIA account and selected API terms. No automatic provider switch or unapproved account/billing change.
 - Private-by-default GitHub repositories and least-privilege credentials.
 - Human approval for sensitive operations (production deploys, destructive changes, permission changes, external communications beyond policy, and any action that can incur cost).
 - No simulated agents, fake provider calls, placeholder integrations, or hardcoded demo data presented as live capability.
@@ -41,7 +41,7 @@ The repository now contains substantial implementation foundations across orches
 
 ## Development
 
-The intended runtime is TypeScript on Node.js 22+, with PostgreSQL as the durable system of record and a provider adapter boundary. The exact dependency and deployment choices must be verified against the ₹0 constraint before activation.
+The intended runtime is TypeScript on Node.js 22+, with PostgreSQL as the durable system of record and a provider adapter boundary. The dependency and deployment choices must be verified against the project's reliability, security, provider-terms, and owner-approved billing requirements.
 
 ## Security
 
@@ -56,7 +56,7 @@ Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The Postg
 3. Apply the schema: `npm run db:migrate`.
 4. Set `CLOUDPILOT_OWNER_SUBJECT` and optionally `CLOUDPILOT_OWNER_DISPLAY_NAME`, then run `npm run db:bootstrap-owner`. Copy the emitted UUID into `CLOUDPILOT_OWNER_ID`.
 5. Generate independent random values for `CONTROL_PLANE_API_TOKEN` and `CONTROL_PLANE_APPROVAL_TOKEN`.
-6. Verify NVIDIA NIM's current no-cost entitlement and quotas before configuring its environment variables. Partial NIM configuration makes the worker refuse to start; with no provider configured it starts only the provider-free departments and every inference request fails closed with a "no verified no-cost provider" error instead of falling back to a paid one.
+6. Verify NVIDIA NIM account access, applicable API terms, and current usage limits before configuring its environment variables. Partial NIM configuration makes the worker refuse to start; with no provider configured it starts only provider-independent departments and inference requests fail closed instead of silently switching to another provider.
 7. Configure a GitHub App installation and repository allowlist to enable engineering agents. Without it, engineering tasks remain queued; the worker does not simulate GitHub actions.
 8. For research, create a Tavily free Researcher key, verify Pay As You Go is disabled, then set `TAVILY_PAYG_DISABLED_CONFIRMED=true`. The worker enforces an 800-credit monthly hard stop.
 9. For private project creation, supply a GitHub App user access token with `Repository creation: write`, set `GITHUB_REPOSITORY_OWNER`, and ensure the App installation can access newly created repositories.
@@ -75,4 +75,4 @@ The control plane and WhatsApp webhook listener bind to loopback by default. Do 
 
 ## Current implementation boundary
 
-The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, an INR 0 provider guard, NVIDIA NIM pinned exclusively to `stepfun-ai/step-5-preview`, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. Provider circuit breakers and persisted provider-health observations are implemented. Agent step lifecycle telemetry and 30-day execution-reliability scoring are implemented, but output-quality evaluation and dynamic agent lifecycle are not. Telegram and WhatsApp channel code is present, including signed webhook verification and owner allowlists, but neither channel is verified against this repository's live runtime. A digest-pinned Docker execution primitive ([sandbox requirements](packages/sandbox/README.md)), encrypted PostgreSQL backup/restore scripts, and a hardened Nginx ingress template are committed; the Docker runner is not yet wired into engineering, and backups/ingress are not deployed. Vector/graph memory, dynamic agent lifecycle management, self-evolution, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
+The repository contains code foundations for durable task storage, lease-based workers, department-scoped planning, multi-agent coordination, owner approvals, persistent full-text memory, provider usage guardrails (without a monetary ceiling), NVIDIA NIM pinned exclusively to `stepfun-ai/step-5-preview`, Tavily research with a hard free-tier quota, evidence-based opportunity scoring, a 90-point private-project quality gate, daily/48-hour scheduling, and GitHub App engineering/private-repository operations. Provider circuit breakers and persisted provider-health observations are implemented. Agent step lifecycle telemetry and 30-day execution-reliability scoring are implemented, but output-quality evaluation and dynamic agent lifecycle are not. Telegram and WhatsApp channel code is present, including signed webhook verification and owner allowlists, but neither channel is verified against this repository's live runtime. A digest-pinned Docker execution primitive ([sandbox requirements](packages/sandbox/README.md)), encrypted PostgreSQL backup/restore scripts, and a hardened Nginx ingress template are committed; the Docker runner is not yet wired into engineering, and backups/ingress are not deployed. Vector/graph memory, dynamic agent lifecycle management, self-evolution, full operations automation and the final dashboard remain unfinished. See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md).
