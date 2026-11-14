@@ -23,7 +23,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
-- `wrangler.toml` declares the non-secret `NVIDIA_NIM_MODEL` and `NVIDIA_NIM_TIMEOUT_MS` variables so `wrangler deploy` reconciles them. They previously existed only as dashboard variables, which a config-driven deploy would have silently dropped. `NVIDIA_NIM_API_KEY` stays a Worker secret and is never committed. `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` is intentionally left unset, which keeps the NIM provider fail-closed until the free-tier terms are verified by hand.
+- `wrangler.toml` declares the non-secret `NVIDIA_NIM_MODEL` and `NVIDIA_NIM_TIMEOUT_MS` variables so `wrangler deploy` reconciles them. They previously existed only as dashboard variables, which a config-driven deploy would have silently dropped. `NVIDIA_NIM_API_KEY` stays a Worker secret and is never committed. `NVIDIA_NIM_ACCESS_VERIFIED_AT` is intentionally left unset, which keeps the NIM provider fail-closed until the applicable API terms are verified by hand.
 - Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. Migration `0008_orchestrator_memory_recovery.sql` adds owner-scoped memory, immutable task-memory snapshots, an orchestration job ledger with leases/retries/dead letters, and orchestration events. The expanded readiness contract requires all eleven tables.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
@@ -69,7 +69,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 
 - Selected primary provider: Cloudflare Workers AI; model: `@cf/zai-org/glm-4.7-flash`.
 - `infra/cloudflare/wrangler.toml` declares the `AI` binding. The Worker exposes `/provider` to report binding availability and the fail-closed state.
-- AI execution is deliberately disabled. The Cloudflare connection cannot read the account subscription/plan endpoint (Billing Read permission is unavailable), so Workers Free eligibility cannot be verified from this connection. No inference request has been sent. Do not enable inference or claim ₹0 usage until the account is confirmed on Workers Free in the dashboard.
+- AI execution is deliberately disabled. The Cloudflare connection cannot read the account subscription/plan endpoint (Billing Read permission is unavailable), so Workers Free eligibility cannot be verified from this connection. No inference request has been sent. Do not enable inference or claim API usage until the account is confirmed on Workers Free in the dashboard.
 - On Workers Free, Cloudflare documents 10,000 Neurons/day and says requests fail when the free allocation is exceeded. On Workers Paid, usage beyond that allocation is billable. Never use AI Gateway unified billing, third-party models, a paid plan, or paid fallback for CloudPilot.
 - GLM-4.7-Flash is listed as Free-plan eligible and supports function calling, but the free allocation is capped and can be exhausted by other account workloads.
 

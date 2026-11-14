@@ -18,13 +18,13 @@ The local config is `wrangler.local.toml`. It uses a local D1 database ID and lo
 
 In the NVIDIA API catalog/account, verify:
 - the exact model ID currently available to this API key;
-- whether that model is available at no cost for this account;
+- whether the account has trial or paid access and the applicable billing terms;
 - current request, token, and rate limits;
-- whether usage beyond the included allowance can incur charges.
+- the account's applicable usage limits, rates, and billing behavior.
 
 The adapter currently allowlists only `stepfun-ai/step-5-preview`. Do not change the model allowlist until the exact account-visible model and its terms are checked.
 
-Only after personally confirming the no-cost terms, set `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` to the current UTC timestamp in ISO 8601 format. This is an operator attestation, not an automated NVIDIA billing verification.
+Only after personally reviewing account access and applicable API terms, set `NVIDIA_NIM_ACCESS_VERIFIED_AT` to the current UTC timestamp in ISO 8601 format. This is an operator attestation, not an automated NVIDIA billing verification.
 
 ## 3. Internal safety limits
 
@@ -38,15 +38,15 @@ These are conservative CloudPilot guardrails, not representations of NVIDIA's qu
 
 ## 4. D1 provider registry
 
-Migration `0019_nvidia_provider_registry.sql` creates a dedicated, non-secret registry for the Cloudflare edge adapter. It records only the fixed Step-5 endpoint/model, the `NVIDIA_NIM_API_KEY` secret-binding name, development-only scope, zero-cost ceiling, and conservative daily limits. The key itself is never copied into D1. The registry entry is created disabled and unverified.
+Migration `0019_nvidia_provider_registry.sql` creates a dedicated, non-secret registry for the Cloudflare edge adapter. It records only the fixed Step-5 endpoint/model, the `NVIDIA_NIM_API_KEY` secret-binding name, development-only scope, monetary ceiling, and conservative daily limits. The key itself is never copied into D1. The registry entry is created disabled and unverified.
 
 After personally checking the current NVIDIA account terms and limits in step 2, and only in the local D1 database, enable the registry entry:
 
 ```powershell
-npx wrangler d1 execute cloudpilot-local --local --config infra/cloudflare/wrangler.local.toml --command "UPDATE nvidia_provider_registry SET enabled=1, entitlement_status='developer_preview_verified', updated_at=datetime('now') WHERE id='nvidia-nim-step-5-preview' AND allowed_environment='development' AND production_eligible=0 AND max_cost_microunits=0;"
+npx wrangler d1 execute cloudpilot-local --local --config infra/cloudflare/wrangler.local.toml --command "UPDATE nvidia_provider_registry SET enabled=1, entitlement_status='developer_preview_verified', updated_at=datetime('now') WHERE id='nvidia-nim-step-5-preview' AND allowed_environment='development' AND production_eligible=0;"
 ```
 
-The adapter requires both this local registry attestation and the fresh `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` value before inference. The production D1 database is currently on migration 0018 and does not yet contain this registry table. Migration 0019 is applied only when the protected release workflow is authorized; if applied to production, it creates the same disabled, unverified, development-only row with `production_eligible=0`. Do not enable that row or copy the local attestation into production.
+The adapter requires both this local registry attestation and the fresh `NVIDIA_NIM_ACCESS_VERIFIED_AT` value before inference. The production D1 database is currently on migration 0018 and does not yet contain this registry table. Migration 0019 is applied only when the protected release workflow is authorized; if applied to production, it creates the same disabled, unverified, development-only row with `production_eligible=0`. Do not enable that row or copy the local attestation into production.
 
 The older `model_providers` table is a generic encrypted-key registry and is not used by the Cloudflare D1-native NIM adapter. Do not insert a plaintext key or a fake encrypted-key placeholder there.
 
@@ -68,7 +68,7 @@ Local D1 migrations are applied to the local database. Production D1 and product
 
 On 2026-11-13 the account owner confirmed that the signed-in NVIDIA account currently has free access to the approved `stepfun-ai/step-5-preview` endpoint and re-checked that status. CloudPilot records this as an owner attestation in the ignored local `.dev.vars` file; it is not an automated NVIDIA account/billing API check.
 
-The local verification timestamp is `2026-11-13T19:01:44-08:00`. The local Wrangler configuration now enables `NVIDIA_NIM_PLANNING_ENABLED`, `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED`, `NVIDIA_NIM_EXECUTION_ENABLED`, and `CLOUDPILOT_AGENT_EXECUTION_ENABLED`. The local-only D1 provider registry and synthetic owner runtime-control row are enabled for the private development runtime. Local daily caps remain 10 requests and 20,000 reserved tokens with a zero-cost application ceiling; these CloudPilot limits are separate from NVIDIA's account-enforced limits.
+The local verification timestamp is `2026-11-13T19:01:44-08:00`. The local Wrangler configuration now enables `NVIDIA_NIM_PLANNING_ENABLED`, `CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED`, `NVIDIA_NIM_EXECUTION_ENABLED`, and `CLOUDPILOT_AGENT_EXECUTION_ENABLED`. The local-only D1 provider registry and synthetic owner runtime-control row are enabled for the private development runtime. Local daily caps remain 10 requests and 20,000 reserved tokens with a application-level cost ceiling removed; these CloudPilot limits are separate from NVIDIA's account-enforced limits.
 
 The NVIDIA API key is now present only in the ignored local `infra/cloudflare/.dev.vars` file; its value is never written to source, D1, logs, or this document. Wrangler was restarted after the key was added. The adapter still refuses inference without the secret, a fresh attestation, the local registry row, the owner runtime switch, and the exact Step 5 model allowlist.
 
