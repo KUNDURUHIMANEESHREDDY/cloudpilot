@@ -32,7 +32,7 @@ test("local inference runtime is isolated from every remote environment and keep
   assert.doesNotMatch(local, /35047d34-b8f4-4a2a-9321-fb5b5e48e409|e7292f55-c90e-4d34-8b77-c97c3e5ec15a|cloudpilot-events-staging/);
   assert.match(local, /cloudpilot-events-local/);
   assert.match(devVarsExample, /NVIDIA_NIM_API_KEY=replace_with_your_build_nvidia_api_key/);
-  assert.match(devVarsExample, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT=$/m);
+  assert.match(devVarsExample, /NVIDIA_NIM_ACCESS_VERIFIED_AT=$/m);
   assert.doesNotMatch(devVarsExample, /sk-[A-Za-z0-9]{12,}|nvapi-[A-Za-z0-9_-]{12,}/);
   assert.match(gitignore, /^\.dev\.vars\*/m);
   assert.match(gitignore, /^!\.dev\.vars\.example$/m);
@@ -53,7 +53,7 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.equal(scalar(staging, "NVIDIA_NIM_PLANNING_ENABLED"), "false");
   assert.equal(scalar(staging, "CLOUDPILOT_AGENT_EXECUTION_ENABLED"), "false");
   assert.equal(scalar(staging, "NVIDIA_NIM_EXECUTION_ENABLED"), "false");
-  assert.doesNotMatch(staging, /NVIDIA_NIM_FREE_TIER_VERIFIED_AT/);
+  assert.doesNotMatch(staging, /NVIDIA_NIM_ACCESS_VERIFIED_AT/);
 
   const queueNames = [
     ...staging.matchAll(/^queue = "([^"]+)"$/gm),
