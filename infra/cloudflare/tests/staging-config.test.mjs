@@ -86,6 +86,16 @@ test("production Worker remains bound only to its production D1 and queues", () 
   assert.equal(scalar(production, "CLOUDPILOT_MODEL_PLANNING_ENABLED"), "true");
   assert.equal(scalar(production, "CLOUDPILOT_MODEL_EXECUTION_ENABLED"), "true");
   assert.equal(scalar(production, "CLOUDPILOT_MODEL_CHAT_ENABLED"), "true");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_PROVIDER"), "anthropic");
+  assert.equal(scalar(production, "CLOUDPILOT_MODEL_ID"), "claude-sonnet-5-5");
+  assert.equal(scalar(production, "ANTHROPIC_MODEL_ID"), "claude-sonnet-5-5");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_REQUESTS_PER_DAY"), "25");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_TOKENS_PER_DAY"), "40000");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_INPUT_BYTES"), "16000");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_OUTPUT_TOKENS"), "4096");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_MONTHLY_COST_CENTS"), "500");
+  assert.equal(scalar(production, "ANTHROPIC_MAX_REQUESTS_PER_MONTH"), "100");
+  assert.doesNotMatch(production, /ANTHROPIC_API_KEY|ANTHROPIC_BILLING_AND_TERMS_ATTESTED/, "provider credentials and enrollment attestation must remain Worker secrets");
   assert.equal(scalar(production, "NVIDIA_NIM_PLANNING_ENABLED"), "true");
   assert.equal(scalar(production, "NVIDIA_NIM_EXECUTION_ENABLED"), "true", "the switch stays on, but Developer Program preview inference remains blocked in production");
   const configuredQueues = [...production.matchAll(/^queue = "([^"]+)"$/gm)].map((match) => match[1]);
@@ -119,6 +129,7 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0020_remove_zero_cost_constraints.sql",
     "0021_cloudflare_workers_ai_provider.sql",
     "0022_remove_cloudflare_model_provider.sql",
+    "0023_anthropic_spend_budget.sql",
   ]);
   const runtimeControl = readFileSync(resolve(migrationsDir, "0014_nvidia_runtime_control.sql"), "utf8");
   assert.match(runtimeControl, /CREATE TABLE IF NOT EXISTS nvidia_runtime_control/);
