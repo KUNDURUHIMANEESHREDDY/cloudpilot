@@ -186,6 +186,120 @@ test("owner-only NVIDIA command toggles runtime control without sending inferenc
   }
 });
 
+test("owner-only /models command is the primary service switch and defaults to status", async () => {
+  let enabled = 0, writes = 0, fetchCalls = 0;
+  const DB = {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled };
+          return null;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO nvidia_runtime_control")) {
+            enabled = Number(values[1]);
+            writes++;
+          }
+          return { meta: { changes: 1 } };
+        }
+      };
+      return statement;
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("model control commands must not invoke inference"); };
+  const env = {
+    TELEGRAM_OWNER_ID: "12345",
+    CLOUDPILOT_ENV: "development",
+    NVIDIA_NIM_EXECUTION_ENABLED: "true",
+    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+    NVIDIA_NIM_API_KEY: "test-key",
+    NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+    DB
+  };
+  const send = (text, fromId = 12345) => makeReply({
+    update_id: 210 + writes,
+    message: { text, from: { id: fromId }, chat: { id: fromId, type: "private" } }
+  }, env);
+  try {
+    const defaultStatus = await send("/models");
+    assert.match(defaultStatus, /NVIDIA NIM status/);
+    assert.match(defaultStatus, /Service: OFF/);
+    assert.equal(writes, 0);
+
+    const onReply = await send("/models on");
+    assert.match(onReply, /service is ON/);
+    assert.equal(enabled, 1);
+
+    const status = await send("/models status");
+    assert.match(status, /Service: ON/);
+
+    const offReply = await send("/models off");
+    assert.match(offReply, /service is OFF/);
+    assert.equal(enabled, 0);
+    assert.equal(writes, 2);
+
+    const unauthorized = await send("/models on", 99999);
+    assert.equal(unauthorized, null);
+    assert.equal(enabled, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("production /models on cannot override the production entitlement gate", async () => {
+  let enabled = 0, writes = 0, fetchCalls = 0;
+  const DB = {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        bind(...args) { values = args; return statement; },
+        async first() {
+          if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled };
+          return null;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO nvidia_runtime_control")) {
+            enabled = Number(values[1]);
+            writes++;
+          }
+          return { meta: { changes: 1 } };
+        }
+      };
+      return statement;
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("production model enable must not invoke inference"); };
+  try {
+    const reply = await makeReply({
+      update_id: 220,
+      message: { text: "/models on", from: { id: 12345 }, chat: { id: 12345, type: "private" } }
+    }, {
+      TELEGRAM_OWNER_ID: "12345",
+      CLOUDPILOT_ENV: "production",
+      NVIDIA_NIM_EXECUTION_ENABLED: "true",
+      NVIDIA_NIM_PLANNING_ENABLED: "true",
+      NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+      NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+      NVIDIA_NIM_API_KEY: "test-key",
+      NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
+      DB
+    });
+    assert.match(reply, /remains OFF/);
+    assert.match(reply, /not production/);
+    assert.equal(enabled, 0);
+    assert.equal(writes, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("unknown slash commands remain control-plane messages, not model prompts", async () => {
   const reply = await makeReply({
     update_id: 102,
