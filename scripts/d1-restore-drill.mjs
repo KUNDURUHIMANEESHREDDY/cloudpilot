@@ -23,14 +23,92 @@ function wrangler(args) {
   return result.stdout;
 }
 
+function splitSqlStatements(sql) {
+  const statements = [];
+  let start = 0;
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (lineComment) { if (ch === "\n") lineComment = false; continue; }
+    if (blockComment) { if (ch === "*" && next === "/") { blockComment = false; i += 1; } continue; }
+    if (quote) {
+      if (quote === "]" && ch === "]") quote = null;
+      else if (quote !== "]" && ch === quote) {
+        if (next === quote) i += 1;
+        else quote = null;
+      }
+      continue;
+    }
+    if (ch === "-" && next === "-") { lineComment = true; i += 1; continue; }
+    if (ch === "/" && next === "*") { blockComment = true; i += 1; continue; }
+    if (ch === "'" || ch === '"' || ch === "`") { quote = ch; continue; }
+    if (ch === "[") { quote = "]"; continue; }
+    if (ch === ";") {
+      const statement = sql.slice(start, i + 1).trim();
+      if (statement) statements.push(statement);
+      start = i + 1;
+    }
+  }
+  const tail = sql.slice(start).trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
 try {
-  let sql = await readFile(dump, "utf8");
-  sql = sql.split(/\r?\n/).filter((line) => {
-    const trimmed = line.trim().toUpperCase();
-    return !trimmed.startsWith("PRAGMA FOREIGN_KEYS") &&
-      trimmed !== "BEGIN;" && trimmed !== "BEGIN TRANSACTION;" && trimmed !== "COMMIT;";
-  }).join("\n");
-  await writeFile(importFile, sql, { mode: 0o600 });
+  const sql = await readFile(dump, "utf8");
+  const createTables = [];
+  const other = [];
+  const indexes = [];
+  const dataByTable = new Map();
+  const dependencies = new Map();
+  for (const statement of splitSqlStatements(sql)) {
+    const normalized = statement.replace(/^\uFEFF/, "").trim();
+    if (/^(PRAGMA\b|BEGIN\b|COMMIT\b)/i.test(normalized)) continue;
+    if (/^CREATE\s+TABLE\b/i.test(normalized)) {
+      createTables.push(normalized);
+      const table = normalized.match(/^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+["']?([A-Za-z_][A-Za-z0-9_]*)/i)?.[1];
+      if (table) {
+        const refs = [...normalized.matchAll(/\bREFERENCES\s+["']?([A-Za-z_][A-Za-z0-9_]*)/gi)].map((match) => match[1]);
+        dependencies.set(table, refs);
+      }
+    } else if (/^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(normalized)) {
+      indexes.push(normalized);
+    } else {
+      const data = normalized.match(/^(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM|UPDATE)\s+["']?([A-Za-z_][A-Za-z0-9_]*)/i);
+      if (data) {
+        const table = data[1];
+        if (!dataByTable.has(table)) dataByTable.set(table, []);
+        dataByTable.get(table).push(normalized);
+      } else {
+        other.push(normalized);
+      }
+    }
+  }
+
+  // D1 exports interleave each table's rows immediately after its CREATE TABLE.
+  // Restore all DDL first, then load rows in parent-before-child foreign-key order.
+  const tableNames = createTables.map((statement) => statement.match(/^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+["']?([A-Za-z_][A-Za-z0-9_]*)/i)?.[1]).filter(Boolean);
+  const visited = new Set();
+  const visiting = new Set();
+  const orderedTables = [];
+  function visit(table) {
+    if (visited.has(table) || visiting.has(table)) return;
+    visiting.add(table);
+    for (const parent of dependencies.get(table) ?? []) if (tableNames.includes(parent)) visit(parent);
+    visiting.delete(table);
+    visited.add(table);
+    orderedTables.push(table);
+  }
+  for (const table of tableNames) visit(table);
+  const orderedData = orderedTables.flatMap((table) => dataByTable.get(table) ?? []);
+  orderedData.push(...(dataByTable.get("sqlite_sequence") ?? []));
+  for (const [table, statements] of dataByTable) {
+    if (!tableNames.includes(table) && table !== "sqlite_sequence") orderedData.push(...statements);
+  }
+  await writeFile(importFile, [...createTables, ...other, ...orderedData, ...indexes].join("\n") + "\n", { mode: 0o600 });
 
   const main = join(workspace, "infra/cloudflare/src/index.mjs").split(String.fromCharCode(92)).join("/");
   await writeFile(config, [
@@ -46,7 +124,7 @@ try {
   ].join(String.fromCharCode(10)), { mode: 0o600 });
 
   wrangler(["--local", "--file", importFile]);
-  const tables = [
+  const requiredTables = [
     "inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks",
     "task_events", "task_runs", "task_run_events", "execution_plans",
     "inference_quota_daily", "agent_memory", "task_memory", "orchestrator_jobs",
@@ -54,9 +132,9 @@ try {
     "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state",
     "memory_archives", "memory_sync_outbox",
   ];
-  const query = tables.map((table) => "SELECT COUNT(*) AS row_count FROM " + table).join(";");
+  const query = requiredTables.map((table) => "SELECT COUNT(*) AS row_count FROM " + table).join(";");
   const results = JSON.parse(wrangler(["--local", "--command", query, "--json"]));
-  if (!Array.isArray(results) || results.length !== tables.length ||
+  if (!Array.isArray(results) || results.length !== requiredTables.length ||
       results.some((item) => item.success !== true || item.results?.length !== 1 ||
         !Number.isInteger(item.results[0].row_count) || item.results[0].row_count < 0)) {
     throw new Error("Restored D1 did not pass all 20 application-table read checks.");
