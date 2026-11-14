@@ -21,9 +21,9 @@ The staging TOML intentionally sets all of these to `false`:
 - `CLOUDPILOT_AGENT_EXECUTION_ENABLED`
 - `NVIDIA_NIM_EXECUTION_ENABLED`
 
-There is no committed `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` marker. An API key by itself is not proof of zero-cost eligibility. Do not add the verification timestamp or enable planning/execution until the NVIDIA account's free-tier entitlement, exact model ID, quota/rate limits and billing behavior have been independently confirmed.
+There is no committed `NVIDIA_NIM_ACCESS_VERIFIED_AT` marker. An API key by itself is not proof of account access or acceptable API terms. Do not add the verification timestamp or enable planning/execution until the NVIDIA account access, exact model ID, applicable terms, rates and usage limits have been independently reviewed.
 
-With inference disabled, the live staging acceptance suite verifies D1 task creation, owner approval, rejection, duplicate delivery, recovery state and the execution lock. It deliberately does not dispatch agents. Live multi-agent execution remains gated on verified zero-cost inference.
+With inference disabled, the live staging acceptance suite verifies D1 task creation, owner approval, rejection, duplicate delivery, recovery state and the execution lock. It deliberately does not dispatch agents. Live multi-agent execution remains gated on verified account access, applicable API terms, and the separate staging acceptance procedure. Paid usage is allowed; CloudPilot does not impose an INR 0 ceiling.
 
 ## Required GitHub environment configuration
 

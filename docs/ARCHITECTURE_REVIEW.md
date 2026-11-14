@@ -27,7 +27,7 @@ This review records the architecture against the complete 11-stage delivery targ
 
 1. Complete product scope; stages are sequencing, not feature tiers.
 2. Continuous autonomous operation is the target, but no component may claim autonomy until its real executor and recovery behavior are verified.
-3. Hard monthly authorized spend ceiling: INR 0. Paid requests must be rejected before dispatch. No automatic paid fallback or upgrade.
+3. Provider spend policy: positive-cost API usage is permitted in the owner's account; no application-wide INR 0 ceiling is enforced. No automatic provider fallback or billing-plan upgrade.
 4. Private-by-default repositories, least-privilege credentials, deny-by-default tool authorization and immutable audit history.
 5. Human approval for production deployment, destructive changes, permission/identity changes, repository visibility changes, financial actions and policy exceptions.
 6. Telegram, WhatsApp, local API and secure public API must operate without the dashboard.
@@ -42,10 +42,10 @@ This review records the architecture against the complete 11-stage delivery targ
 | Channel adapters | Telegram, WhatsApp, local API and authenticated public API intake | Authenticate and normalize; cannot bypass policy |
 | Edge ingress | Cloudflare Worker, webhook verification, rate limiting, durable edge intake and queue transport | Transport boundary only; not the canonical task planner |
 | Control plane | Owner identity, API, sessions, command intake and status | Authenticated application interface |
-| Policy and approval engine | Capability grants, risk classification, INR 0 authorization and approval lifecycle | Mandatory authorization point for every side effect |
+| Policy and approval engine | Capability grants, risk classification, cost-estimate validation, risk classification and approval lifecycle | Mandatory authorization point for every side effect |
 | Durable orchestrator | Task DAGs, leases, retries, cancellation, idempotency and state transitions | Canonical execution coordinator |
 | Agent runtime | Specialist registry, scoped context, delegation, concurrency and evaluation | Executes only granted capabilities |
-| Provider gateway | NVIDIA NIM adapter, explicitly verified no-cost fallback, quotas, health and circuit breakers | Rejects unverified or billable inference before network dispatch |
+| Provider gateway | NVIDIA NIM adapter, account entitlement, request/token caps, health and circuit breakers | Rejects invalid estimates and unverified provider access; positive-cost inference is allowed under the configured account |
 | Engineering runtime | GitHub App adapter, isolated workspace, tests, review and guarded deployment | No production write/deploy without approval |
 | Intelligence and innovation | Research provenance, evidence scoring, daily recommendations and 48-hour project candidates | Candidate generation; 90/100 threshold before project creation |
 | Evolution engine | Health audits, proposed changes, sandbox validation, approval, rollout and rollback | Cannot approve or apply its own sensitive changes |
@@ -91,15 +91,15 @@ The edge Worker may accept and persist owner-authorized task intake, authenticat
 
 The Docker runner is a separate execution primitive, not yet an end-to-end GitHub engineering runtime. It may run only on a dedicated Linux host with rootless Docker, a pre-pulled digest-pinned image, no network, read-only root filesystem, dropped capabilities, resource/time/output limits and ephemeral workspaces. A real container test must verify UID/GID mapping, host workspace permissions and artifact collection before untrusted code is enabled. Containers share the host kernel and are not a VM boundary.
 
-## 5. Provider and zero-cost architecture
+## 5. Provider billing and entitlement architecture
 
 - NVIDIA NIM is the preferred provider integration behind a provider-neutral adapter.
 - No model ID, endpoint, API compatibility, quota or free entitlement is assumed until verified against the user's account and current terms.
-- The provider gateway performs cost authorization before dispatch. INR 0 is a hard ceiling, not a warning.
-- Failover is permitted only to providers whose no-cost entitlement, model, quotas and caps have been independently verified and explicitly configured.
+- The provider gateway validates cost estimates and account configuration; paid API usage is allowed and no INR 0 ceiling is imposed by application code.
+- Automatic cross-provider failover is disabled. Model/provider changes require explicit configuration and review of account terms, rates and usage caps.
 - If all eligible providers are unavailable, over quota or unverifiable, work pauses and an owner alert is generated. It does not fall back to paid inference.
 - Cloudflare Workers AI remains disabled until the Cloudflare Free plan and applicable daily quotas are verified. The account connection does not currently have Billing Read permission; the account plan is therefore unknown.
-- Research providers and messaging providers are subject to the same no-cost verification. Any provider with possible pay-as-you-go billing stays disabled until the zero-cost condition is proven.
+- Research, messaging and other integrations may incur provider charges; each must be configured under the owner's account terms. Application-level request/token caps do not represent monetary limits.
 
 ## 6. Security and approval architecture
 
@@ -135,7 +135,7 @@ The existing threat model is retained as the baseline. The following controls ar
 | Architecture decisions | `docs/DECISIONS.md` | Resolve proposed ADRs and record accepted hosting decision |
 | Deployment and operations runbooks | `infra/worker/README.md`, Nginx and backup runbooks | Provision a qualified host and execute the runbooks |
 | Recovery design | Worker leases, idempotency, backup and restore procedures documented | Execute crash-recovery and isolated restore drills |
-| Zero-cost infrastructure | INR 0 policy is implemented in code/design | Verify Cloudflare plan, provider entitlements, messaging costs and durable hosting costs |
+| Provider billing controls | Paid inference is permitted; no application-wide INR 0 ceiling | Verify account terms, per-provider prices/limits and owner's desired account-level alerts/budget settings |
 | Runtime boundary | Cloudflare production edge and separate staging data resources exist | Provision PostgreSQL/core Linux runtime; staging Worker and end-to-end bridge remain unverified |
 
 ## 9. Blocking decisions and activation gates
@@ -160,4 +160,4 @@ The existing threat model is retained as the baseline. The following controls ar
 
 ## Review conclusion
 
-The repository has a coherent architecture baseline and substantial implementation foundations. The architecture is suitable to guide Stages 2–10, subject to the blocking decisions above. Stage 1 is **design-reviewed but not certified complete** until the hosting, PostgreSQL, zero-cost entitlement, recovery and security review gates are resolved and recorded. Runtime activation remains a separate acceptance decision.
+The repository has a coherent architecture baseline and substantial implementation foundations. The architecture is suitable to guide Stages 2–10, subject to the blocking decisions above. Stage 1 is **design-reviewed but not certified complete** until hosting, PostgreSQL, provider entitlement, recovery and security review gates are resolved and recorded. Runtime activation remains a separate acceptance decision.

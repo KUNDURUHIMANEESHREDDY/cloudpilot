@@ -11,7 +11,7 @@ CloudPilot is the complete always-on autonomous AI engineering organization. The
 - Continuous research, planning, execution, delegation, operations and improvement.
 - Three evidence-backed recommendations daily.
 - One new project candidate every 48 hours; create/build only at a reproducible evidence-backed score of 90/100 or higher.
-- Hard monthly authorized spend ceiling: INR 0. No paid fallback, automatic upgrade or unapproved billable action.
+- Paid API usage is permitted under the owner's configured provider account and terms. There is no application-wide INR 0 spend ceiling; no automatic provider failover or upgrade is permitted.
 - Private-by-default repositories, least-privilege credentials, deny-by-default authorization and auditable side effects.
 - Sensitive operations require explicit owner approval.
 - Telegram, WhatsApp, local access and authenticated encrypted public access work independently of the dashboard.
@@ -29,7 +29,7 @@ Cloudflare Workers are event-driven and bounded, not resident Linux daemons. Clo
 | Durable Objects | Optional per-task/project coordination, locks, leases and sessions | Coordination only; D1 remains durable source of truth |
 | Cron Triggers | Wake daily recommendations and 48-hour project cycles | Enqueue bounded work; never run a 48-hour invocation |
 | R2 | Optional artifacts and encrypted backups | Disabled until account-specific free eligibility and quotas are verified |
-| Workers AI / external inference | Provider adapters | Disabled until no-cost entitlement and hard caps are verified |
+| Workers AI / external inference | Provider adapters | Disabled until provider entitlement, account terms and operational usage caps are verified |
 | Static Assets / Pages | Final dashboard hosting | Stage 11 only |
 
 “24/7” means durable event-driven progress when platform schedules, quotas, providers and channels are available. It does not promise uninterrupted execution during outages or exhausted free quotas.
@@ -39,10 +39,10 @@ Cloudflare Workers are event-driven and bounded, not resident Linux daemons. Clo
 1. Channel adapters authenticate and normalize Telegram, WhatsApp, local and secure public API requests. They cannot authorize sensitive actions.
 2. Edge ingress verifies webhooks, applies limits, persists intake and enqueues work. It is not the canonical planner.
 3. Control plane owns identity, sessions, command intake and status.
-4. Policy/approval engine enforces identity, capabilities, risk, INR 0 authorization and single-use approvals.
+4. Policy/approval engine enforces identity, capabilities, risk, cost-estimate validation, risk-based authorization and single-use approvals.
 5. Durable orchestrator owns task DAGs, leases, checkpoints, retries, cancellation, idempotency and state transitions.
 6. Agent runtime owns specialist definitions, scoped tools/context, delegation, concurrency, evaluation and lifecycle.
-7. Provider gateway owns NIM and explicitly verified no-cost adapters, quotas, timeouts and circuit breakers.
+7. Provider gateway owns the NIM adapter, account entitlement, request/token caps, billing visibility, timeouts and circuit breakers.
 8. Engineering runtime owns GitHub App operations, private repositories, isolated code execution, tests, review and guarded deployment.
 9. Intelligence/innovation owns source provenance, trend analysis, opportunity scoring, daily recommendations and 48-hour candidate generation.
 10. Evolution engine audits, proposes, sandbox-validates, requests approval, rolls out and rolls back; it cannot approve its own sensitive changes.
@@ -78,11 +78,11 @@ PostgreSQL is a legacy/transitional planner dependency, not the canonical databa
 
 Queue delivery is at least once. Retries are bounded and idempotent. Expired leases are recoverable. DLQ replay is explicit and audited. Ambiguous outcomes for non-idempotent external calls are handled conservatively.
 
-## Zero-cost provider policy
+## Provider billing and entitlement policy
 
-NVIDIA NIM is the preferred inference integration. Provider/model availability, API compatibility, account eligibility, quotas and current no-cost terms must be verified independently. A timestamp or attestation alone is not proof of billing status.
+NVIDIA NIM is the preferred inference integration. Provider/model availability, API compatibility, account eligibility, applicable terms, rates and usage limits must be verified independently. A timestamp or attestation alone is not proof of billing status.
 
-Positive or unknown cost is rejected before dispatch. Failover is permitted only to separately verified, explicitly configured no-cost providers with finite request/token caps. If none is eligible, work pauses; there is no paid fallback. Workers AI remains disabled until Free-plan status and quota headroom are confirmed. Research, messaging, storage, execution and deployment providers follow the same rule.
+Valid positive-cost usage is allowed. Invalid, negative or non-finite cost estimates are rejected; estimates are retained for owner visibility. No automatic cross-provider failover is configured, so provider outages pause work rather than trigger surprise charges. Request/token caps are operational controls, not monetary ceilings. Workers AI remains disabled until its account entitlement, pricing, usage limits and explicit runtime configuration are reviewed. Other billable integrations follow their own provider terms and owner-controlled configuration.
 
 ## Security and resilience
 

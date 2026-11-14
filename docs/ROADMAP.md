@@ -7,7 +7,7 @@ These stages are the implementation order for the **complete product**. They are
 | 1 | Complete architecture and infrastructure design | ADR-0006, Cloudflare-native service boundaries, D1 target model, threat model, operations/recovery model and read-only live inventory recorded in STAGE-1-ARCHITECTURE-BASELINE.md |
 | 2 | GitHub repository and project scaffolding | Reproducible install/build/test, CI, security baseline, private repo and main-only workflow |
 | 3 | Core orchestrator and persistent memory | Durable task state, scheduler, event log, memory retrieval, crash recovery and idempotency tests |
-| 4 | NVIDIA NIM integration (Step-5 only) | Real authenticated Step-5 adapter, pinned NVIDIA endpoint, health/capability checks, zero-cost policy enforcement, same-model bounded retry and circuit-breaker tests |
+| 4 | NVIDIA NIM integration (Step-5 only) | Real authenticated Step-5 adapter, pinned NVIDIA endpoint, health/capability checks, paid-usage compatibility, account-access verification, same-model bounded retry and circuit-breaker tests |
 | 5 | Multi-agent execution framework | Specialist registry, delegation, concurrency limits, tool permissions, evaluation, cancellation and audit |
 | 6 | Autonomous GitHub engineering engine | Issues, repository analysis, coding workspace, tests, reviews, PRs, guarded merges and deployment workflows |
 | 7 | Research and product intelligence | Source-backed trends, competitor evidence, opportunity scoring, provenance and daily recommendations |

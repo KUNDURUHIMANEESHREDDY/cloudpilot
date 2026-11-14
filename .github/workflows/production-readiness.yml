@@ -127,7 +127,7 @@ jobs:
           }
           if ($stage -notmatch 'CLOUDPILOT_AGENT_EXECUTION_ENABLED\s*=\s*"false"' -or
               $stage -notmatch 'NVIDIA_NIM_EXECUTION_ENABLED\s*=\s*"false"' -or
-              $stage -match 'NVIDIA_NIM_FREE_TIER_VERIFIED_AT') {
+              $stage -match 'NVIDIA_NIM_ACCESS_VERIFIED_AT') {
             throw "Staging agent execution and inference must remain locked until controlled acceptance is explicitly authorized."
           }
 

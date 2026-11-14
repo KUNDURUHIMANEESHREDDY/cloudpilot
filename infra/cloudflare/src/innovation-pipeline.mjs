@@ -156,7 +156,7 @@ export async function safeFetchSource(url, fetchFn = fetch) {
     const res = await fetchFn(currentUrl, {
       method: "GET",
       headers: {
-        "user-agent": "CloudPilot-Evidence-Verifier/1.0 (read-only verification; zero-cost)",
+        "user-agent": "CloudPilot-Evidence-Verifier/1.0 (read-only evidence verification)",
         "accept": "text/html,application/xhtml+xml,application/json,text/plain"
       },
       redirect: "manual",
@@ -384,7 +384,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
         return {
           ...parsed,
           generated_by: "nvidia-step-5-preview",
-          cost_estimate_inr: 0,
+          cost_estimate_inr: parsed.cost_estimate_inr,
           quality_score: audit.adjustedScore,
           evidence_audit: {
             valid: audit.valid,

@@ -2,7 +2,7 @@
 
 ## Execution contract
 
-The Cloudflare D1 dispatcher runs only when both explicit execution flags are enabled and NVIDIA NIM configuration plus the owner-attested zero-cost entitlement timestamp validate. The staging Worker is deliberately configured with planning and execution disabled until the NVIDIA free-tier eligibility and model entitlement are independently verified.
+The Cloudflare D1 dispatcher runs only when both explicit execution flags are enabled and NVIDIA NIM configuration plus a fresh owner-attested account-access/API-terms timestamp validate. Paid API usage is permitted; request/token caps remain operational guardrails. The staging Worker is deliberately configured with planning and execution disabled until its separate acceptance gates are met.
 
 Read-only adapters:
 
@@ -48,6 +48,6 @@ The staging deploy workflow installs the three Worker secrets from those GitHub 
 
 Both modes run on `[self-hosted, Windows, X64, cloudpilot]`. The workflow has no push trigger. Production Worker configuration, production D1 and production queues are not used.
 
-## Zero-cost inference gate
+## NVIDIA account-access and runtime gate
 
-Do not set `NVIDIA_NIM_FREE_TIER_VERIFIED_AT` or turn on the inference flags merely because an API key exists. First verify the account's actual free-tier eligibility, the exact model ID, quota/rate limits and billing behavior. Until then, leave all planning and execution flags false. The current staging configuration intentionally does so.
+Set `NVIDIA_NIM_ACCESS_VERIFIED_AT` only after reviewing the account's actual access, the exact model ID, API terms, rates and usage limits. This timestamp is an owner attestation, not automated billing verification. Do not turn on staging planning or execution flags until the staging acceptance procedure has passed; current staging configuration intentionally keeps them false.

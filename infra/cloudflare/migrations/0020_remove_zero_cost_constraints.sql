@@ -1,4 +1,4 @@
--- Remove legacy INR 0-only columns and CHECK constraints.
+-- Remove legacy cost-only columns and INR 0 CHECK constraints; usage caps remain separate.
 -- Request/token usage guardrails remain independent of provider billing.
 CREATE TABLE inference_quota_daily_new (
  quota_date TEXT NOT NULL, provider TEXT NOT NULL,
