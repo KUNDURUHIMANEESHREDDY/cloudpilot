@@ -48,13 +48,12 @@ test("custom OpenAI-compatible endpoints require a safe HTTPS origin", () => {
   }
 });
 
-test("catalog distinguishes registered adapters from catalog-only providers", () => {
+test("all supported external provider families have concrete adapters while NVIDIA remains separately restricted", () => {
   const status = getRegisteredModelProviderCatalog();
   const byId = new Map(status.map((provider) => [provider.id, provider]));
-  assert.equal(byId.get("anthropic").adapter_status, "registered");
-  assert.equal(byId.get("nvidia-nim").adapter_status, "registered");
-  for (const id of ["openai", "google-gemini", "openrouter", "custom-openai-compatible"]) {
-    assert.equal(byId.get(id).adapter_status, "catalog_only");
+  for (const id of ["anthropic", "openai", "google-gemini", "openrouter", "custom-openai-compatible", "nvidia-nim"]) {
+    assert.equal(byId.get(id).adapter_status, "registered");
   }
+  assert.equal(byId.get("nvidia-nim").production_restriction, "developer-preview-is-not-production-entitlement");
   assert.equal(status.every((provider) => provider.production_eligible_by_default === false), true);
 });

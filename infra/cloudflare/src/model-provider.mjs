@@ -6,6 +6,8 @@ import {
 import { getNvidiaProviderRegistryStatus } from "./provider-registry.mjs";
 import { anthropicAdapter } from "./anthropic.mjs";
 import { assertRegisteredModelProvider, normalizeModelProviderId, MODEL_PROVIDER_CATALOG } from "./model-provider-catalog.mjs";
+import { openAIAdapter, openRouterAdapter, customOpenAICompatibleAdapter } from "./openai-compatible.mjs";
+import { geminiAdapter } from "./gemini.mjs";
 
 const NVIDIA_NIM = "nvidia-nim";
 const externalAdapters = new Map();
@@ -164,6 +166,10 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
 // Anthropic is the selected production adapter. It remains fail-closed until the
 // protected API key and explicit Console terms/billing attestation are present.
 registerModelProviderAdapter("anthropic", anthropicAdapter);
+registerModelProviderAdapter("openai", openAIAdapter);
+registerModelProviderAdapter("google-gemini", geminiAdapter);
+registerModelProviderAdapter("openrouter", openRouterAdapter);
+registerModelProviderAdapter("custom-openai-compatible", customOpenAICompatibleAdapter);
 
 export { MODEL_PROVIDER_CATALOG };
 

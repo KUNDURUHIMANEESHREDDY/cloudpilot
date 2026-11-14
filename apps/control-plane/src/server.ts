@@ -8,6 +8,7 @@ import { IntelligenceStore } from "../../../packages/storage/src/intelligence.js
 import { AgentRegistry } from "../../../packages/agents/src/dynamic-registry.js";
 import { assertNoLikelySecrets } from "../../../packages/security/src/secrets.js";
 import { DASHBOARD_HTML, DASHBOARD_NONCE_PLACEHOLDER } from "./dashboard.js";
+import { CloudflareWorkerSecretManager, PROVIDER_SECRET_BINDINGS } from "./provider-secrets.js";
 
 class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -34,6 +35,10 @@ const approvals = new ApprovalStore(databaseUrl);
 const organization = new OrganizationStore(databaseUrl);
 const intelligence = new IntelligenceStore(databaseUrl);
 const agents = new AgentRegistry(databaseUrl);
+const providerSecrets = new CloudflareWorkerSecretManager({
+  accountId: process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
+  apiToken: process.env.CLOUDFLARE_WORKER_SECRETS_API_TOKEN ?? ""
+});
 
 const DEPARTMENTS = ["orchestration","engineering","intelligence","innovation","operations","security","evolution"] as const;
 type Department = (typeof DEPARTMENTS)[number];
@@ -134,6 +139,104 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
   if (!url.pathname.startsWith("/v1/")) { send(response, 404, { error: "not_found" }); return; }
   if (!authorized(request)) { send(response, 401, { error: "unauthorized" }); return; }
+
+  if (request.method === "GET" && url.pathname === "/v1/providers/credentials") {
+    if (!providerSecrets.configured) {
+      send(response, 200, { management_ready: false, providers: [], credential_values_exposed: false });
+      return;
+    }
+    try {
+      const credentials = await providerSecrets.list();
+      send(response, 200, { management_ready: true, providers: credentials, credential_values_exposed: false });
+    } catch {
+      send(response, 503, { error: "provider_credential_status_unavailable", management_ready: false });
+    }
+    return;
+  }
+
+  if (request.method === "PUT" && parts[0] === "v1" && parts[1] === "providers"
+      && parts[2] && parts[3] === "credential" && parts.length === 4) {
+    if (!approvalAuthorized(request)) throw new ApiError(403, "The separate approval credential is required to change provider secrets");
+    if (!Object.prototype.hasOwnProperty.call(PROVIDER_SECRET_BINDINGS, parts[2])) {
+      throw new ApiError(404, "Provider is not supported for credential management");
+    }
+    if (!providerSecrets.configured) throw new ApiError(503, "Cloudflare Worker secret management is not configured on the control-plane server");
+    const body = await readJson(request);
+    if (typeof body.apiKey !== "string" || body.apiKey.trim().length < 16 || body.apiKey.length > 4096) {
+      throw new ApiError(400, "apiKey must be between 16 and 4096 characters");
+    }
+    try {
+      const saved = await providerSecrets.put(parts[2], body.apiKey);
+      console.info(JSON.stringify({
+        event: "provider_secret_updated",
+        provider: saved.provider,
+        binding: saved.binding,
+        actor: ownerId,
+        inference_started: false
+      }));
+      send(response, 200, {
+        saved: true,
+        provider: saved.provider,
+        binding: saved.binding,
+        configured: true,
+        selected: false,
+        inference_started: false,
+        credential_value_returned: false
+      });
+    } catch {
+      send(response, 503, { error: "provider_credential_write_failed", credential_value_returned: false });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/providers") {
+    const configuredEdgeUrl = process.env.CLOUDPILOT_EDGE_URL ?? "https://cloudpilot-edge.himaneeshreddyk.workers.dev";
+    let edgeEndpoint: URL;
+    try {
+      edgeEndpoint = new URL("/ready", configuredEdgeUrl);
+      if (edgeEndpoint.protocol !== "https:" || edgeEndpoint.username || edgeEndpoint.password) {
+        throw new Error("invalid edge URL");
+      }
+    } catch {
+      throw new ApiError(503, "Provider status endpoint is not configured safely");
+    }
+    try {
+      const edgeResponse = await fetch(edgeEndpoint, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(8000)
+      });
+      const edge = await edgeResponse.json() as { service?: unknown; ready?: unknown; inference?: unknown };
+      if (!edgeResponse.ok || edge.service !== "cloudpilot-edge") {
+        throw new Error("edge readiness unavailable");
+      }
+      const inference = edge.inference && typeof edge.inference === "object"
+        ? edge.inference as Record<string, unknown> : {};
+      send(response, 200, {
+        edge_status: edge.ready === true ? "ready" : "not_ready",
+        active_provider: inference.provider ?? "unconfigured",
+        inference_status: inference.status ?? "unknown",
+        production_eligible: inference.production_eligible === true,
+        reason: inference.reason ?? null,
+        providers: Array.isArray(inference.catalog) ? inference.catalog : [],
+        credential_management: "cloudflare_worker_secrets_api",
+        credential_values_exposed: false
+      });
+    } catch {
+      send(response, 503, {
+        edge_status: "unavailable",
+        active_provider: "unknown",
+        inference_status: "unknown",
+        production_eligible: false,
+        reason: "edge_provider_status_unavailable",
+        providers: [],
+        credential_management: "cloudflare_worker_secrets_api",
+        credential_values_exposed: false
+      });
+    }
+    return;
+  }
 
   if (request.method === "POST" && url.pathname === "/v1/telegram/tasks") {
     const body = await readJson(request);

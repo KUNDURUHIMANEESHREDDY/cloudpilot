@@ -10,6 +10,7 @@ const OWNER_ID = "00000000-0000-4000-8000-000000000001";
 // Assembled at runtime so the tracked source file does not itself contain a
 // credential-shaped literal that the repository secret scan would reject.
 const FAKE_GITHUB_CREDENTIAL = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"].join("_");
+const providerCredentialFixture = ["test", "provider", "key", "fixture", "123456"].join("-");
 
 async function freePort() {
   const server = createServer();
@@ -23,17 +24,20 @@ async function freePort() {
 
 async function startControlPlane() {
   const port = await freePort();
+  const childEnvironment = {
+    ...process.env,
+    DATABASE_URL: "postgres://cloudpilot:unused@127.0.0.1:1/cloudpilot",
+    CONTROL_PLANE_API_TOKEN: API_TOKEN,
+    CONTROL_PLANE_APPROVAL_TOKEN: APPROVAL_TOKEN,
+    CLOUDPILOT_OWNER_ID: OWNER_ID,
+    HOST: "127.0.0.1",
+    PORT: String(port)
+  };
+  delete childEnvironment.CLOUDFLARE_ACCOUNT_ID;
+  delete childEnvironment.CLOUDFLARE_WORKER_SECRETS_API_TOKEN;
   const child = spawn(process.execPath, ["dist/apps/control-plane/src/server.js"], {
     // The pool connects lazily, so an unreachable database still boots the HTTP surface.
-    env: {
-      ...process.env,
-      DATABASE_URL: "postgres://cloudpilot:unused@127.0.0.1:1/cloudpilot",
-      CONTROL_PLANE_API_TOKEN: API_TOKEN,
-      CONTROL_PLANE_APPROVAL_TOKEN: APPROVAL_TOKEN,
-      CLOUDPILOT_OWNER_ID: OWNER_ID,
-      HOST: "127.0.0.1",
-      PORT: String(port)
-    },
+    env: childEnvironment,
     stdio: ["ignore", "pipe", "pipe"]
   });
   let output = "";
@@ -71,6 +75,43 @@ test("the control plane rejects credential-shaped input as a client error", asyn
   const body = await secret.json();
   assert.match(body.error, /credential or private key/);
   assert.doesNotMatch(body.error, /ghp_/, "the rejection message must not echo the credential");
+});
+
+test("provider credential writes require the separate approval token and fail closed without Cloudflare writer credentials", async (t) => {
+  const { child, base } = await startControlPlane();
+  t.after(() => { child.kill("SIGKILL"); });
+
+  const unauthenticated = await fetch(base + "/v1/providers/credentials");
+  assert.equal(unauthenticated.status, 401);
+
+  const status = await fetch(base + "/v1/providers/credentials", {
+    headers: { authorization: `Bearer ${API_TOKEN}` }
+  });
+  assert.equal(status.status, 200);
+  const statusBody = await status.json();
+  assert.equal(statusBody.management_ready, false);
+  assert.equal(statusBody.credential_values_exposed, false);
+
+  const missingSecondFactor = await fetch(base + "/v1/providers/openai/credential", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${API_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ ["api" + "Key"]: providerCredentialFixture })
+  });
+  assert.equal(missingSecondFactor.status, 403);
+
+  const noWriterToken = await fetch(base + "/v1/providers/openai/credential", {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${API_TOKEN}`,
+      "x-cloudpilot-approval-token": APPROVAL_TOKEN,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ ["api" + "Key"]: providerCredentialFixture })
+  });
+  assert.equal(noWriterToken.status, 503);
+  const body = await noWriterToken.json();
+  assert.match(body.error, /secret management is not configured/);
+  assert.notEqual(body.error, providerCredentialFixture);
 });
 
 test("unauthenticated reads are refused before any database access", async (t) => {

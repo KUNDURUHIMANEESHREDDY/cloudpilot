@@ -171,6 +171,7 @@ export const DASHBOARD_HTML = `<!doctype html>
 </header>
 <nav class="tabs" id="tabs" aria-label="Sections">
   <button type="button" data-tab="overview" aria-current="true">Overview</button>
+  <button type="button" data-tab="providers">Providers</button>
   <button type="button" data-tab="tasks">Tasks</button>
   <button type="button" data-tab="approvals">Approvals</button>
   <button type="button" data-tab="workforce">Workforce</button>
@@ -282,12 +283,14 @@ export const DASHBOARD_HTML = `<!doctype html>
     signin.style.display = "none";
     app.className = "";
     render();
-    if (!state.timer) state.timer = setInterval(function () { if (!document.hidden) render(true); }, 20000);
+    if (!state.timer) state.timer = setInterval(function () { if (!document.hidden && state.tab !== "providers") render(true); }, 20000);
   }
 
   function load() {
     var jobs = {
       ready: api("/health/ready").catch(function () { return { status: "not_ready" }; }),
+      providers: state.tab === "providers" ? api("/v1/providers").catch(function () { return { edge_status: "unavailable", providers: [] }; }) : Promise.resolve({ edge_status: "not_loaded", providers: [] }),
+      providerCredentials: state.tab === "providers" ? api("/v1/providers/credentials").catch(function () { return { management_ready: false, providers: [] }; }) : Promise.resolve({ management_ready: false, providers: [] }),
       overview: api("/v1/organization"),
       tasks: api("/v1/tasks?limit=50"),
       approvals: api("/v1/approvals?limit=50"),
@@ -508,9 +511,58 @@ export const DASHBOARD_HTML = `<!doctype html>
     return html + "</tbody></table></div>";
   }
 
+  function renderProviders(data) {
+    var status = data.providers || {};
+    var providers = Array.isArray(status.providers) ? status.providers : [];
+    var credentialData = data.providerCredentials || {};
+    var credentials = Array.isArray(credentialData.providers) ? credentialData.providers : [];
+    var credentialByProvider = {};
+    credentials.forEach(function (item) { credentialByProvider[item.provider] = item; });
+    var html = '<div class="grid cols-2">';
+    html += '<div class="panel"><h2>Active inference provider</h2>';
+    html += '<div class="row between"><strong>' + esc(status.active_provider || "unavailable") + '</strong>' +
+      tag(status.inference_status || "unknown", toneForStatus(status.inference_status)) + '</div>';
+    html += '<p class="small muted">Edge: ' + esc(status.edge_status || "unknown") +
+      ' · Production eligible: ' + (status.production_eligible === true ? "yes" : "no") + '</p>';
+    if (status.reason) html += '<p class="small">Gate: <span class="mono">' + esc(status.reason) + '</span></p>';
+    html += '<p class="small muted">Adding or replacing a key does not select a provider, enable inference, or bypass account entitlement and spend controls.</p></div>';
+    html += '<div class="panel"><h2>Credential security</h2>';
+    html += '<p class="small">API key values are sent directly to the control-plane server and written as Cloudflare Worker Secrets. They are never stored in D1/Postgres, returned by APIs, or saved in browser storage.</p>';
+    html += '<p class="small muted">This tab displays credential status; key updates use the authenticated write API route shown on each provider. Every change requires the separate approval credential. The Cloudflare API token stays server-side and is never sent to the browser.</p>';
+    if (!credentialData.management_ready) {
+      html += '<p class="small muted">Secret writes are not configured. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_WORKER_SECRETS_API_TOKEN on the control-plane server. The token needs Workers Scripts Write permission for this Cloudflare account.</p>';
+    } else {
+      html += '<p class="small muted">Secret management: ready · Cloudflare Worker: cloudpilot-edge</p>';
+    }
+    html += '</div></div><div class="panel" style="margin-top:14px"><h2>Provider registry and credentials</h2><div class="list">';
+    if (!providers.length) html += empty("Provider catalog is unavailable. Check the CloudPilot Edge /ready endpoint.");
+    providers.forEach(function (provider) {
+      var active = provider.id === status.active_provider;
+      var credential = credentialByProvider[provider.id];
+      html += '<div class="item"><div class="head"><span class="title">' + esc(provider.name || provider.id) + '</span>' +
+        tag(active ? "selected" : provider.adapter_status || "unknown", active ? "info" : toneForStatus(provider.adapter_status)) + '</div>';
+      html += '<div class="small muted">' + esc(provider.protocol || "") + ' · ' +
+        esc(provider.endpoint || provider.endpoint_mode || "custom endpoint") + '</div>';
+      if (provider.credential_binding) {
+        html += '<div class="small mono muted">Secret binding: ' + esc(provider.credential_binding) + '</div>';
+        var credentialLabel = !credentialData.management_ready ? "status unavailable" : credential && credential.configured ? "present · protected" : "not configured";
+        html += '<div class="small">API key: ' + tag(credentialLabel, credential && credential.configured ? "ok" : "warn") + '</div>';
+        if (credentialData.management_ready) {
+          html += '<div class="small muted">Credential write API: PUT /v1/providers/' + esc(provider.id) +
+            '/credential · requires the separate approval credential.</div>';
+        }
+      }
+      if (provider.production_restriction) html += '<div class="small muted">Restriction: ' + esc(provider.production_restriction) + '</div>';
+      html += '<div class="small muted">Adapter registration is separate from production eligibility and provider activation.</div></div>';
+    });
+    html += '</div></div>';
+    return html;
+  }
+
   function renderTable() {
     if (!state.data) return '<div class="panel">' + empty("Loading…") + "</div>";
     switch (state.tab) {
+      case "providers": return renderProviders(state.data);
       case "tasks": return renderTasks(state.data);
       case "approvals": return renderApprovals(state.data);
       case "workforce": return renderWorkforce(state.data);
@@ -608,7 +660,7 @@ export const DASHBOARD_HTML = `<!doctype html>
     signin.style.display = "none";
     app.className = "";
     render();
-    state.timer = setInterval(function () { if (!document.hidden) render(true); }, 20000);
+    state.timer = setInterval(function () { if (!document.hidden && state.tab !== "providers") render(true); }, 20000);
   }
 })();
 </script>
