@@ -1,4 +1,5 @@
 import { completeNvidiaNim, isNvidiaNimConfigured, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
+import { createDnsPinnedEvidenceFetcher } from "./innovation-egress.mjs";
 
 export const CANDIDATE_CYCLE_HOURS = 48;
 export const MINIMUM_EVIDENCE_SCORE = 90;
@@ -53,36 +54,73 @@ export async function isInnovationCycleDue(db, nowMs) {
 }
 
 /**
- * SSRF & IP safety checks: Rejects loopback, link-local, private, cloud-metadata and non-HTTP(S) addresses.
+ * Reject non-global IPv4 and IPv6 literals. Hostname DNS resolution is deliberately
+ * not claimed here: fetch() resolves hostnames inside the Workers runtime, so a
+ * complete DNS-rebinding defense requires a trusted egress resolver/proxy that
+ * validates and pins the resolved address. Do not treat hostname checks as DNS pinning.
+ */
+function isNonPublicIPv4(a, b, c, d) {
+  return a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 0 || b === 2 || b === 168)) ||
+    (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+    (a === 203 && b === 0 && c === 113) ||
+    (a === 255 && b === 255 && c === 255 && d === 255);
+}
+
+function parseIPv6Groups(host) {
+  let value = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (value.includes("%")) return null;
+  if (value.includes(".")) {
+    const split = value.lastIndexOf(":");
+    const ipv4 = value.slice(split + 1).split(".").map(Number);
+    if (ipv4.length !== 4 || ipv4.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    value = value.slice(0, split) + ":" + ((ipv4[0] << 8) | ipv4[1]).toString(16) + ":" + ((ipv4[2] << 8) | ipv4[3]).toString(16);
+  }
+  if ((value.match(/::/g) || []).length > 1) return null;
+  const halves = value.split("::");
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+  if ([...left, ...right].some(part => !/^[0-9a-f]{1,4}$/.test(part))) return null;
+  const missing = 8 - left.length - right.length;
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
+  return [...left.map(x => parseInt(x, 16)), ...Array(missing).fill(0), ...right.map(x => parseInt(x, 16))];
+}
+
+function isNonPublicIPv6(host) {
+  const g = parseIPv6Groups(host);
+  if (!g) return true;
+  if (g.slice(0, 5).every(x => x === 0) && g[5] === 0xffff) {
+    return isNonPublicIPv4(g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255);
+  }
+  if (g[0] < 0x2000 || g[0] > 0x3fff) return true;
+  if (g[0] === 0x2001 && (g[1] === 0x0db8 || g[1] === 0x0000 || (g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020)) return true;
+  if (g[0] === 0x2002 || g[0] === 0x3fff) return true;
+  return false;
+}
+
+/**
+ * SSRF checks for literal IPs and local hostnames. Public hostnames still require
+ * a DNS-pinning egress proxy; native fetch() cannot safely pin a DNS answer.
  */
 export function isSafePublicUrl(urlString) {
   try {
     const u = new URL(urlString);
     if (u.protocol !== "https:" && u.protocol !== "http:") return false;
-    const host = u.hostname.toLowerCase();
-    
-    // Explicit private & special hosts
-    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false;
-    if (host === "169.254.169.254" || host === "metadata.google.internal") return false;
-
-    // IPv4 checks
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host || host === "localhost" || host.endsWith(".localhost") ||
+        host.endsWith(".local") || host.endsWith(".internal") ||
+        host === "metadata.google.internal") return false;
+    if (host.includes(":")) return !isNonPublicIPv6(host);
     const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
     if (ipv4Match) {
-      const [_, a, b, c, d] = ipv4Match.map(Number);
-      if (a === 10) return false; // 10.0.0.0/8
-      if (a === 127) return false; // 127.0.0.0/8
-      if (a === 169 && b === 254) return false; // 169.254.0.0/16
-      if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12
-      if (a === 192 && b === 168) return false; // 192.168.0.0/16
-      if (a === 0 || a >= 224) return false; // broadcast / multicast / reserved
+      const octets = ipv4Match.slice(1).map(Number);
+      if (octets.some(n => n > 255)) return false;
+      return !isNonPublicIPv4(...octets);
     }
-
-    // IPv6 checks (e.g. ::1, fe80::, fc00::)
-    if (host.startsWith("[") || host.includes(":")) {
-      const bare = host.replace(/^\[|\]$/g, "");
-      if (bare === "::1" || bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd")) return false;
-    }
-
     return true;
   } catch {
     return false;
@@ -144,7 +182,10 @@ export function extractClaimKeywords(claim) {
  * - Restricts redirect count
  * - 4-second timeout
  */
-export async function safeFetchSource(url, fetchFn = fetch) {
+export async function safeFetchSource(url, fetchFn = null) {
+  if (typeof fetchFn !== "function") {
+    throw new Error("A trusted DNS-pinning egress fetch adapter is required; native Worker fetch is disabled for evidence URLs");
+  }
   let currentUrl = url;
   let redirects = 0;
 
@@ -164,20 +205,47 @@ export async function safeFetchSource(url, fetchFn = fetch) {
     });
 
     // Handle manual redirects safely
-    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-      const nextLocation = new URL(res.headers.get("location"), currentUrl).toString();
-      currentUrl = nextLocation;
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      await res.body?.cancel().catch(() => {});
+      if (!location) throw new Error("Redirect response is missing a valid Location header");
+      currentUrl = new URL(location, currentUrl).toString();
       redirects++;
       continue;
     }
 
     if (res.status < 200 || res.status >= 400) {
+      await res.body?.cancel().catch(() => {});
       throw new Error("HTTP status " + res.status);
     }
 
-    // Read bounded body
-    const rawText = await res.text();
-    return rawText.slice(0, MAX_VERIFICATION_FETCH_BYTES);
+    // Enforce the cap while streaming; never buffer an unbounded response first.
+    const declaredLength = Number(res.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_VERIFICATION_FETCH_BYTES) {
+      await res.body?.cancel();
+      throw new Error("Source response exceeds the 128KB verification limit");
+    }
+    if (!res.body) return "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let output = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_VERIFICATION_FETCH_BYTES) {
+          await reader.cancel("Source response exceeds the 128KB verification limit");
+          throw new Error("Source response exceeds the 128KB verification limit");
+        }
+        output += decoder.decode(value, { stream: true });
+      }
+      output += decoder.decode();
+      return output;
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   throw new Error("Exceeded maximum redirects");
@@ -193,7 +261,7 @@ export async function safeFetchSource(url, fetchFn = fetch) {
  * 6. Primary Source Verification: Validates official, research, or market_data designation.
  * 7. Hard-caps score <= 84 whenever validation fails.
  */
-export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
+export async function verifyCandidateEvidence(candidate, fetchFn = null) {
   const reasons = [];
 
   if (!candidate || typeof candidate !== "object") {
@@ -305,8 +373,9 @@ export async function verifyCandidateEvidence(candidate, fetchFn = fetch) {
       const contentLower = content.toLowerCase();
       const matches = keywords.filter(kw => contentLower.includes(kw));
 
-      // Consider verified if at least 50% of substantial keywords (or at least 2) exist in the retrieved page
-      if (matches.length >= Math.min(2, Math.ceil(keywords.length * 0.5))) {
+      // Empty keyword sets must never pass: require at least one substantive match.
+      const requiredMatches = Math.max(1, Math.min(2, Math.ceil(keywords.length * 0.5)));
+      if (matches.length >= requiredMatches) {
         claimMatchedSources++;
       }
     } catch {
@@ -358,7 +427,7 @@ const INNOVATION_SYSTEM_PROMPT = [
  * Evaluates or generates an innovation candidate using NVIDIA Step 5 Preview.
  * If model is unavailable or inference fails, produces a deterministic evaluated candidate.
  */
-export async function evaluateInnovationCandidate(env, promptOverride = null, fetchFn = fetch) {
+export async function evaluateInnovationCandidate(env, promptOverride = null, fetchFn = null) {
   const prompt = promptOverride || "Generate the next 48-hour innovation project candidate for CloudPilot autonomous operations.";
   
   const canUseModel = isNvidiaNimConfigured(env)
@@ -438,7 +507,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
  * 4. Strictly creates draft task in awaiting_provider ONLY if verified score >= 90
  * 5. Notifies owner via Telegram if bot token is present
  */
-export async function runInnovationCycle(env, nowIso, fetchFn = fetch) {
+export async function runInnovationCycle(env, nowIso, fetchFn = createDnsPinnedEvidenceFetcher()) {
   const candidate = await evaluateInnovationCandidate(env, null, fetchFn);
   
   // Persist candidate into agent_memory
