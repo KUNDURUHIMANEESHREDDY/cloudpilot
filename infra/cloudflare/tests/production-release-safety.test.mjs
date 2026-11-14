@@ -19,11 +19,11 @@ test("production autonomy switches stay ON while provider eligibility remains an
   assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
   assert.match(config, /preview remains non-production-eligible/i);
-  assert.match(config, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
-  assert.match(config, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
-  assert.match(config, /ANTHROPIC_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
-  assert.match(config, /ANTHROPIC_MAX_MONTHLY_COST_CENTS\\s*=\\s*"500"/);
-  assert.match(config, /ANTHROPIC_MAX_REQUESTS_PER_DAY\\s*=\\s*"25"/);
+  assert.match(config, /CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"/);
+  assert.match(config, /CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"/);
+  assert.match(config, /ANTHROPIC_MODEL_ID\s*=\s*"claude-sonnet-5-5"/);
+  assert.match(config, /ANTHROPIC_MAX_MONTHLY_COST_CENTS\s*=\s*"500"/);
+  assert.match(config, /ANTHROPIC_MAX_REQUESTS_PER_DAY\s*=\s*"25"/);
   assert.doesNotMatch(config, /ANTHROPIC_API_KEY|ANTHROPIC_BILLING_AND_TERMS_ATTESTED/,
     "Anthropic API credentials and commercial enrollment attestation must remain out-of-band Worker secrets");
 });
@@ -51,6 +51,10 @@ test("production readiness requires the persistent runtime, planning, chat and e
   assert.match(readiness, /inference\.planning_enabled -ne \$true/);
   assert.match(readiness, /inference\.execution_enabled -ne \$true/);
   assert.match(readiness, /inference\.chat_enabled -ne \$true/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
+  assert.match(readiness, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.match(readiness, /ready\.inference\.provider -ne "anthropic"/);
+  assert.match(readiness, /ready\.inference\.model_id -ne "claude-sonnet-5-5"/);
 });
 
 test("production release isolates D1 migration and Worker deployment credentials", () => {
