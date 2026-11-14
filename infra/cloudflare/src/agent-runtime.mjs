@@ -57,7 +57,7 @@ export async function runAgentWorker(env, step, context = {}) {
     priorResults: context.priorResults || [],
   };
 
-  // Verify the zero-cost inference provider and reserve its quota before any
+  // Verify the configured inference provider and reserve its quota before any
   // approved external side effect. Ambiguous adapter outcomes are never replayed.
   if (sideEffect) {
     try {
@@ -72,7 +72,7 @@ export async function runAgentWorker(env, step, context = {}) {
         maxOutputTokens: 32,
         estimatedCostInr: 0,
       });
-      if (!preflight.output.trim()) throw new Error("NVIDIA NIM returned an empty preflight acknowledgement");
+      if (!preflight.output.trim()) throw new Error("Model provider returned an empty preflight acknowledgement");
       const adapterResult = await executeToolAdapter(env, step.tool, step.tool_input || {}, adapterContext);
       if (adapterResult.status === "dispatched") {
         return {
