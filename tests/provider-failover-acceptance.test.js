@@ -144,14 +144,17 @@ test("NVIDIA NIM never switches models after an explicit model-not-found rejecti
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("positive estimated cost is rejected before reservation or network access", async () => {
+test("positive estimated cost is allowed and does not block inference", async () => {
   const originalFetch = globalThis.fetch, DB = fakeDb(); let fetchCalls = 0;
-  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    return sseResponse("stepfun-ai/step-5-preview", "paid inference accepted", { prompt_tokens: 4, completion_tokens: 3 });
+  };
   try {
-    await assert.rejects(completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 }), /estimated cost must be exactly INR 0/);
-    assert.equal(fetchCalls, 0); assert.equal(DB.calls.length, 2);
-    assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
-    assert.match(DB.calls[1].sql, /FROM nvidia_provider_registry/);
+    const result = await completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 });
+    assert.equal(result.output, "paid inference accepted");
+    assert.equal(fetchCalls, 1);
+    assert.equal(DB.calls.length, 4);
   } finally { globalThis.fetch = originalFetch; }
 });
 
