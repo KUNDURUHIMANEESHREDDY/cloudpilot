@@ -1,8 +1,7 @@
 import type { ProviderRequest, ProviderResponse } from "../../contracts/src/index.js";
 
-export interface ZeroCostProvider {
+export interface InferenceProvider {
   readonly id: string;
-  readonly zeroCostAuthorized: boolean;
   readonly model?: string;
   complete(request: ProviderRequest): Promise<ProviderResponse>;
 }
@@ -34,14 +33,14 @@ interface CircuitState {
 
 /** Single-provider router with circuit protection; cross-provider failover is prohibited. */
 export class ProviderRouter {
-  readonly #providers: readonly ZeroCostProvider[];
+  readonly #providers: readonly InferenceProvider[];
   readonly #states = new Map<string,CircuitState>();
   readonly #failureThreshold: number;
   readonly #cooldownMs: number;
   readonly #now: () => number;
   readonly #onHealth: ((event: ProviderHealthEvent) => Promise<void>) | undefined;
 
-  constructor(providers: readonly ZeroCostProvider[],options: ProviderRouterOptions = {}) {
+  constructor(providers: readonly InferenceProvider[],options: ProviderRouterOptions = {}) {
     this.#providers = [...providers];
     if (this.#providers.length > 1) {
       throw new Error("CloudPilot permits exactly one inference provider: NVIDIA NIM stepfun-ai/step-5-preview; provider failover is prohibited");
@@ -83,9 +82,8 @@ export class ProviderRouter {
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
-    if (request.estimatedCostInr !== 0) throw new Error("Provider router blocks all positive-cost requests under the INR 0 ceiling");
-    const eligible = this.#providers.filter((provider) => provider.zeroCostAuthorized);
-    if (eligible.length === 0) throw new Error("No verified no-cost provider is configured; task must pause without paid fallback");
+    const eligible = this.#providers;
+    if (eligible.length === 0) throw new Error("No inference provider is configured");
     const failures: string[] = [];
     for (const provider of eligible) {
       const state = this.#states.get(provider.id);
@@ -128,6 +126,6 @@ export class ProviderRouter {
         failures.push(provider.id + ": " + (error instanceof Error ? error.message : String(error)));
       }
     }
-    throw new AggregateError(failures.map((message) => new Error(message)),"All configured no-cost providers failed or are circuit-open; no paid fallback was attempted");
+    throw new AggregateError(failures.map((message) => new Error(message)),"All configured inference providers failed or are circuit-open");
   }
 }

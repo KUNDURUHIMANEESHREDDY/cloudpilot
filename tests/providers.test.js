@@ -2,28 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ProviderRouter } from "../dist/packages/providers/src/router.js";
 
-const request = { input: "test", maxOutputTokens: 20, estimatedCostInr: 0 };
+const request = { input: "test", maxOutputTokens: 20 };
 function response() {
   return { output: "ok", provider: "nvidia-nim", model: "stepfun-ai/step-5-preview" };
 }
-function fakeProvider(complete, zeroCostAuthorized = true) {
-  return { id: "nvidia-nim", zeroCostAuthorized, model: "stepfun-ai/step-5-preview", complete };
+function fakeProvider(complete) {
+  return { id: "nvidia-nim", model: "stepfun-ai/step-5-preview", complete };
 }
 
-test("provider router rejects all positive-cost requests", async () => {
+test("provider router accepts inference without a zero-cost ceiling", async () => {
   const router = new ProviderRouter([fakeProvider(async () => response())]);
-  await assert.rejects(() => router.complete({ ...request, estimatedCostInr: 0.01 }), /INR 0 ceiling/);
+  assert.equal((await router.complete(request)).output, "ok");
 });
 
-test("provider router refuses to run without an authorized no-cost provider", async () => {
-  const router = new ProviderRouter([fakeProvider(async () => response(), false)]);
-  await assert.rejects(() => router.complete(request), /No verified no-cost provider/);
+test("provider router needs only a configured provider", async () => {
+  const router = new ProviderRouter([fakeProvider(async () => response())]);
+  assert.equal((await router.complete(request)).provider, "nvidia-nim");
 });
 
 test("provider router rejects every alternate provider, model, or provider list", () => {
   assert.throws(() => new ProviderRouter([
     fakeProvider(async () => response()),
-    { id: "backup", zeroCostAuthorized: true, model: "stepfun-ai/step-5-preview", complete: async () => response() }
+    { id: "backup", model: "stepfun-ai/step-5-preview", complete: async () => response() }
   ]), /exactly one inference provider.*provider failover is prohibited/);
   assert.throws(() => new ProviderRouter([
     { ...fakeProvider(async () => response()), model: "another/model" }

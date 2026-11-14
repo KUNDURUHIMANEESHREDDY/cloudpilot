@@ -51,17 +51,17 @@ function isFreshAttestation(raw, now = Date.now()) {
 export function isNvidiaNimDeveloperAccessConfirmed(env, now = Date.now()) {
   // CloudPilot is a private development/testing project. NVIDIA Developer Program
   // access is sufficient here; this is not a production/customer entitlement.
-  return isFreshAttestation(env.NVIDIA_NIM_FREE_TIER_VERIFIED_AT, now);
+  return isFreshAttestation(env.NVIDIA_NIM_ACCESS_VERIFIED_AT, now);
 }
 
-const VERIFIED_FREE_MODELS = Object.freeze(["stepfun-ai/step-5-preview"]);
+const APPROVED_MODELS = Object.freeze(["stepfun-ai/step-5-preview"]);
 
 export function getNvidiaNimModels(env) {
   const primary = typeof env.NVIDIA_NIM_MODEL === "string" ? env.NVIDIA_NIM_MODEL.trim() : "";
   const fallback = typeof env.NVIDIA_NIM_FALLBACK_MODELS === "string"
     ? env.NVIDIA_NIM_FALLBACK_MODELS.split(",").map(value => value.trim()).filter(Boolean)
     : [];
-  if (primary !== "stepfun-ai/step-5-preview" || !VERIFIED_FREE_MODELS.includes(primary) || fallback.length > 0) {
+  if (primary !== "stepfun-ai/step-5-preview" || !APPROVED_MODELS.includes(primary) || fallback.length > 0) {
     throw new Error("CloudPilot is locked to NVIDIA NIM stepfun-ai/step-5-preview; alternate models and fallbacks are disabled");
   }
   return [primary];
@@ -71,12 +71,6 @@ function isProductionEnvironment(env) {
   return String(env?.CLOUDPILOT_ENV || "").trim().toLowerCase() === "production";
 }
 
-export function isNvidiaNimZeroCostConfirmed(env, now = Date.now()) {
-  return !isProductionEnvironment(env)
-    && isNvidiaNimDeveloperAccessConfirmed(env, now)
-    && env.NVIDIA_NIM_ZERO_COST_LIMIT_INR === "0";
-}
-
 export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.now()) {
   if (isProductionEnvironment(env)) {
     return {
@@ -84,7 +78,6 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
       configured: false,
       runtime_enabled: Boolean(runtimeEnabled),
       developer_access_verified: isNvidiaNimDeveloperAccessConfirmed(env, now),
-      zero_cost_verified: false,
       production_eligible: false,
       billing_mode: "developer_program_preview_not_production_eligible",
       models: [],
@@ -92,13 +85,11 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
     };
   }
   const developerAccess = isNvidiaNimDeveloperAccessConfirmed(env, now);
-  const zeroCost = isNvidiaNimZeroCostConfirmed(env, now);
   const configured = isNvidiaNimConfigured(env, now);
   const flagsEnabled = env.NVIDIA_NIM_EXECUTION_ENABLED === "true"
     || env.NVIDIA_NIM_PLANNING_ENABLED === "true";
   let reason = null;
   if (!developerAccess) reason = "developer_access_unverified";
-  else if (!zeroCost) reason = "free_endpoint_terms_unverified";
   else if (!configured) reason = "provider_configuration_incomplete";
   else if (!flagsEnabled) reason = "feature_flags_disabled";
   else if (!runtimeEnabled) reason = "runtime_disabled";
@@ -107,8 +98,7 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
     configured,
     runtime_enabled: Boolean(runtimeEnabled),
     developer_access_verified: developerAccess,
-    zero_cost_verified: zeroCost,
-    billing_mode: "nvidia_developer_program_free_endpoint",
+    billing_mode: "nvidia_developer_program_preview",
     models: configured ? getNvidiaNimModels(env) : [],
     reason
   };
@@ -116,13 +106,10 @@ export function getNvidiaNimReadiness(env, runtimeEnabled = false, now = Date.no
 
 function validateConfig(env, now = Date.now()) {
   if (isProductionEnvironment(env)) {
-    throw new Error("NVIDIA NIM Developer Program preview access is not production-eligible; production requires a separately licensed NVIDIA AI Enterprise deployment, an approved production endpoint, and independently enforced spend controls");
+    throw new Error("NVIDIA NIM Developer Program preview access is not production-eligible; production requires a separately licensed NVIDIA deployment or another approved production entitlement");
   }
   if (!isNvidiaNimDeveloperAccessConfirmed(env, now)) {
     throw new Error("NVIDIA NIM disabled: fresh NVIDIA Developer Program access verification is required");
-  }
-  if (!isNvidiaNimZeroCostConfirmed(env, now)) {
-    throw new Error("NVIDIA NIM disabled: zero-cost account terms are missing or unverified");
   }
   
   if (typeof env.NVIDIA_NIM_API_KEY !== "string" || !env.NVIDIA_NIM_API_KEY.trim()) {
@@ -221,8 +208,8 @@ async function reserveDailyQuota(db, provider, tokens, limits, now = new Date())
   const result = await db.prepare(`
     INSERT INTO inference_quota_daily
       (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
-       max_requests, max_tokens, cost_microunits, max_cost_microunits, status, updated_at)
-    VALUES (?, ?, 1, 0, ?, 0, ?, ?, 0, 0, 'active', ?)
+       max_requests, max_tokens, status, updated_at)
+    VALUES (?, ?, 1, 0, ?, 0, ?, ?, 'active', ?)
     ON CONFLICT(quota_date, provider) DO UPDATE SET
       requests_reserved = inference_quota_daily.requests_reserved + 1,
       tokens_reserved = inference_quota_daily.tokens_reserved + excluded.tokens_reserved,
@@ -230,13 +217,11 @@ async function reserveDailyQuota(db, provider, tokens, limits, now = new Date())
       max_tokens = MIN(inference_quota_daily.max_tokens, excluded.max_tokens),
       updated_at = excluded.updated_at
     WHERE inference_quota_daily.status = 'active'
-      AND inference_quota_daily.cost_microunits = 0
-      AND inference_quota_daily.max_cost_microunits = 0
       AND inference_quota_daily.requests_reserved + inference_quota_daily.requests_used < MIN(inference_quota_daily.max_requests, excluded.max_requests)
       AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= MIN(inference_quota_daily.max_tokens, excluded.max_tokens)
     RETURNING quota_date, provider, requests_reserved, tokens_reserved
   `).bind(day, provider, tokens, limits.maxRequestsPerDay, limits.maxTokensPerDay, updatedAt).first();
-  if (!result) throw new Error("NVIDIA NIM zero-cost quota is paused or unavailable; inference blocked");
+  if (!result) throw new Error("NVIDIA NIM daily usage quota is paused or unavailable; inference blocked");
   return { day, tokens };
 }
 
@@ -254,7 +239,6 @@ async function settleReservation(db, provider, reservation, actualTokens, now = 
         updated_at = ?
     WHERE quota_date = ? AND provider = ?
       AND requests_reserved >= 1 AND tokens_reserved >= ?
-      AND cost_microunits = 0 AND max_cost_microunits = 0
     RETURNING requests_used, tokens_used
   `).bind(reservation.tokens, actualTokens, now.toISOString(), reservation.day, provider, reservation.tokens).first();
   if (!result) throw new Error("NVIDIA NIM quota settlement failed; reservation remains conservative");
@@ -274,7 +258,7 @@ export async function completeNvidiaNim(env, request, options = {}) {
   const serviceState = await env.DB.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(ownerId).first();
   if (Number(serviceState?.enabled || 0) !== 1) throw new Error("NVIDIA NIM service is OFF; owner must enable it through Telegram");
   await assertNvidiaProviderRegisteredForDevelopment(env.DB);
-  if (!request || request.estimatedCostInr !== 0) throw new Error("NVIDIA NIM dispatch blocked: estimated cost must be exactly INR 0");
+  if (!request || typeof request !== "object") throw new Error("NVIDIA NIM request is required");
   if (typeof request.input !== "string" || !request.input.trim()) throw new Error("NVIDIA NIM input must be non-empty");
   const systemPrompt = typeof request.systemPrompt === "string" ? request.systemPrompt : "";
   const inputBytes = new TextEncoder().encode(systemPrompt + request.input).byteLength;

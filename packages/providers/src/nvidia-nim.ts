@@ -9,7 +9,7 @@ export interface NvidiaNimConfig {
   apiKey: string;
   model: string;
   baseUrl?: string;
-  freeTierVerifiedAt: string;
+  accessVerifiedAt: string;
   timeoutMs?: number;
 }
 interface ModelListResponse { data?: Array<{ id?: string }> }
@@ -20,7 +20,6 @@ interface ChatResponse {
 
 export class NvidiaNimProvider {
   readonly id = "nvidia-nim";
-  readonly zeroCostAuthorized = true;
   readonly model: string;
   readonly #apiKey: string;
   readonly #model: string;
@@ -32,9 +31,9 @@ export class NvidiaNimProvider {
   constructor(config: NvidiaNimConfig, quota: PostgresProviderQuota) {
     if (!config.apiKey.trim()) throw new Error("NVIDIA_NIM_API_KEY is required");
     if (config.model !== PINNED_NIM_MODEL) throw new Error("CloudPilot is locked to NVIDIA NIM stepfun-ai/step-5-preview; alternate models are prohibited");
-    const verifiedAt = Date.parse(config.freeTierVerifiedAt);
+    const verifiedAt = Date.parse(config.accessVerifiedAt);
     if (!Number.isFinite(verifiedAt) || Date.now() - verifiedAt > 30 * 24 * 60 * 60 * 1000 || verifiedAt > Date.now() + 5 * 60 * 1000) {
-      throw new Error("NVIDIA NIM free-tier terms and quota must be verified within the last 30 days");
+      throw new Error("NVIDIA NIM account access and applicable terms must be verified within the last 30 days");
     }
     this.#apiKey = config.apiKey;
     this.#model = config.model;
@@ -64,7 +63,6 @@ export class NvidiaNimProvider {
   }
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
-    if (request.estimatedCostInr !== 0) throw new Error("NVIDIA NIM dispatch blocked: estimated cost must be exactly INR 0");
     if (!request.input.trim() || Buffer.byteLength(request.input, "utf8") > 1_000_000) throw new Error("NIM input must be non-empty and at most 1 MB");
     if (!Number.isSafeInteger(request.maxOutputTokens) || request.maxOutputTokens < 1 || request.maxOutputTokens > 32768) {
       throw new Error("maxOutputTokens must be between 1 and 32768");

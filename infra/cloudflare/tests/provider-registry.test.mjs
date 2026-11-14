@@ -48,7 +48,6 @@ test("D1 migration registers only Step 5 as disabled, development-only metadata"
     assert.equal(row.enabled, 0);
     assert.equal(row.production_eligible, 0);
     assert.equal(row.entitlement_status, "unverified");
-    assert.equal(row.max_cost_microunits, 0);
     assert.equal("api_key" in row, false);
     assert.equal("encrypted_api_key" in row, false);
   } finally {
@@ -88,18 +87,16 @@ test("development registry becomes eligible only after explicit local verificati
     assert.equal(status.status, "enabled");
     assert.equal(status.eligible_for_development, true);
     assert.equal(status.production_eligible, false);
-    assert.equal(status.max_cost_microunits, 0);
     assert.equal((await assertNvidiaProviderRegisteredForDevelopment(adapterDb(db))).model_id, "stepfun-ai/step-5-preview");
   } finally {
     db.close();
   }
 });
 
-test("registry constraints reject alternate models, production eligibility, paid ceilings and production scope", () => {
+test("registry constraints reject alternate models, production eligibility and production scope", () => {
   const db = migratedDatabase();
   try {
     assert.throws(() => db.prepare("UPDATE nvidia_provider_registry SET production_eligible=1").run(), /CHECK constraint failed/);
-    assert.throws(() => db.prepare("UPDATE nvidia_provider_registry SET max_cost_microunits=1").run(), /CHECK constraint failed/);
     assert.throws(() => db.prepare("UPDATE nvidia_provider_registry SET allowed_environment='production'").run(), /CHECK constraint failed/);
     assert.throws(() => db.prepare("UPDATE nvidia_provider_registry SET model_id='other/model'").run(), /CHECK constraint failed/);
   } finally {

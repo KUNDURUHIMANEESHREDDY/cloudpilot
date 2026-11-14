@@ -6,7 +6,7 @@ const config = {
   apiKey: "test-nim-key",
   model: "stepfun-ai/step-5-preview",
   baseUrl: "https://integrate.api.nvidia.com",
-  freeTierVerifiedAt: new Date().toISOString(),
+  accessVerifiedAt: new Date().toISOString(),
   timeoutMs: 1000
 };
 const request = {
@@ -56,20 +56,20 @@ test("NVIDIA NIM discovers the configured model and performs authenticated infer
   }
 });
 
-test("NVIDIA NIM refuses positive-cost requests before making network calls", async () => {
+test("NVIDIA NIM accepts requests with positive estimated cost", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => { calls += 1; return json({ data: [{ id: config.model }] }); };
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    if (String(url).endsWith("/v1/models")) return json({ data: [{ id: config.model }] });
+    return json({ choices: [{ message: { content: "paid usage accepted" } }] });
+  };
   try {
     const provider = new NvidiaNimProvider(config, quota());
-    await assert.rejects(
-      () => provider.complete({ ...request, estimatedCostInr: 0.01 }),
-      /estimated cost must be exactly INR 0/
-    );
-    assert.equal(calls, 0);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+    const result = await provider.complete({ ...request, estimatedCostInr: 0.01 });
+    assert.equal(result.output, "paid usage accepted");
+    assert.equal(calls, 2);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("NVIDIA NIM refuses an unlisted model and does not reserve quota", async () => {
@@ -111,10 +111,10 @@ test("NVIDIA NIM rejects every model except Step 5 Preview and every alternate e
 test("NVIDIA NIM requires a recent explicit free-tier verification", () => {
   assert.throws(() => new NvidiaNimProvider({
     ...config,
-    freeTierVerifiedAt: "2020-01-01T00:00:00.000Z"
+    accessVerifiedAt: "2020-01-01T00:00:00.000Z"
   }, quota()), /verified within the last 30 days/);
   assert.throws(() => new NvidiaNimProvider({
     ...config,
-    freeTierVerifiedAt: "not-a-date"
+    accessVerifiedAt: "not-a-date"
   }, quota()), /verified within the last 30 days/);
 });

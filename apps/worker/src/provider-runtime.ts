@@ -7,7 +7,7 @@ const NIM_MODEL = "stepfun-ai/step-5-preview";
 const NIM_PROVIDER_FIELDS = [
   "NVIDIA_NIM_API_KEY",
   "NVIDIA_NIM_MODEL",
-  "NVIDIA_NIM_FREE_TIER_VERIFIED_AT",
+  "NVIDIA_NIM_ACCESS_VERIFIED_AT",
   "NVIDIA_NIM_MONTHLY_REQUEST_CAP",
   "NVIDIA_NIM_MONTHLY_TOKEN_CAP"
 ] as const;
@@ -72,7 +72,7 @@ export function createProviderRuntime(): {
     const provider = new NvidiaNimProvider({
       apiKey: required("NVIDIA_NIM_API_KEY"),
       model: NIM_MODEL,
-      freeTierVerifiedAt: required("NVIDIA_NIM_FREE_TIER_VERIFIED_AT"),
+      accessVerifiedAt: required("NVIDIA_NIM_ACCESS_VERIFIED_AT"),
       ...(process.env.NVIDIA_NIM_BASE_URL?.trim() ? { baseUrl: process.env.NVIDIA_NIM_BASE_URL.trim() } : {})
     }, quota);
     const router = new ProviderRouter([provider], {

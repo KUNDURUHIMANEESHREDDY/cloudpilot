@@ -4,7 +4,7 @@ import { createProviderRuntime, hasAnyNimConfig } from "../dist/apps/worker/src/
 
 function withEnv(values, callback) {
   const keys = new Set([...Object.keys(values), "DATABASE_URL", "NVIDIA_NIM_API_KEY", "NVIDIA_NIM_MODEL",
-    "NVIDIA_NIM_FREE_TIER_VERIFIED_AT", "NVIDIA_NIM_MONTHLY_REQUEST_CAP", "NVIDIA_NIM_MONTHLY_TOKEN_CAP",
+    "NVIDIA_NIM_ACCESS_VERIFIED_AT", "NVIDIA_NIM_MONTHLY_REQUEST_CAP", "NVIDIA_NIM_MONTHLY_TOKEN_CAP",
     "SECONDARY_PROVIDER_API_KEY", "GROQ_API_KEY", "OPENAI_COMPATIBLE_API_KEY"]);
   const previous = new Map([...keys].map((key) => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];
@@ -30,7 +30,7 @@ test("worker provider runtime rejects every model except Step-5 before opening s
   withEnv({
     NVIDIA_NIM_API_KEY: "test-secret",
     NVIDIA_NIM_MODEL: "z-ai/glm-5-3-flash",
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: new Date().toISOString(),
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: new Date().toISOString(),
     NVIDIA_NIM_MONTHLY_REQUEST_CAP: "10",
     NVIDIA_NIM_MONTHLY_TOKEN_CAP: "20000"
   }, () => {

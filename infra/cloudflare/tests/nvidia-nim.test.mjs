@@ -6,7 +6,6 @@ import {
   getNvidiaNimModels,
   getNvidiaNimReadiness,
   isNvidiaNimDeveloperAccessConfirmed,
-  isNvidiaNimZeroCostConfirmed,
   isNvidiaNimConfigured,
   getNvidiaNimLimits,
   NVIDIA_NIM_LIMITS
@@ -15,8 +14,7 @@ import {
 const now = Date.parse("2026-11-10T12:00:00.000Z");
 const validEnv = {
   CLOUDPILOT_ENV: "development",
-  NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
-  NVIDIA_NIM_ZERO_COST_LIMIT_INR: "0",
+  NVIDIA_NIM_ACCESS_VERIFIED_AT: "2026-11-10T11:00:00.000Z",
   NVIDIA_NIM_FALLBACK_MODELS: "",
   NVIDIA_NIM_API_KEY: "test",
   NVIDIA_NIM_MODEL: "stepfun-ai/step-5-preview",
@@ -25,7 +23,7 @@ const validEnv = {
   DB: { prepare() { throw new Error("must not reach D1 in blocked tests"); } }
 };
 
-const request = { input: "hello", maxOutputTokens: 100, estimatedCostInr: 0 };
+const request = { input: "hello", maxOutputTokens: 100, estimatedCostInr: 2.5 };
 
 test("pins every inference to Step 5 Preview and rejects alternate models or fallbacks", () => {
   assert.deepEqual(getNvidiaNimModels(validEnv), ["stepfun-ai/step-5-preview"]);
@@ -41,17 +39,8 @@ test("requires a fresh Developer Program access attestation", () => {
   assert.equal(isNvidiaNimDeveloperAccessConfirmed(validEnv, now), true);
   assert.equal(isNvidiaNimDeveloperAccessConfirmed({
     ...validEnv,
-    NVIDIA_NIM_FREE_TIER_VERIFIED_AT: "2026-09-01T00:00:00.000Z"
+    NVIDIA_NIM_ACCESS_VERIFIED_AT: "2026-09-01T00:00:00.000Z"
   }, now), false);
-});
-
-test("requires independently verified zero-cost account terms and a zero INR ceiling", () => {
-  assert.equal(isNvidiaNimZeroCostConfirmed(validEnv, now), true);
-  assert.equal(isNvidiaNimZeroCostConfirmed({
-    ...validEnv,
-    NVIDIA_NIM_ZERO_COST_LIMIT_INR: "1"
-  }, now), false);
-
 });
 
 test("readiness reports the exact blocking reason and never infers readiness from a secret alone", () => {
@@ -76,7 +65,6 @@ test("reports ready only when entitlement, zero-cost terms, configuration, flags
   assert.equal(readiness.status, "ready");
   assert.equal(readiness.reason, null);
   assert.equal(readiness.developer_access_verified, true);
-  assert.equal(readiness.zero_cost_verified, true);
 });
 
 test("enforces conservative configurable daily request and token caps", () => {
@@ -155,11 +143,9 @@ test("production cannot treat Developer Program preview access as production ent
   assert.equal(readiness.configured, false);
   assert.equal(readiness.runtime_enabled, true);
   assert.equal(readiness.developer_access_verified, true);
-  assert.equal(readiness.zero_cost_verified, false);
   assert.equal(readiness.production_eligible, false);
   assert.equal(readiness.billing_mode, "developer_program_preview_not_production_eligible");
   assert.equal(readiness.reason, "production_entitlement_unverified");
-  assert.equal(isNvidiaNimZeroCostConfirmed(productionEnv, now), false);
   assert.equal(isNvidiaNimConfigured(productionEnv, now), false);
 });
 
@@ -208,7 +194,7 @@ test("D1 provider registry blocks development inference until its explicit verif
             model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
             allowed_environment: "development", enabled: 0, production_eligible: 0,
             entitlement_status: "unverified", max_requests_per_day: 10,
-            max_tokens_per_day: 20000, max_cost_microunits: 0
+            max_tokens_per_day: 20000
           };
           return null;
         }
@@ -252,8 +238,6 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
       tokens_used INTEGER NOT NULL,
       max_requests INTEGER NOT NULL,
       max_tokens INTEGER NOT NULL,
-      cost_microunits INTEGER NOT NULL,
-      max_cost_microunits INTEGER NOT NULL,
       status TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (quota_date, provider)
