@@ -19,6 +19,13 @@ test("production autonomy switches stay ON while provider eligibility remains an
   assert.match(config, /NVIDIA_NIM_MODEL\s*=\s*"stepfun-ai\/step-5-preview"/);
   assert.match(config, /NVIDIA_NIM_FALLBACK_MODELS\s*=\s*""/);
   assert.match(config, /preview remains non-production-eligible/i);
+  assert.match(config, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
+  assert.match(config, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.match(config, /ANTHROPIC_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.match(config, /ANTHROPIC_MAX_MONTHLY_COST_CENTS\\s*=\\s*"500"/);
+  assert.match(config, /ANTHROPIC_MAX_REQUESTS_PER_DAY\\s*=\\s*"25"/);
+  assert.doesNotMatch(config, /ANTHROPIC_API_KEY|ANTHROPIC_BILLING_AND_TERMS_ATTESTED/,
+    "Anthropic API credentials and commercial enrollment attestation must remain out-of-band Worker secrets");
 });
 
 test("production release gate is independent of staging and requires enabled execution flags", () => {
@@ -27,6 +34,9 @@ test("production release gate is independent of staging and requires enabled exe
   assert.match(release, /NVIDIA_NIM_PLANNING_ENABLED/);
   assert.match(release, /CLOUDPILOT_AGENT_EXECUTION_ENABLED/);
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
+  assert.match(release, /CLOUDPILOT_MODEL_PROVIDER\\s*=\\s*"anthropic"/);
+  assert.match(release, /CLOUDPILOT_MODEL_ID\\s*=\\s*"claude-sonnet-5-5"/);
+  assert.match(release, /ANTHROPIC_MAX_MONTHLY_COST_CENTS/);
 });
 
 test("production readiness requires the persistent runtime, planning, chat and execution switches", () => {
