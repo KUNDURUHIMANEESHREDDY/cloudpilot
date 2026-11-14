@@ -63,6 +63,12 @@ jobs:
             'database_name\s*=\s*"cloudpilot"',
             'database_id\s*=\s*"35047d34-b8f4-4a2a-9321-fb5b5e48e409"',
             'CLOUDPILOT_ENV\s*=\s*"production"',
+            'CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"',
+            'CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"',
+            'ANTHROPIC_MODEL_ID\s*=\s*"claude-sonnet-5-5"',
+            'ANTHROPIC_MAX_MONTHLY_COST_CENTS\s*=\s*"500"',
+            'ANTHROPIC_MAX_REQUESTS_PER_DAY\s*=\s*"25"',
+            'ANTHROPIC_MAX_REQUESTS_PER_MONTH\s*=\s*"100"',
             'CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED\s*=\s*"true"',
             'CLOUDPILOT_MODEL_PLANNING_ENABLED\s*=\s*"true"',
             'NVIDIA_NIM_PLANNING_ENABLED\s*=\s*"true"',
@@ -124,7 +130,9 @@ jobs:
           if ($config -notmatch 'name\s*=\s*"cloudpilot-edge"' -or
               $config -notmatch 'database_name\s*=\s*"cloudpilot"' -or
               $config -notmatch 'database_id\s*=\s*"35047d34-b8f4-4a2a-9321-fb5b5e48e409"' -or
-              $config -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"') {
+              $config -notmatch 'CLOUDPILOT_ENV\s*=\s*"production"' -or
+              $config -notmatch 'CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"' -or
+              $config -notmatch 'CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"') {
             throw "Production resource identity check failed."
           }
           if ($config -match 'cloudpilot-staging|e7292f55-c90e-4d34-8b77-c97c3e5ec15a') {
@@ -185,6 +193,15 @@ jobs:
           $ready = Invoke-RestMethod -Uri "$base/ready" -Method Get -TimeoutSec 25
           if ($ready.ok -ne $true -or $ready.ready -ne $true) {
             throw "Production readiness failed after deployment. Invoke the documented rollback procedure."
+          }
+          if ($ready.inference.provider -ne "anthropic" -or $ready.inference.model_id -ne "claude-sonnet-5-5") {
+            throw "Production /ready does not report the source-controlled Anthropic provider/model selection."
+          }
+          if ($ready.inference.runtime_enabled -ne $true -or
+              $ready.inference.planning_enabled -ne $true -or
+              $ready.inference.execution_enabled -ne $true -or
+              $ready.inference.chat_enabled -ne $true) {
+            throw "Persistent production runtime/planning/chat/execution switches are not active."
           }
           if ($ready.inference.provider -ne "anthropic" -or $ready.inference.model_id -ne "claude-sonnet-5-5") {
             throw "Production /ready does not report the source-controlled Anthropic provider/model selection."
