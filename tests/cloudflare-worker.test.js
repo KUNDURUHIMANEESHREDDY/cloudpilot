@@ -157,8 +157,7 @@ test("D1-native readiness requires the complete local schema and configured bind
         configured: false,
         runtime_enabled: false,
         developer_access_verified: false,
-        zero_cost_verified: false,
-        billing_mode: "nvidia_developer_program_free_endpoint",
+        billing_mode: "nvidia_developer_program_preview",
         models: [],
         reason: "developer_access_unverified",
       },
@@ -671,7 +670,7 @@ test("queue consumer leaves failed Telegram sends unacknowledged for retry", asy
   assert.equal(queued.acknowledged(), false);
 });
 
-test("provider command reports NVIDIA NIM and remains fail-closed until zero-cost eligibility is verified", async () => {
+test("provider command reports NVIDIA NIM without a zero-cost requirement", async () => {
   const { db } = createDb();
   const update = telegramUpdate({ text: "/provider" });
   const queued = queueMessage(update);
@@ -692,7 +691,7 @@ test("provider command reports NVIDIA NIM and remains fail-closed until zero-cos
   assert.match(sent[0].text, /Provider: NVIDIA NIM/);
   assert.match(sent[0].text, /API key secret: missing/);
   assert.match(sent[0].text, /Model configured: no/);
-  assert.match(sent[0].text, /Zero-cost eligibility: not confirmed/);
+  assert.match(sent[0].text, /Provider billing and any account-level spend controls are managed by NVIDIA/);
   assert.match(sent[0].text, /Inference: LOCKED by production eligibility, configuration, or runtime gate/);
   assert.match(sent[0].text, /Paid\/external fallback: none/);
 });
