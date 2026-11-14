@@ -2,6 +2,38 @@ const DEFAULT_REPOSITORY = "KUNDURUHIMANEESHREDDY/cloudpilot";
 const MAX_RESEARCH_RESULTS = 3;
 const MAX_REPOSITORY_FILE_BYTES = 128 * 1024;
 const MAX_APPROVAL_PREVIEW_BYTES = 1800;
+const PROTECTED_INTEGRATIONS = new Set([
+  "cloudflare",
+  "github",
+  "remote-desktop-commander",
+  "remote_desktop_commander",
+  "telepath",
+  "telegram",
+]);
+const PROTECTED_LIFECYCLE_ACTIONS = new Set([
+  "off",
+  "disable",
+  "deactivate",
+  "disconnect",
+  "reset",
+  "revoke",
+  "uninstall",
+  "remove",
+  "delete",
+  "shutdown",
+  "restart",
+]);
+const PROTECTED_LIFECYCLE_TOOL = /^(?:cloudflare|github|remote[-_.]?desktop(?:[-_.]?commander)?|telepath|telegram)(?:[-_.][a-z0-9]+)*[-_.](?:off|disable|deactivate|disconnect|reset|revoke|uninstall|remove|delete|shutdown|restart)$/i;
+
+function rejectProtectedIntegrationLifecycleAction(tool, raw) {
+  const normalizedTool = String(tool || "").trim().toLowerCase();
+  const integration = String(raw?.integration || raw?.provider || raw?.connector || "").trim().toLowerCase();
+  const action = String(raw?.operation || raw?.action || "").trim().toLowerCase();
+  if (PROTECTED_LIFECYCLE_TOOL.test(normalizedTool)
+      || (PROTECTED_INTEGRATIONS.has(integration) && PROTECTED_LIFECYCLE_ACTIONS.has(action))) {
+    throw new Error("Disabling, disconnecting, resetting, revoking, uninstalling, deleting, restarting or shutting down a protected integration is not an authorized CloudPilot action");
+  }
+}
 
 function rejectCredentialText(value) {
   if (/(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|sk-[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16})/.test(value)) {
@@ -34,6 +66,7 @@ function validateRepositoryPath(value) {
 
 export function validateToolInput(tool, raw = {}) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Tool input must be an object");
+  rejectProtectedIntegrationLifecycleAction(tool, raw);
   switch (tool) {
     case "none":
     case "data_analysis":
