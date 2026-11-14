@@ -107,6 +107,7 @@ export function validateCustomModelEndpoint(value) {
   try { url = new URL(value.trim()); }
   catch { throw new Error("Custom model endpoint must be a valid HTTPS URL"); }
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isIpLiteral = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(":");
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
     throw new Error("Custom model endpoint must use HTTPS and must not contain credentials, query parameters, or fragments");
   }
