@@ -137,6 +137,7 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
       chat_enabled: isModelChatEnabled(env),
       reason: configured ? null : !provider ? "no_configured_production_external_provider" : provider === NVIDIA_NIM ? "production_entitlement_unverified" : "external_provider_not_configured_or_production_eligible",
       ...details,
+      catalog: getRegisteredModelProviderCatalog(),
     };
   }
 
@@ -156,6 +157,7 @@ export async function getModelProviderStatus(env = {}, runtimeEnabled = false) {
     execution_enabled: isModelExecutionEnabled(env),
     chat_enabled: isModelChatEnabled(env),
     reason: enabled ? null : readiness.reason || registry.reason || "provider_not_ready",
+    catalog: getRegisteredModelProviderCatalog(),
   };
 }
 
