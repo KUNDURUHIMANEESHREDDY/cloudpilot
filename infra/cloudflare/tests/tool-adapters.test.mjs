@@ -22,6 +22,39 @@ test("tool input validation restricts repository paths and deployment targets", 
   assert.throws(() => validateToolInput("cloudflare_staging", { environment: "production" }), /Only the isolated staging/);
 });
 
+test("CloudPilot agents cannot disable, disconnect, reset, revoke, remove or shut down protected integrations", () => {
+  const blockedTools = [
+    "cloudflare_disconnect",
+    "cloudflare_reset",
+    "github_disable",
+    "github_app_revoke",
+    "remote_desktop_commander_shutdown",
+    "remote_desktop_commander_reset",
+    "telepath_disconnect",
+    "telepath_reset",
+    "telegram_uninstall",
+  ];
+  for (const tool of blockedTools) {
+    assert.throws(
+      () => validateToolInput(tool, {}),
+      /protected integration is not an authorized CloudPilot action/,
+      tool,
+    );
+  }
+  assert.throws(
+    () => validateToolInput("integration_manage", { integration: "cloudflare", action: "reset" }),
+    /protected integration is not an authorized CloudPilot action/,
+  );
+  assert.throws(
+    () => validateToolInput("integration_manage", { connector: "github", operation: "disconnect" }),
+    /protected integration is not an authorized CloudPilot action/,
+  );
+  assert.throws(
+    () => validateToolInput("cloudflare_staging", { environment: "staging", operation: "reset" }),
+    /Staging operation must be deploy or verify/,
+  );
+});
+
 test("approval action hashes are deterministic and bind tool plus exact input", async () => {
   const step = { id: "step-1", agent: "builder", description: "Write a source file", acceptance_criteria: "The source file is committed", risk: "high", tool: "repository_write", tool_input: { path: "packages/a.ts", content: "export const a=1;", message: "Add a", expected_sha: null } };
   const action = buildToolAction(step);
