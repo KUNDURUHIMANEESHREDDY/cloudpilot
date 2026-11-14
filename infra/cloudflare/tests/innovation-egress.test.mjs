@@ -47,6 +47,18 @@ test("evidence egress: only global unicast IPs are eligible", () => {
   assert.equal(isPublicEvidenceIp("2606:4700:4700::1111"), true);
 });
 
+test("DNS resolver: rejects malformed hostnames before resolver access", async () => {
+  let calls = 0;
+  const resolver = {
+    async resolve4() { calls++; return ["93.184.216.34"]; },
+    async resolve6() { calls++; throw Object.assign(new Error("no AAAA"), { code: "ENODATA" }); }
+  };
+  for (const hostname of ["bad..example", "-invalid.example", "invalid-.example", "host_name.example", "trailing.example."]) {
+    await assert.rejects(() => resolvePublicAddress(hostname, resolver), /valid DNS hostname/);
+  }
+  assert.equal(calls, 0);
+});
+
 test("DNS pinning: rejects the entire answer set if any A/AAAA answer is non-public", async () => {
   await assert.rejects(
     () => resolvePublicAddress("mixed.example", resolverFor("mixed.example", ["93.184.216.34"], ["fd00::1"])),
