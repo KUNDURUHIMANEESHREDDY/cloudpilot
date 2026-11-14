@@ -23,7 +23,7 @@ Current configuration and bindings:
 
 - `wrangler.toml` contains the provisioned D1 database ID and the `cloudpilot-events` producer/consumer configuration.
 - The Worker has `TELEGRAM_WEBHOOK_SECRET` and `TELEGRAM_BOT_TOKEN` secret bindings plus the owner-identity binding. Only secret names were inspected; values were not read.
-- `wrangler.toml` declares the non-secret `NVIDIA_NIM_MODEL` and `NVIDIA_NIM_TIMEOUT_MS` variables so `wrangler deploy` reconciles them. They previously existed only as dashboard variables, which a config-driven deploy would have silently dropped. `NVIDIA_NIM_API_KEY` stays a Worker secret and is never committed. `NVIDIA_NIM_ACCESS_VERIFIED_AT` is intentionally left unset, which keeps the NIM provider fail-closed until the applicable API terms are verified by hand.
+- `wrangler.toml` selects `anthropic` / `claude-sonnet-5-5` and defines bounded daily/monthly limits. `ANTHROPIC_API_KEY` and `ANTHROPIC_BILLING_AND_TERMS_ATTESTED` must be added as protected Worker secrets after the owner completes Anthropic Console terms and billing setup. The attestation secret value is `ANTHROPIC_COMMERCIAL_PRODUCTION_CONFIRMED_V1`; do not commit it or copy it into this README. NVIDIA's API key and development verification timestamp remain development-only.
 - Migrations `0001`–`0004` define event, reply-outbox, heartbeat, task, task-event, task-run, and task-run-event tables. Migration `0008_orchestrator_memory_recovery.sql` adds owner-scoped memory, immutable task-memory snapshots, an orchestration job ledger with leases/retries/dead letters, and orchestration events. The expanded readiness contract requires all eleven tables.
 - Do not add a billing method or accept a paid upgrade. Verify the account's free-plan eligibility and quotas before any further deployment or workload expansion.
 
@@ -43,7 +43,7 @@ Copy-Item infra/cloudflare/.dev.vars.example infra/cloudflare/.dev.vars
 npx wrangler dev --local --config infra/cloudflare/wrangler.local.toml
 ```
 
-Do not run `wrangler deploy` with the local config. It references only local D1 and queue resources. The production config continues to keep inference and agent execution disabled.
+Do not run `wrangler deploy` with the local config. It references only local D1 and queue resources. The production runtime/model switches remain ON. Anthropic inference remains fail-closed until its protected API key and owner enrollment attestation are present.
 
 To run the production-configured Worker locally (without inference), use:
 
@@ -68,7 +68,7 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 ## Inference provider selection
 
 - Cloudflare is used for infrastructure only: Workers, D1, Queues, and related platform services. CloudPilot must not use Cloudflare Workers AI or any other Cloudflare-hosted model.
-- The model-provider boundary routes private development inference through NVIDIA NIM. NVIDIA Developer Program preview access is not production entitlement; production inference remains disabled until a separately licensed, production-eligible external provider is configured and reviewed.
+- The model-provider boundary uses NVIDIA NIM only for private development and selects Anthropic Claude Sonnet 5.5 for production. Production inference remains fail-closed until the owner provisions the Anthropic API key and the separate terms/billing attestation secrets.
 - Additional external providers can be registered behind `src/model-provider.mjs`. Each adapter must own endpoint validation, authentication, billing and usage accounting. Provider credentials, model selection, pricing, usage limits and production eligibility must be independently verified. Do not silently fall back to another provider or incur paid usage without explicit configuration and authorization.
 - The legacy Cloudflare model registry migration is retired by `0022_remove_cloudflare_model_provider.sql`; it does not change the Cloudflare Workers, D1 or Queues infrastructure.
 
