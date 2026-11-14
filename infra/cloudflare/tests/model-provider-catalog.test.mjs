@@ -42,7 +42,7 @@ test("custom OpenAI-compatible endpoints require a safe HTTPS origin", () => {
     "https://api.workers.dev/v1",
     "https://gateway.ai.cloudflare.com/v1",
   ]) {
-    assert.throws(() => validateCustomModelEndpoint(endpoint), endpoint);
+    assert.throws(() => validateCustomModelEndpoint(endpoint));
   }
 });
 
