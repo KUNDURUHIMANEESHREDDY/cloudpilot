@@ -259,7 +259,7 @@ export async function makeReply(update,env){
  const m=telegramMessage(update);if(!m||typeof m.text!=="string")return null;
  if(!m.from||String(m.from.id)!==String(env.TELEGRAM_OWNER_ID)||m.chat?.type!=="private")return null;
  const text=m.text.trim(), command=(text.split(/\s+/,1)[0]||"").split("@")[0].toLowerCase();
- if(command==="/start"||command==="/help")return "CloudPilot control\n\n/repo <github-url> — generate a read-only report for a public GitHub repository\n/status — service and event-ingestion readiness\n/models on|off|status — turn the configured model service on/off (owner only)\n/nvidia on|off|status — legacy alias for /models\n/provider — inference provider configuration\n/innovate — evaluate or propose next 48-hour project candidate (>= 90/100 threshold)\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. NVIDIA service defaults OFF. Private development access uses NVIDIA Developer Program free endpoints; INR 0 dispatch policy, NIM-only fallback, and owner approval remain enforced."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
+ if(command==="/start"||command==="/help")return "CloudPilot control\n\n/repo <github-url> — generate a read-only report for a public GitHub repository\n/status — service and event-ingestion readiness\n/models on|off|status — turn the configured model service on/off (owner only)\n/nvidia on|off|status — legacy alias for /models\n/provider — inference provider configuration\n/innovate — evaluate or propose next 48-hour project candidate (>= 90/100 threshold)\n/task <description> — submit a task for owner approval\n/remember <key> <value> — save durable agent memory\n/memory — list memory and quota usage\n/memory-status — inspect quota and compaction state\n/forget <key> — delete saved memory\n/orchestrator — inspect job and recovery state\n/tasks — list recent tasks\n/task-status <task-id> — inspect a task\n/approvals — list pending task approvals\n/approve <approval-id> <reason> — approve task execution\n/reject <approval-id> <reason> — reject task execution\n/step-approvals — list pending per-step approvals\n/step-approval <approval-id> — inspect the exact approved action\n/approve-step <approval-id> <hash-prefix> <reason> — approve one exact step action\n/reject-step <approval-id> <hash-prefix> <reason> — reject one exact step action\n/help — show commands\n\nNVIDIA NIM is the intended inference provider. NVIDIA service defaults OFF. Private development access uses NVIDIA Developer Program preview endpoints under the applicable account terms; NIM-only routing and owner approval remain enforced."+(isD1NativePlanner(env)?"\n\nPlanner: Cloudflare D1-native; task plans and approvals are stored locally. Approval does not start execution.":"\n\nPlanner: legacy authenticated bridge.");
  const normalizedText=text.toLowerCase().replace(/[.!?]+$/,"").replace(/\s+/g," ");
  let nvidiaAction=null;
  if(command==="/models"||command==="/model"||command==="/nvidia"){
@@ -275,7 +275,7 @@ export async function makeReply(update,env){
  }
  if(nvidiaAction==="on"){
   if(String(env.CLOUDPILOT_ENV||"").trim().toLowerCase()==="production")return "NVIDIA NIM remains OFF. The configured Developer Program preview endpoint is for development/testing, not production. Production inference requires a separately licensed NVIDIA AI Enterprise deployment, an approved production endpoint, and independently enforced account-level spend controls. No inference request was sent.";
-  if(!isNvidiaNimConfigured(env))return "NVIDIA NIM remains OFF. Developer Program access, free-model allowlist, INR 0 policy, API secret, endpoint, or timeout configuration is missing or expired. No inference request was sent.";
+  if(!isNvidiaNimConfigured(env))return "NVIDIA NIM remains OFF. Developer Program access verification, approved-model allowlist, API secret, endpoint, or timeout configuration is missing or expired. No inference request was sent.";
   if(env.NVIDIA_NIM_EXECUTION_ENABLED!=="true"&&env.NVIDIA_NIM_PLANNING_ENABLED!=="true")return "NVIDIA NIM remains OFF because both planning and execution feature flags are disabled.";
   await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,true);
   return "NVIDIA NIM service is ON for private development. Endpoint: https://integrate.api.nvidia.com. One retry on HTTP 429; model failover only after explicit 404/410 or repeated 429 rejection. Ambiguous failures are never replayed. Paid/external providers remain disabled; task approval gates remain enforced. No test inference was sent.";
@@ -568,7 +568,6 @@ export async function makeReply(update,env){
     const settled=Number(after.requests_used||0)===Number(before.requests_used||0)+1
       &&Number(after.requests_reserved||0)===Number(before.requests_reserved||0)
       &&Number(after.tokens_used||0)>Number(before.tokens_used||0)
-      &&Number(after.cost_microunits||0)===0;
     return "NVIDIA NIM LIVE CHECK "+liveCheck[1]+"\nResult: "+completion.output.trim()
       +"\nProvider: "+completion.provider+"\nReturned model: "+completion.model
       +"\nLatency: "+completion.latencyMs+" ms"
@@ -576,7 +575,7 @@ export async function makeReply(update,env){
       +"\nD1 quota settlement: "+(settled?"CONFIRMED":"NOT CONFIRMED")
       +"\nRequests reserved/used: "+Number(after.requests_reserved||0)+"/"+Number(after.requests_used||0)
       +"\nTokens reserved/used: "+Number(after.tokens_reserved||0)+"/"+Number(after.tokens_used||0)
-      +"\nRecorded cost: INR "+(Number(after.cost_microunits||0)/1000000);
+
    }catch(error){
     return "NVIDIA NIM live check failed. No provider fallback or replay was attempted. "+String(error instanceof Error?error.message:"provider error").slice(0,180);
    }

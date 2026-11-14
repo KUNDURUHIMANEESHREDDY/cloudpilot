@@ -108,7 +108,7 @@ test("NVIDIA NIM rejects every model except Step 5 Preview and every alternate e
   assert.throws(() => new NvidiaNimProvider({ ...config, baseUrl: "https://api.groq.com" }, quota()), /endpoint is pinned/);
 });
 
-test("NVIDIA NIM requires a recent explicit free-tier verification", () => {
+test("NVIDIA NIM requires recent account-access verification", () => {
   assert.throws(() => new NvidiaNimProvider({
     ...config,
     accessVerifiedAt: "2020-01-01T00:00:00.000Z"

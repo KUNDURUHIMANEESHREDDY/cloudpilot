@@ -70,7 +70,7 @@ Any failed gate stops the workflow. No production deployment is run by push, PR 
 
 ## Safety invariants
 
-- Cloudflare Free / ₹0 spend ceiling remains mandatory; no paid service is provisioned by these workflows.
+- Cloudflare infrastructure remains subject to the account's plan and billing settings; inference API usage may incur provider charges.
 - Production NVIDIA planning is configured with an owner-provided free-tier verification timestamp and a secret API key. Production execution flags (`CLOUDPILOT_AGENT_EXECUTION_ENABLED=true` and `NVIDIA_NIM_EXECUTION_ENABLED=true`) are activated for production release, but live tool execution and inference remain gated at runtime by owner approval, immutable per-step action hashes, persistent evaluator evidence (`0015`), and the D1 `nvidia_runtime_control` switch. Staging execution flags remain `false`. No paid fallback is configured.
 
 - Production Worker, D1 database and queues are not touched by CI or staging deployment.
