@@ -8,6 +8,7 @@ import {
   normalizeModelProviderId,
   validateCustomModelEndpoint,
 } from "../src/model-provider-catalog.mjs";
+import { getRegisteredModelProviderCatalog } from "../src/model-provider.mjs";
 
 test("catalog registers the requested external provider families", () => {
   assert.deepEqual(
@@ -43,4 +44,15 @@ test("custom OpenAI-compatible endpoints require a safe HTTPS origin", () => {
   ]) {
     assert.throws(() => validateCustomModelEndpoint(endpoint), endpoint);
   }
+});
+
+test("catalog distinguishes registered adapters from catalog-only providers", () => {
+  const status = getRegisteredModelProviderCatalog();
+  const byId = new Map(status.map((provider) => [provider.id, provider]));
+  assert.equal(byId.get("anthropic").adapter_status, "registered");
+  assert.equal(byId.get("nvidia-nim").adapter_status, "registered");
+  for (const id of ["openai", "google-gemini", "openrouter", "custom-openai-compatible"]) {
+    assert.equal(byId.get(id).adapter_status, "catalog_only");
+  }
+  assert.equal(status.every((provider) => provider.production_eligible_by_default === false), true);
 });
