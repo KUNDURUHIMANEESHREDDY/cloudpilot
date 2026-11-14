@@ -118,6 +118,7 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0019_nvidia_provider_registry.sql",
     "0020_remove_zero_cost_constraints.sql",
     "0021_cloudflare_workers_ai_provider.sql",
+    "0022_remove_cloudflare_model_provider.sql",
   ]);
   const runtimeControl = readFileSync(resolve(migrationsDir, "0014_nvidia_runtime_control.sql"), "utf8");
   assert.match(runtimeControl, /CREATE TABLE IF NOT EXISTS nvidia_runtime_control/);

@@ -55,7 +55,7 @@ test("D1-native readiness separates healthy API intake from a locked autonomous 
 
 test("production Developer Program preview cannot be reported as autonomous even with every feature flag enabled",async()=>{
  const {db}=nativeDb();
- const productionEnv={...env(db),CLOUDPILOT_ENV:"production",CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED:"true",NVIDIA_NIM_PLANNING_ENABLED:"true",CLOUDPILOT_AGENT_EXECUTION_ENABLED:"true",NVIDIA_NIM_EXECUTION_ENABLED:"true",NVIDIA_NIM_ACCESS_VERIFIED_AT:new Date().toISOString(),NVIDIA_NIM_API_KEY:"test-key",NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview"};
+ const productionEnv={...env(db),CLOUDPILOT_ENV:"production",CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED:"true",CLOUDPILOT_MODEL_PLANNING_ENABLED:"true",CLOUDPILOT_AGENT_EXECUTION_ENABLED:"true",CLOUDPILOT_MODEL_EXECUTION_ENABLED:"true",NVIDIA_NIM_ACCESS_VERIFIED_AT:new Date().toISOString(),NVIDIA_NIM_API_KEY:"test-key",NVIDIA_NIM_MODEL:"stepfun-ai/step-5-preview"};
  const response=await worker.fetch(new Request("https://edge.test/ready"),productionEnv);
  assert.equal(response.status,200);
  const body=await response.json();

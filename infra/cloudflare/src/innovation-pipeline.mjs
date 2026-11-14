@@ -1,4 +1,4 @@
-import { completeNvidiaNim, isNvidiaNimConfigured, isNvidiaNimDeveloperAccessConfirmed } from "./nvidia-nim.mjs";
+import { completeModel, isModelProviderConfigured, isModelPlanningEnabled } from "./model-provider.mjs";
 
 export const CANDIDATE_CYCLE_HOURS = 48;
 export const MINIMUM_EVIDENCE_SCORE = 90;
@@ -361,17 +361,18 @@ const INNOVATION_SYSTEM_PROMPT = [
 export async function evaluateInnovationCandidate(env, promptOverride = null, fetchFn = fetch) {
   const prompt = promptOverride || "Generate the next 48-hour innovation project candidate for CloudPilot autonomous operations.";
   
-  const canUseModel = isNvidiaNimConfigured(env)
-    && isNvidiaNimDeveloperAccessConfirmed(env)
+  const canUseModel = isModelProviderConfigured(env)
+    && isModelPlanningEnabled(env)
     && env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED === "true";
 
   if (canUseModel) {
     try {
       let outputText;
+      let completion = null;
       if (typeof env.__mockNimOutput === "string") {
         outputText = env.__mockNimOutput;
       } else {
-        const completion = await completeNvidiaNim(env, {
+        completion = await completeModel(env, {
           input: prompt,
           systemPrompt: INNOVATION_SYSTEM_PROMPT,
           maxOutputTokens: 1024,
@@ -383,7 +384,7 @@ export async function evaluateInnovationCandidate(env, promptOverride = null, fe
         const audit = await verifyCandidateEvidence(parsed, fetchFn);
         return {
           ...parsed,
-          generated_by: "nvidia-step-5-preview",
+          generated_by: completion?.provider || completion?.model || env.CLOUDPILOT_MODEL_PROVIDER || env.NVIDIA_NIM_MODEL || "configured-model-provider",
           cost_estimate_inr: parsed.cost_estimate_inr,
           quality_score: audit.adjustedScore,
           evidence_audit: {

@@ -15,7 +15,7 @@ No bot token, GitHub credentials, source records, or secret values belong in thi
 
 ## Provisioned Cloudflare resources
 
-The Cloudflare API confirmed these resources on 2026-11-09: Worker `cloudpilot-edge` (100% traffic on the current deployment; workers.dev enabled), D1 database `cloudpilot`, queue `cloudpilot-events`, dead-letter queue `cloudpilot-events-dlq`, and a `*/15 * * * *` Cron Trigger. The primary queue has one Worker producer and one consumer. The Worker has D1/queue bindings, an owner-identity binding, Telegram token/webhook secret bindings, and a Workers AI binding named `AI`. Secret values were not read.
+The Cloudflare API confirmed these infrastructure resources on 2026-11-09: Worker `cloudpilot-edge`, D1 database `cloudpilot`, queue `cloudpilot-events`, dead-letter queue `cloudpilot-events-dlq`, and a `*/15 * * * *` Cron Trigger. The Worker has D1/queue bindings and Telegram configuration. A legacy AI binding may exist in the deployed Worker configuration, but CloudPilot source must not invoke Cloudflare-hosted models. Secret values were not read.
 
 The account's billing/plan state has not been verified. Resource existence does not prove the ₹0/no-card requirement; do not claim that constraint is certified.
 
@@ -62,17 +62,15 @@ Never put secret values in command-line arguments, shell history, CI logs, or co
 - This Worker does not replace PostgreSQL, Docker, the long-running Node worker, or the code-execution sandbox.
 - D1 is not PostgreSQL. A full migration requires a separately reviewed schema/data adapter and verified export of all seven AppDeploy tables.
 - AppDeploy remains authoritative and online. Do not switch Telegram webhook ownership or cut over until data parity, auth, retries, restore, and rollback checks pass.
-- The task inbox, durable task-run ledger, and Workers AI binding are deployed. Telegram `/task`, `/tasks`, and `/task-status` were externally smoke-tested successfully. The new `/provider` command is ready for a Telegram smoke test. The updated Node test suite has not been executed in this environment. Task runs remain `awaiting_provider`; AI inference is intentionally disabled and no execution consumer is enabled. Before enabling inference, confirm the account is on Workers Free and implement daily usage caps, approval checks, bounded orchestration, and dead-letter replay.
+- The task inbox, durable task-run ledger, and Telegram task commands are deployed. Telegram `/task`, `/tasks`, and `/task-status` were externally smoke-tested successfully. Model inference and agent execution remain subject to the provider eligibility gates. Cloudflare is infrastructure-only; do not call Cloudflare-hosted models.
 
 
-## Inference provider selection (2026-11-09)
+## Inference provider selection
 
-- Selected primary provider: Cloudflare Workers AI; model: `@cf/zai-org/glm-4.7-flash`.
-- `infra/cloudflare/wrangler.toml` declares the `AI` binding. The Worker exposes `/provider` to report binding availability and the fail-closed state.
-- AI execution is deliberately disabled. The Cloudflare connection cannot read the account subscription/plan endpoint (Billing Read permission is unavailable), so Workers Free eligibility cannot be verified from this connection. No inference request has been sent. Do not enable inference or claim API usage until the account is confirmed on Workers Free in the dashboard.
-- On Workers Free, Cloudflare documents 10,000 Neurons/day and says requests fail when the free allocation is exceeded. On Workers Paid, usage beyond that allocation is billable. Never use AI Gateway unified billing, third-party models, a paid plan, or paid fallback for CloudPilot.
-- GLM-4.7-Flash is listed as Free-plan eligible and supports function calling, but the free allocation is capped and can be exhausted by other account workloads.
-
+- Cloudflare is used for infrastructure only: Workers, D1, Queues, and related platform services. CloudPilot must not use Cloudflare Workers AI or any other Cloudflare-hosted model.
+- The model-provider boundary routes private development inference through NVIDIA NIM. NVIDIA Developer Program preview access is not production entitlement; production inference remains disabled until a separately licensed, production-eligible external provider is configured and reviewed.
+- Additional external providers can be registered behind `src/model-provider.mjs`. Each adapter must own endpoint validation, authentication, billing and usage accounting. Provider credentials, model selection, pricing, usage limits and production eligibility must be independently verified. Do not silently fall back to another provider or incur paid usage without explicit configuration and authorization.
+- The legacy Cloudflare model registry migration is retired by `0022_remove_cloudflare_model_provider.sql`; it does not change the Cloudflare Workers, D1 or Queues infrastructure.
 
 ## Telegram task-planner bridge — prepared, not deployed
 
