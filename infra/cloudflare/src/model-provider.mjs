@@ -33,6 +33,21 @@ export function registerModelProviderAdapter(providerId, adapter) {
   return id;
 }
 
+export function getRegisteredModelProviderCatalog() {
+  return MODEL_PROVIDER_CATALOG.map((provider) => ({
+    id: provider.id,
+    name: provider.name,
+    protocol: provider.protocol,
+    endpoint: provider.endpoint,
+    endpoint_mode: provider.endpointMode,
+    credential_binding: provider.credentialBinding,
+    adapter_registered: provider.id === NVIDIA_NIM || externalAdapters.has(provider.id),
+    adapter_status: provider.id === NVIDIA_NIM || externalAdapters.has(provider.id) ? "registered" : "catalog_only",
+    production_eligible_by_default: false,
+    production_restriction: provider.productionRestriction || null,
+  }));
+}
+
 function selectedProductionAdapter(env = {}) {
   const id = String(env.CLOUDPILOT_MODEL_PROVIDER || "").trim().toLowerCase();
   return id ? externalAdapters.get(id) || null : null;
