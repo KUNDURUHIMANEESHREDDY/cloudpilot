@@ -138,9 +138,6 @@ jobs:
           if ($ready.inference.provider -ne "anthropic" -or $ready.inference.model_id -ne "claude-sonnet-5-5") {
             throw "Production provider selection differs from the source-controlled Anthropic configuration."
           }
-          if ($ready.inference.provider -ne "anthropic" -or $ready.inference.model_id -ne "claude-sonnet-5-5") {
-            throw "Production provider selection differs from the source-controlled Anthropic configuration."
-          }
           if ($ready.inference.runtime_enabled -ne $true -or
               $ready.inference.planning_enabled -ne $true -or
               $ready.inference.execution_enabled -ne $true -or
