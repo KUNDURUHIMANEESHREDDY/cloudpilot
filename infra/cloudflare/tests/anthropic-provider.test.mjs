@@ -156,7 +156,7 @@ test("monthly cost budget rejects a request before reaching Anthropic and releas
         now: NOW,
         fetch: async () => { calls++; return successfulResponse(); },
       }),
-      /monthly spend\/request budget exhausted/
+      /single-request reservation exceeds the configured monthly spend budget/
     );
     assert.equal(calls, 0);
     const daily = await db.prepare("SELECT * FROM inference_quota_daily").first();
@@ -214,7 +214,7 @@ test("the selected Anthropic adapter refuses an unverified API key before any ne
       }, { input: "Do not send.", maxOutputTokens: 16 }, {
         fetch: async () => { calls++; throw new Error("must not run"); },
       }),
-      /terms and billing attestation are required/
+      /Commercial Terms and billing attestation are required/
     );
     assert.equal(calls, 0);
   } finally { db.close(); }
