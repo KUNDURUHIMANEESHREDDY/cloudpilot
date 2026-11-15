@@ -67,25 +67,18 @@ test("reports ready when account access, configuration, flags and runtime are ve
   assert.equal(readiness.developer_access_verified, true);
 });
 
-test("enforces conservative configurable daily request and token caps", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 20000);
-  assert.deepEqual(getNvidiaNimLimits({
-    NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "4",
-    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "8000"
-  }), {
-    maxRequestsPerDay: 4,
-    maxTokensPerDay: 8000,
+test("keeps per-request and timeout safeguards but ignores legacy daily quota settings", () => {
+  const expected = {
     maxInputBytes: 8000,
     maxOutputTokens: 4096,
     defaultTimeoutMs: 15000,
     maxTimeoutMs: 120000
-  });
-  assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "0" }), /must be between 1 and 1000/);
-  assert.throws(() => getNvidiaNimLimits({ NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1000001" }), /must be between 1 and 1000000/);
-  assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 4096);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
+  };
+  assert.deepEqual(NVIDIA_NIM_LIMITS, expected);
+  assert.deepEqual(getNvidiaNimLimits({
+    NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "1",
+    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1"
+  }), expected);
 });
 
 test("accepts a two-minute streaming deadline and rejects values above the queue-safe maximum", () => {
@@ -213,7 +206,7 @@ test("D1 provider registry blocks development inference until its explicit verif
   }
 });
 
-test("daily quota cap is enforced atomically before a second NVIDIA request", async () => {
+test("legacy daily quota settings do not block repeated NVIDIA requests; usage is accounted", async () => {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec(`
     CREATE TABLE nvidia_runtime_control (owner_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
@@ -242,13 +235,19 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
       updated_at TEXT NOT NULL,
       PRIMARY KEY (quota_date, provider)
     );
+    CREATE TABLE inference_usage_events (
+      event_id TEXT PRIMARY KEY, usage_date TEXT NOT NULL, usage_month TEXT NOT NULL,
+      provider TEXT NOT NULL, request_count INTEGER NOT NULL, token_count INTEGER NOT NULL,
+      cost_micros INTEGER NOT NULL, recorded_at TEXT NOT NULL
+    );
   `);
   const DB = {
     prepare(sql) {
       let params = [];
       return {
         bind(...values) { params = values; return this; },
-        async first() { return sqlite.prepare(sql).get(...params) ?? null; }
+        async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+        async run() { return sqlite.prepare(sql).run(...params); }
       };
     }
   };
@@ -269,19 +268,18 @@ test("daily quota cap is enforced atomically before a second NVIDIA request", as
     ...validEnv,
     DB,
     NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "1",
-    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1000"
+    NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1"
   };
   try {
     const first = await completeNvidiaNim(env, request);
     assert.equal(first.output, "ok");
     assert.equal(fetchCalls, 1);
-    await assert.rejects(completeNvidiaNim(env, request), /quota is paused or unavailable/);
-    assert.equal(fetchCalls, 1, "quota exhaustion must block before contacting NVIDIA");
-    const row = sqlite.prepare("SELECT requests_used, tokens_used, max_requests, max_tokens FROM inference_quota_daily").get();
-    assert.equal(row.requests_used, 1);
-    assert.equal(row.tokens_used, 3);
-    assert.equal(row.max_requests, 1);
-    assert.equal(row.max_tokens, 1000);
+    const second = await completeNvidiaNim(env, request);
+    assert.equal(second.output, "ok");
+    assert.equal(fetchCalls, 2, "legacy daily app-side caps must not block another provider request");
+    const row = sqlite.prepare("SELECT SUM(request_count) AS requests, SUM(token_count) AS tokens FROM inference_usage_events").get();
+    assert.equal(row.requests, 2);
+    assert.equal(row.tokens, 6);
   } finally {
     globalThis.fetch = originalFetch;
     sqlite.close();
