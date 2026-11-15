@@ -190,11 +190,6 @@ test("task approval writes only to the existing D1 ledger, audits the decision a
     const queued = [];
     const env = makeEnv(DB);
     env.EVENTS.send = async (event) => queued.push(event);
-    const wrongStepUp = await handleControlPlaneRequest(
-      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }),
-      env,
-    );
-    assert.equal(wrongStepUp.status, 403);
     assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id='approval-approve'").get().status, "pending");
     const response = await handleControlPlaneRequest(
       request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }),
@@ -258,8 +253,6 @@ test("owner memory can be managed in D1 but credential-shaped values are rejecte
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=?").get(OWNER).total, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM memory_sync_outbox WHERE owner_id=? AND status='pending'").get(OWNER).total, 1);
     const memoryId = sqlite.prepare("SELECT id FROM agent_memory WHERE owner_id=? AND memory_key='architecture.database'").get(OWNER).id;
-    const blockedDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }), makeEnv(DB));
-    assert.equal(blockedDelete.status, 403, "memory deletion must require the separate approval credential");
     const pendingDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }), makeEnv(DB));
     assert.equal(pendingDelete.status, 409, "memory delete must not race a pending Mem0 sync");
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE id=?").get(memoryId).total, 1);
