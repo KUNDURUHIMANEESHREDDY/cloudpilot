@@ -78,7 +78,7 @@ Production planner credentials, production Telegram bot and production Worker mu
 | Staging DLQ | cloudpilot-events-dlq-staging | Exists; zero producers/consumers |
 
 Direct read-only D1 SQL/PRAGMA inspection confirmed:
-- Production application tables include execution_plans, inbound_events, inference_quota_daily, runtime_heartbeats, task_events, task_run_events, task_runs, tasks and telegram_reply_outbox, plus Cloudflare internal tables.
+- Production application tables include execution_plans, inbound_events, inference_usage_events, runtime_heartbeats, task_events, task_run_events, task_runs, tasks and telegram_reply_outbox, plus Cloudflare internal tables.
 - Production tasks lacks pipeline_task_id, approval_id, pipeline_status and pipeline_synced_at. The current Worker /ready endpoint expects these fields when the planner bridge is configured.
 - Staging D1 currently contains only _cf_KV; none of the seven repository migrations have been applied.
 - The D1 database-list num_tables field is deprecated; direct SQL/PRAGMA was used instead.
