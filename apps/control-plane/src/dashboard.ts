@@ -528,7 +528,7 @@ export const DASHBOARD_HTML = `<!doctype html>
     html += '<p class="small muted">Adding or replacing a key does not select a provider, enable inference, or bypass account entitlement and spend controls.</p></div>';
     html += '<div class="panel"><h2>Credential security</h2>';
     html += '<p class="small">API key values are sent directly to the control-plane server and written as Cloudflare Worker Secrets. They are never stored in D1/Postgres, returned by APIs, or saved in browser storage.</p>';
-    html += '<p class="small muted">This tab displays credential status; key updates use the authenticated write API route shown on each provider. Every change requires the separate approval credential. The Cloudflare API token stays server-side and is never sent to the browser.</p>';
+    html += '<p class="small muted">Enter a provider key below to send it directly to the control-plane API. Keys are never retained in this page after the request. Every write also requires your separate approval credential. The Cloudflare API token stays server-side and is never sent to the browser.</p>';
     if (!credentialData.management_ready) {
       html += '<p class="small muted">Secret writes are not configured. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_WORKER_SECRETS_API_TOKEN on the control-plane server. The token needs Workers Scripts Write permission for this Cloudflare account.</p>';
     } else {
@@ -548,8 +548,11 @@ export const DASHBOARD_HTML = `<!doctype html>
         var credentialLabel = !credentialData.management_ready ? "status unavailable" : credential && credential.configured ? "present · protected" : "not configured";
         html += '<div class="small">API key: ' + tag(credentialLabel, credential && credential.configured ? "ok" : "warn") + '</div>';
         if (credentialData.management_ready) {
-          html += '<div class="small muted">Credential write API: PUT /v1/providers/' + esc(provider.id) +
-            '/credential · requires the separate approval credential.</div>';
+          html += '<div class="field" style="margin-top:10px"><label for="provider-key-' + esc(provider.id) + '">Set or replace API key</label>' +
+            '<input id="provider-key-' + esc(provider.id) + '" data-provider-key="' + esc(provider.id) + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste provider API key"></div>' +
+            '<div class="field"><label for="provider-approval-' + esc(provider.id) + '">Separate approval credential</label>' +
+            '<input id="provider-approval-' + esc(provider.id) + '" data-provider-approval="' + esc(provider.id) + '" type="password" autocomplete="off" spellcheck="false" placeholder="Required for this write"></div>' +
+            '<div class="row"><button class="primary" type="button" data-provider-save="' + esc(provider.id) + '">Save key to Worker Secret</button><span class="small muted" id="provider-result-' + esc(provider.id) + '"></span></div>';
         }
       }
       if (provider.production_restriction) html += '<div class="small muted">Restriction: ' + esc(provider.production_restriction) + '</div>';
@@ -607,6 +610,33 @@ export const DASHBOARD_HTML = `<!doctype html>
     render();
   });
   app.addEventListener("click", function (event) {
+    var providerSave = event.target.closest("button[data-provider-save]");
+    if (providerSave) {
+      var providerId = providerSave.getAttribute("data-provider-save");
+      var keyField = document.querySelector('[data-provider-key="' + providerId + '"]');
+      var approvalField = document.querySelector('[data-provider-approval="' + providerId + '"]');
+      var resultField = document.getElementById("provider-result-" + providerId);
+      var apiKey = keyField ? keyField.value : "";
+      var approvalCredential = approvalField ? approvalField.value.trim() : "";
+      if (!apiKey || apiKey.trim().length < 16) { if (resultField) resultField.textContent = "Enter a valid key (at least 16 characters)."; return; }
+      if (!approvalCredential) { if (resultField) resultField.textContent = "Separate approval credential required."; return; }
+      if (!window.confirm("Write this " + providerId + " key to the CloudPilot Worker Secret? This will not select the provider or start inference.")) return;
+      providerSave.disabled = true;
+      if (resultField) resultField.textContent = "Saving…";
+      api("/v1/providers/" + encodeURIComponent(providerId) + "/credential", {
+        method: "PUT",
+        headers: { "x-cloudpilot-approval-token": approvalCredential },
+        body: JSON.stringify({ apiKey: apiKey })
+      }).then(function () {
+        if (keyField) keyField.value = "";
+        if (resultField) resultField.textContent = "Saved. Refreshing protected status…";
+        render();
+      }).catch(function (error) {
+        if (resultField) resultField.textContent = "Save failed: " + (error && error.message ? error.message : "unknown error");
+        providerSave.disabled = false;
+      });
+      return;
+    }
     var decide = event.target.closest("button[data-decide]");
     if (decide) {
       var approvalId = decide.getAttribute("data-id");
