@@ -170,6 +170,7 @@ export class AgentCoordinator {
       if (failures.length > 0) {
         const approvalRequired = failures.find((failure): failure is ApprovalRequiredError => failure instanceof ApprovalRequiredError);
         if (approvalRequired) throw approvalRequired;
+        if (failures.length === 1 && failures[0] instanceof DelegationError) throw failures[0];
         throw new AggregateError(failures, "One or more agent steps failed; dependent steps were not started");
       }
     }
@@ -198,7 +199,10 @@ export class AgentCoordinator {
         if (!agent || !this.#executors.has(validated.delegateTo)) {
           throw new DelegationError("Delegation target has no registered executor: " + validated.delegateTo);
         }
-        if (scope.ancestry.includes(validated.delegateTo)) {
+        const ancestry = scope.ancestry.includes(parentStep.agentId)
+          ? scope.ancestry
+          : [...scope.ancestry, parentStep.agentId];
+        if (ancestry.includes(validated.delegateTo)) {
           throw new DelegationError("Delegation cycle detected: the target agent is already active in this delegation chain");
         }
         const ungranted = validated.capabilities.filter((capability) =>
@@ -222,7 +226,7 @@ export class AgentCoordinator {
           version: 1, taskId: plan.taskId, steps: [childStep],
           provider: plan.provider, model: plan.model, createdAt: new Date().toISOString()
         };
-        const childScope: DelegationScope = { ancestry: [...scope.ancestry, validated.delegateTo], depth: scope.depth + 1 };
+        const childScope: DelegationScope = { ancestry: [...ancestry, validated.delegateTo], depth: scope.depth + 1 };
         const results = await this.#execute(childPlan, signal, ownerId, {}, handlers, childScope);
         return results[childStepId];
       }
