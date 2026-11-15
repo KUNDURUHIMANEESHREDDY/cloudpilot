@@ -41,15 +41,19 @@ The repository now contains substantial implementation foundations across orches
 
 ## Development
 
-The intended runtime is TypeScript on Node.js 22+, with PostgreSQL as the durable system of record and a provider adapter boundary. The dependency and deployment choices must be verified against the project's reliability, security, provider-terms, and owner-approved billing requirements.
+The approved cloud runtime is TypeScript on Cloudflare Workers, with the existing Cloudflare D1 database as the canonical operational system of record and Cloudflare Queues for asynchronous dispatch. The operational control-plane console is served by the existing `cloudpilot-edge` Worker at `/dashboard`; it reads and operates on the existing D1 task, approval, orchestration, and memory records. It does not require a local database or a second cloud database. See [the Cloudflare D1 control-plane runbook](infra/cloudflare/CONTROL-PLANE.md).
+
+The PostgreSQL-backed Node.js control plane, worker, and scheduler remain transitional legacy services. Their existing code and data are preserved pending a separate parity-reviewed migration; `DATABASE_URL` is not needed by the Cloudflare dashboard. Do not provision local PostgreSQL solely to access CloudPilot's cloud control plane.
 
 ## Security
 
 Never commit credentials, tokens, private keys, production data, or provider secrets. Use environment variables or a managed secret store. See [SECURITY.md](SECURITY.md).
 
-## Local setup
+## Legacy Node service setup (not needed by the Cloudflare D1 console)
 
-Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The PostgreSQL database must be persistent and reachable from the API and worker.
+These steps apply only to the transitional PostgreSQL-backed Node.js services. The Cloudflare control-plane console already uses the existing remote D1 database; do not run these steps just to access the dashboard.
+
+Requirements: Node.js 22+, npm, and a PostgreSQL instance you control. The PostgreSQL database must be persistent and reachable from the legacy API and worker.
 
 1. Install dependencies: `npm install`.
 2. Copy `.env.example` to `.env` and configure secrets through your local environment or secret manager.

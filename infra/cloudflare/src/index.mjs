@@ -8,6 +8,7 @@ import { handleWhatsAppVerification, handleWhatsAppWebhook } from "./whatsapp-ha
 import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, forgetMem0Memory, compactOwnerMemory, getMemoryStatus, checkMem0Connectivity } from "./memory-lifecycle.mjs";
 import { extractGitHubRepositoryUrl, isGitHubRepositoryReportRequest, fetchGitHubRepositoryReport } from "./github-repo-report.mjs";
 import { recoverAwaitingProviderTasks } from "./task-recovery.mjs";
+import { handleControlPlaneRequest, renderControlPlaneDashboard } from "./control-plane.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state", "memory_archives", "memory_sync_outbox"];
 const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
@@ -627,6 +628,8 @@ async function resolveTelegramThreadId(env,update,chatId,updateId){
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
+  if(request.method==="GET"&&(url.pathname==="/"||url.pathname==="/dashboard"))return renderControlPlaneDashboard();
+  if(url.pathname.startsWith("/v1/"))return handleControlPlaneRequest(request,env);
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
   if(url.pathname==="/chat/completions")return handleTransactraCompletion(request,env);
   if(request.method==="GET"&&url.pathname==="/ready"){

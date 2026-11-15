@@ -1,0 +1,333 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { handleControlPlaneRequest, renderControlPlaneDashboard } from "../src/control-plane.mjs";
+import worker from "../src/index.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const migrationsDir = resolve(here, "../migrations");
+const OWNER = "123456";
+const TOKEN = "test-control-plane-token-".padEnd(40, "x");
+const APPROVAL = "test-control-plane-approval-".padEnd(42, "y");
+
+function createD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys=ON");
+  const migrations = readdirSync(migrationsDir).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
+  for (const migration of migrations) sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
+  const DB = {
+    prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      let values = [];
+      const wrapped = {
+        bind(...args) { values = args; return wrapped; },
+        async run() {
+          const result = statement.run(...values);
+          return { success: true, meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid || 0) } };
+        },
+        async first() { return statement.get(...values) ?? null; },
+        async all() { return { results: statement.all(...values) }; },
+        _statement: statement,
+        _values: () => values,
+      };
+      return wrapped;
+    },
+    async batch(statements) {
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const results = statements.map((item) => {
+          const result = item._statement.run(...item._values());
+          return { success: true, meta: { changes: Number(result.changes), last_row_id: Number(result.lastInsertRowid || 0) } };
+        });
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return { DB, sqlite, close: () => sqlite.close() };
+}
+function makeEnv(DB) {
+  return {
+    DB,
+    EVENTS: { send: async () => {} },
+    TELEGRAM_OWNER_ID: OWNER,
+    CONTROL_PLANE_API_TOKEN: TOKEN,
+    CONTROL_PLANE_APPROVAL_TOKEN: APPROVAL,
+    CLOUDPILOT_D1_DATABASE_ID: "test-d1-id",
+    CLOUDPILOT_EDGE_URL: "https://cloudpilot-edge.himaneeshreddyk.workers.dev",
+  };
+}
+function request(path, options = {}, token = TOKEN, approval = false) {
+  const headers = new Headers(options.headers || {});
+  headers.set("authorization", "Bearer " + token);
+  if (approval) headers.set("x-cloudpilot-approval-token", APPROVAL);
+  if (options.body !== undefined) headers.set("content-type", "application/json");
+  return new Request("https://edge.test" + path, { ...options, headers });
+}
+async function seedTask(sqlite, taskId, approvalId, owner = OWNER) {
+  const now = "2026-11-14T00:00:00.000Z";
+  sqlite.prepare("INSERT INTO tasks (id,source,source_event_id,owner_id,description,status,created_at,updated_at) VALUES (?,'telegram',?,?,?,'waiting_approval',?,?)")
+    .run(taskId, "event-" + taskId, owner, "Review " + taskId, now, now);
+  sqlite.prepare("INSERT INTO task_runs (id,task_id,state,attempt_count,max_attempts,created_at,updated_at) VALUES (?,?, 'waiting_approval',0,3,?,?)")
+    .run("run-" + taskId, taskId, now, now);
+  sqlite.prepare("INSERT INTO execution_plans (id,task_id,plan_version,provider,model,status,plan_json,created_at,updated_at) VALUES (?,?,2,'disabled','none','draft','{}',?,?)")
+    .run("plan-" + taskId, taskId, now, now);
+  sqlite.prepare("INSERT INTO orchestrator_jobs (id,task_id,status,attempt_count,max_attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'blocked',0,5,?,?,?)")
+    .run("job-" + taskId, taskId, now, now, now);
+  sqlite.prepare("INSERT INTO task_approvals (id,task_id,owner_id,status,created_at,expires_at) VALUES (?,?,?,'pending',?,?)")
+    .run(approvalId, taskId, owner, now, "2099-01-01T00:00:00.000Z");
+}
+
+test("D1 control plane rejects unauthenticated requests and reports auth secrets missing explicitly", async () => {
+  const { DB, close } = createD1();
+  try {
+    const unauthorized = await handleControlPlaneRequest(new Request("https://edge.test/v1/overview"), makeEnv(DB));
+    assert.equal(unauthorized.status, 401);
+    const missing = await handleControlPlaneRequest(
+      new Request("https://edge.test/v1/overview", { headers: { authorization: "Bearer " + TOKEN } }),
+      { DB, TELEGRAM_OWNER_ID: OWNER },
+    );
+    assert.equal(missing.status, 503);
+    assert.equal((await missing.json()).error, "control_plane_auth_not_configured");
+  } finally { close(); }
+});
+
+test("overview and task list read existing owner-scoped D1 data without writing", async () => {
+  const { DB, sqlite, close } = createD1();
+  const previousFetch = globalThis.fetch;
+  try {
+    await seedTask(sqlite, "task-owner", "approval-owner", OWNER);
+    await seedTask(sqlite, "task-other-owner", "approval-other", "999999");
+    globalThis.fetch = async (input) => {
+      assert.match(String(input), /\/ready$/);
+      return new Response(JSON.stringify({
+        service: "cloudpilot-edge", ready: true, planner: "d1-native",
+        inference: { provider: "anthropic", status: "disabled", production_eligible: false },
+        autonomy: { planning_enabled: true, execution_enabled: true },
+      }), { status: 200 });
+    };
+    const before = sqlite.prepare("SELECT (SELECT COUNT(*) FROM tasks) AS tasks,(SELECT COUNT(*) FROM task_events) AS events").get();
+    const overviewResponse = await handleControlPlaneRequest(request("/v1/overview"), makeEnv(DB));
+    assert.equal(overviewResponse.status, 200);
+    const overview = await overviewResponse.json();
+    assert.equal(overview.database.provider, "cloudflare-d1");
+    assert.equal(overview.counts.tasks, 1);
+    assert.equal(overview.readiness.planner, "d1-native");
+    assert.equal(overview.readiness.autonomy.execution_enabled, true);
+    const tasksResponse = await handleControlPlaneRequest(request("/v1/tasks"), makeEnv(DB));
+    const tasks = await tasksResponse.json();
+    assert.equal(tasks.tasks.length, 1);
+    assert.equal(tasks.tasks[0].id, "task-owner");
+    const after = sqlite.prepare("SELECT (SELECT COUNT(*) FROM tasks) AS tasks,(SELECT COUNT(*) FROM task_events) AS events").get();
+    assert.deepEqual(after, before);
+  } finally {
+    globalThis.fetch = previousFetch;
+    close();
+  }
+});
+
+test("task approval writes only to the existing D1 ledger, audits the decision and queues gated dispatch", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    await seedTask(sqlite, "task-approve", "approval-approve");
+    const queued = [];
+    const env = makeEnv(DB);
+    env.EVENTS.send = async (event) => queued.push(event);
+    const wrongStepUp = await handleControlPlaneRequest(
+      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }),
+      env,
+    );
+    assert.equal(wrongStepUp.status, 403);
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id='approval-approve'").get().status, "pending");
+    const response = await handleControlPlaneRequest(
+      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }, TOKEN, true),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).dispatch_queued, true);
+    assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id='approval-approve'").get().status, "approved");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id='task-approve'").get().status, "awaiting_provider");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id='task-approve'").get().status, "approved");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id='task-approve'").get().status, "blocked");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id='task-approve' AND event_type='task.approval_approved'").get().total, 1);
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].type, "orchestrator.dispatch");
+    const replay = await handleControlPlaneRequest(
+      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "second attempt" }) }, TOKEN, true),
+      env,
+    );
+    assert.equal(replay.status, 409);
+    assert.equal(queued.length, 1);
+  } finally { close(); }
+});
+
+test("step approval requires exact action hash prefix and remains owner-scoped", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const now = "2026-11-14T00:00:00.000Z";
+    const taskId = "task-step";
+    const approvalId = "approval-step";
+    const hash = "a".repeat(64);
+    await seedTask(sqlite, taskId, "approval-task-unused");
+    sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,'builder','repository_write','needs_review',0,'{}',?,?)")
+      .run("step-row", taskId, "step-1", now, now);
+    sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'pending',?,'{}',?,?)")
+      .run(approvalId, taskId, "step-1", OWNER, hash, now, "2099-01-01T00:00:00.000Z");
+    const wrong = await handleControlPlaneRequest(
+      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: "b".repeat(16) }) }, TOKEN, true),
+      makeEnv(DB),
+    );
+    assert.equal(wrong.status, 409);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "pending");
+    const response = await handleControlPlaneRequest(
+      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: hash.slice(0,16) }) }, TOKEN, true),
+      makeEnv(DB),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "approved");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=?").get(taskId).status, "retry");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "blocked");
+  } finally { close(); }
+});
+
+test("owner memory can be managed in D1 but credential-shaped values are rejected", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const save = await handleControlPlaneRequest(
+      request("/v1/memory", { method: "POST", body: JSON.stringify({ key: "architecture.database", value: "Cloudflare D1 is the canonical persistent database." }) }),
+      makeEnv(DB),
+    );
+    assert.equal(save.status, 201);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=?").get(OWNER).total, 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM memory_sync_outbox WHERE owner_id=? AND status='pending'").get(OWNER).total, 1);
+    const memoryId = sqlite.prepare("SELECT id FROM agent_memory WHERE owner_id=? AND memory_key='architecture.database'").get(OWNER).id;
+    const blockedDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }), makeEnv(DB));
+    assert.equal(blockedDelete.status, 403, "memory deletion must require the separate approval credential");
+    const pendingDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }, TOKEN, true), makeEnv(DB));
+    assert.equal(pendingDelete.status, 409, "memory delete must not race a pending Mem0 sync");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE id=?").get(memoryId).total, 1);
+    const secret = await handleControlPlaneRequest(
+      request("/v1/memory", { method: "POST", body: JSON.stringify({ key: "bad.secret", value: "sk-abcdefghijklmnopqrstuvwxyzaBCDEFG" }) }),
+      makeEnv(DB),
+    );
+    assert.equal(secret.status, 400);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=?").get(OWNER).total, 1);
+  } finally { close(); }
+});
+
+test("provider keys are written server-side as Worker Secrets and never returned", async () => {
+  const { DB, close } = createD1();
+  const previousFetch = globalThis.fetch;
+  let savedBody;
+  try {
+    const env = makeEnv(DB);
+    env.CLOUDFLARE_ACCOUNT_ID = "e15f135fd5ae49e30f892777aebec675";
+    env.CLOUDFLARE_WORKER_SECRETS_API_TOKEN = "server-side-worker-secrets-token".padEnd(40, "z");
+    globalThis.fetch = async (input, init = {}) => {
+      assert.match(String(input), /\/accounts\/e15f135fd5ae49e30f892777aebec675\/workers\/scripts\/cloudpilot-edge\/secrets$/);
+      if (init.method === "GET") return new Response(JSON.stringify({ success: true, result: [{ name: "ANTHROPIC_API_KEY" }] }), { status: 200 });
+      savedBody = JSON.parse(init.body);
+      assert.equal(init.headers.authorization, "Bearer " + env.CLOUDFLARE_WORKER_SECRETS_API_TOKEN);
+      return new Response(JSON.stringify({ success: true, result: { name: savedBody.name } }), { status: 200 });
+    };
+    const list = await handleControlPlaneRequest(request("/v1/providers/credentials"), env);
+    assert.equal((await list.json()).providers.find((item) => item.provider === "anthropic").configured, true);
+    const key = "test-provider-api-key-".padEnd(28, "k");
+    const response = await handleControlPlaneRequest(
+      request("/v1/providers/openai/credential", { method: "PUT", body: JSON.stringify({ apiKey: key }) }, TOKEN, true),
+      env,
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(savedBody.name, "OPENAI_API_KEY");
+    assert.equal(savedBody.text, key);
+    assert.equal(JSON.stringify(body).includes(key), false);
+    assert.equal(body.selected, false);
+    assert.equal(body.inference_started, false);
+  } finally {
+    globalThis.fetch = previousFetch;
+    close();
+  }
+});
+
+test("dashboard is served with a per-response CSP nonce and D1 control-plane wording", async () => {
+  const first = renderControlPlaneDashboard();
+  const second = renderControlPlaneDashboard();
+  assert.equal(first.status, 200);
+  const html = await first.text();
+  const html2 = await second.text();
+  const nonce = html.match(/<script nonce="([^"]+)">/)[1];
+  assert.ok(first.headers.get("content-security-policy").includes("script-src 'nonce-" + nonce + "'"));
+  const nonce2 = html2.match(/<script nonce="([^"]+)">/)[1];
+  assert.notEqual(nonce, nonce2);
+  assert.match(html, /Cloudflare D1 control plane/);
+  assert.match(html, /Cloudflare-hosted models are not used/);
+  const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
+});
+
+test("Cloudflare Worker serves the D1 dashboard and authenticated D1 API routes without PostgreSQL", async () => {
+  const { DB, close } = createD1();
+  const previousFetch = globalThis.fetch;
+  try {
+    const env = makeEnv(DB);
+    const dashboard = await worker.fetch(new Request("https://edge.test/dashboard"), env);
+    assert.equal(dashboard.status, 200);
+    assert.match(dashboard.headers.get("content-type"), /text\/html/);
+    assert.match(await dashboard.text(), /Cloudflare D1 control plane/);
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      service: "cloudpilot-edge", ready: true, planner: "d1-native",
+      inference: { provider: "anthropic", status: "disabled" },
+      autonomy: { planning_enabled: true, execution_enabled: true, runtime_enabled: true },
+    }), { status: 200 });
+    const response = await worker.fetch(
+      new Request("https://edge.test/v1/overview", { headers: { authorization: "Bearer " + TOKEN } }),
+      env,
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).database.provider, "cloudflare-d1");
+  } finally {
+    globalThis.fetch = previousFetch;
+    close();
+  }
+});
+
+
+test("step rejection cancels the D1 task lifecycle and records an audit event", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const now = "2026-11-14T00:00:00.000Z";
+    const taskId = "task-step-reject";
+    const approvalId = "approval-step-reject";
+    const hash = "b".repeat(64);
+    await seedTask(sqlite, taskId, "unused-task-approval");
+    sqlite.prepare("UPDATE tasks SET status='awaiting_provider' WHERE id=?").run(taskId);
+    sqlite.prepare("UPDATE task_runs SET state='queued' WHERE task_id=?").run(taskId);
+    sqlite.prepare("UPDATE execution_plans SET status='approved' WHERE task_id=?").run(taskId);
+    sqlite.prepare("INSERT INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,1,'builder','repository_write','needs_review',0,'{}',?,?)")
+      .run("step-reject-row", taskId, "step-reject", now, now);
+    sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'pending',?,'{}',?,?)")
+      .run(approvalId, taskId, "step-reject", OWNER, hash, now, "2099-01-01T00:00:00.000Z");
+    const response = await handleControlPlaneRequest(
+      request("/v1/step-approvals/" + approvalId + "/decision", {
+        method: "POST",
+        body: JSON.stringify({ decision: "rejected", reason: "unsafe action", actionHashPrefix: hash.slice(0, 16) }),
+      }, TOKEN, true),
+      makeEnv(DB),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_runs WHERE task_id=? AND step_id='step-reject'").get(taskId).status, "failed");
+    assert.equal(sqlite.prepare("SELECT status FROM tasks WHERE id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT state FROM task_runs WHERE task_id=?").get(taskId).state, "cancelled");
+    assert.equal(sqlite.prepare("SELECT status FROM execution_plans WHERE task_id=?").get(taskId).status, "rejected");
+    assert.equal(sqlite.prepare("SELECT status FROM orchestrator_jobs WHERE task_id=?").get(taskId).status, "cancelled");
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_rejected'").get(taskId).total, 1);
+  } finally { close(); }
+});
