@@ -1,5 +1,3 @@
-[Reading 525 lines from start (total: 525 lines, 0 remaining)]
-
 import { enqueueMem0Memory, forgetMem0Memory } from "./memory-lifecycle.mjs";
 
 const API_ORIGIN = "https://api.cloudflare.com/client/v4";
@@ -525,5 +523,3 @@ const DASHBOARD_HTML = [
 'var saveKey=e.target.closest("button[data-save-provider]");if(saveKey){var provider=saveKey.getAttribute("data-save-provider"),field=app.querySelector(\'[data-provider-key="\'+provider+\'"]\'),key=field?field.value:"";if(key.trim().length<16){window.alert("Enter a provider API key with at least 16 characters.");return;}if(!window.confirm("Write this provider key to the CloudPilot Worker Secret? This does not select the provider or start inference."))return;saveKey.disabled=true;call("/v1/providers/"+encodeURIComponent(provider)+"/credential",{method:"PUT",stepUp:true,body:JSON.stringify({apiKey:key})}).then(function(){if(field)field.value="";load();}).catch(function(x){saveKey.disabled=false;window.alert(x.message);});}});',
 'load();})();</script></main></body></html>'
 ].join("\n");
-
-[executed on device: HIMANEESHREDDYK (e961fc84-b7e5-4969-895b-7e86d79fd136)]

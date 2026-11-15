@@ -1,5 +1,3 @@
-[Reading 418 lines from start (total: 418 lines, 0 remaining)]
-
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -418,5 +416,3 @@ test("step rejection cancels the D1 task lifecycle and records an audit event", 
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_rejected'").get(taskId).total, 1);
   } finally { close(); }
 });
-
-[executed on device: HIMANEESHREDDYK (e961fc84-b7e5-4969-895b-7e86d79fd136)]
