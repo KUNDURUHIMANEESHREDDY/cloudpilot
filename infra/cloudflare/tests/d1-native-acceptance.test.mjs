@@ -428,8 +428,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
         endpoint: "https://integrate.api.nvidia.com", model_id: "stepfun-ai/step-5-preview",
         credential_binding: "NVIDIA_NIM_API_KEY", allowed_environment: "development",
         enabled: true, eligible_for_development: true, production_eligible: false,
-        entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
-        max_tokens_per_day: 20000, reason: null
+        entitlement_status: "developer_preview_verified", reason: null
       },
       autonomy: { status: "blocked", operational: false, ready_for_acceptance: false, inference_ready: false, planning_enabled: false, execution_enabled: false, runtime_enabled: false, reason: "developer_access_unverified" },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
