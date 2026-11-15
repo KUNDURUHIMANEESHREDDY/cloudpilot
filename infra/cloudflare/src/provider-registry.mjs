@@ -21,7 +21,7 @@ export async function getNvidiaProviderRegistryStatus(db) {
   let row;
   try {
     row = await db.prepare(
-      "SELECT provider,endpoint,model_id,credential_binding,allowed_environment,enabled,production_eligible,entitlement_status,max_requests_per_day,max_tokens_per_day FROM nvidia_provider_registry WHERE provider=? AND model_id=? LIMIT 1"
+      "SELECT provider,endpoint,model_id,credential_binding,allowed_environment,enabled,production_eligible,entitlement_status FROM nvidia_provider_registry WHERE provider=? AND model_id=? LIMIT 1"
     ).bind(PROVIDER, MODEL).first();
   } catch {
     return unavailable;
@@ -45,12 +45,6 @@ export async function getNvidiaProviderRegistryStatus(db) {
   if (row.credential_binding !== CREDENTIAL_BINDING) invalid.push("credential_binding_mismatch");
   if (row.allowed_environment !== "development") invalid.push("environment_scope_invalid");
   if (asBoolean(row.production_eligible)) invalid.push("production_eligibility_must_remain_false");
-  if (!Number.isSafeInteger(Number(row.max_requests_per_day))
-      || Number(row.max_requests_per_day) < 1
-      || Number(row.max_requests_per_day) > 1000) invalid.push("request_limit_invalid");
-  if (!Number.isSafeInteger(Number(row.max_tokens_per_day))
-      || Number(row.max_tokens_per_day) < 1
-      || Number(row.max_tokens_per_day) > 1000000) invalid.push("token_limit_invalid");
   if (!["unverified", "developer_preview_verified"].includes(row.entitlement_status)) {
     invalid.push("entitlement_status_invalid");
   }
@@ -73,8 +67,6 @@ export async function getNvidiaProviderRegistryStatus(db) {
     eligible_for_development: eligible,
     production_eligible: false,
     entitlement_status: row.entitlement_status,
-    max_requests_per_day: Number(row.max_requests_per_day),
-    max_tokens_per_day: Number(row.max_tokens_per_day),
     reason
   };
 }
