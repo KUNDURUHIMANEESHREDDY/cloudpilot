@@ -44,7 +44,10 @@ SELECT
     SELECT SUM(events.request_count)
     FROM inference_usage_events AS events
     WHERE events.usage_month = spend.usage_month
-      AND events.provider = spend.provider
+      AND (
+        events.provider = spend.provider
+        OR substr(events.provider,1,length(spend.provider)+1) = spend.provider || ':'
+      )
   ),0),0),
   0,
   spend.cost_used_micros,
