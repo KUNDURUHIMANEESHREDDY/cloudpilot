@@ -339,6 +339,11 @@ test("dashboard is served with a per-response CSP nonce and D1 control-plane wor
   assert.match(html, /class="rail"/);
   assert.match(html, /data-pinned="false"/);
   assert.match(html, /class="topbar"/);
+  assert.doesNotMatch(html, /class="topbar__left"|Private owner workspace/);
+  assert.match(html, /class="topbar__right"/);
+  assert.match(html, /id="connection"/);
+  assert.match(html, /id="refresh"/);
+  assert.match(html, /id="lock"/);
   assert.match(html, /data-tab="providers"/);
   assert.match(html, /class="movement-chart"/);
   assert.match(html, /Task volume/);
