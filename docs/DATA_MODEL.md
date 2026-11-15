@@ -52,7 +52,7 @@ These are target logical entities. Add them through ordered additive migrations 
 ## Current deployed schema boundary (read-only audit)
 
 On 2026-11-09:
-- Production D1 contains execution_plans, inbound_events, inference_quota_daily, runtime_heartbeats, task_events, task_run_events, task_runs, tasks and telegram_reply_outbox, plus Cloudflare internal tables.
+- Production D1 contains execution_plans, inbound_events, inference_usage_events, runtime_heartbeats, task_events, task_run_events, task_runs, tasks and telegram_reply_outbox, plus Cloudflare internal tables.
 - Production tasks lacks pipeline_task_id, approval_id, pipeline_status and pipeline_synced_at; the current Worker readiness check expects them.
 - Staging D1 contains only Cloudflare's internal _cf_KV table; application migrations have not been applied.
 - The audit used SELECT/PRAGMA only; no rows or schema were changed.
