@@ -315,6 +315,11 @@ test("dashboard is served with a per-response CSP nonce and D1 control-plane wor
   assert.match(html, /Sign in with Telegram/);
   assert.match(html, /dashboard_login/);
   assert.doesNotMatch(html, /CONTROL_PLANE_API_TOKEN|CONTROL_PLANE_APPROVAL_TOKEN/);
+  assert.match(html, /<meta name="color-scheme" content="light">/);
+  assert.match(html, /--background:oklch/);
+  assert.match(html, /class="sidebar"/);
+  assert.match(html, /data-tab="providers"/);
+  assert.doesNotMatch(html, /color-scheme:dark|content="dark"/);
   const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));
 });
