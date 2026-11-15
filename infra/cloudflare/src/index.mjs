@@ -1,6 +1,7 @@
-import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured, getNvidiaNimReadiness } from "./nvidia-nim.mjs";
+import { completeNvidiaNim, isNvidiaNimDeveloperAccessConfirmed, isNvidiaNimConfigured } from "./nvidia-nim.mjs";
 import { completeModel, isModelProviderConfigured, isModelPlanningEnabled, isModelExecutionEnabled, isModelChatEnabled, isProductionModelEnvironment, getModelProviderStatus } from "./model-provider.mjs";
-import { getNvidiaProviderRegistryStatus } from "./provider-registry.mjs";
+
+import { getD1NativeReadiness, getNvidiaRuntimeEnabled, REQUIRED_D1_TABLES, REQUIRED_D1_TASK_COLUMNS, REQUIRED_D1_OUTBOX_COLUMNS } from "./edge-readiness.mjs";
 import { createOrchestratorPlan } from "./orchestrator.mjs";
 import { finalizeD1NativeCompletedJobs, processD1NativeApprovedJobs } from "./d1-agent-dispatch.mjs";
 import { isInnovationCycleDue, runInnovationCycle, evaluateInnovationCandidate } from "./innovation-pipeline.mjs";
@@ -10,9 +11,6 @@ import { extractGitHubRepositoryUrl, isGitHubRepositoryReportRequest, fetchGitHu
 import { recoverAwaitingProviderTasks } from "./task-recovery.mjs";
 import { handleControlPlaneRequest, renderControlPlaneDashboard, approveDashboardLogin } from "./control-plane.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-const REQUIRED_D1_TABLES = ["inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks", "task_events", "task_runs", "task_run_events", "agent_memory", "task_memory", "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs", "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state", "memory_archives", "memory_sync_outbox", "control_plane_login_challenges", "control_plane_sessions"];
-const REQUIRED_D1_TASK_COLUMNS = ["pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at"];
-const REQUIRED_D1_OUTBOX_COLUMNS = ["business_connection_id"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function hasTelegramBindings(env) {
@@ -229,15 +227,6 @@ async function decideD1NativeStepApproval(env,approvalId,ownerId,decision,hashPr
  const result=await env.DB.batch(statements);
  if(Number(result?.[0]?.meta?.changes||0)!==1)return {ok:false,message:"Step approval was concurrently changed or expired; no state changes were applied."};
  return {ok:true,taskId:approval.task_id,stepId:approval.step_id,actionHash:approval.action_hash};
-}
-async function getNvidiaRuntimeEnabled(db, ownerId) {
- try {
-  const row=await db.prepare("SELECT enabled FROM nvidia_runtime_control WHERE owner_id=?").bind(String(ownerId)).first();
-  return Number(row?.enabled||0)===1;
- } catch {
-  // Missing or unavailable runtime-control schema must never enable inference.
-  return false;
- }
 }
 async function setNvidiaRuntimeEnabled(db, ownerId, enabled, now=new Date().toISOString()) {
  await db.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at")
@@ -639,42 +628,11 @@ export default {
   if(request.method==="GET"&&url.pathname==="/health")return json({ok:true,service:"cloudpilot-edge",telegram:"webhook"});
   if(url.pathname==="/chat/completions")return handleTransactraCompletion(request,env);
   if(request.method==="GET"&&url.pathname==="/ready"){
-   if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    if(isD1NativePlanner(env)){
-    try{
-     const required=[...REQUIRED_D1_TABLES,"execution_plans","task_approvals"];
-     const placeholders=required.map(()=>"?").join(",");
-     const tables=await env.DB.prepare("SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name IN ("+placeholders+")").bind(...required).first();
-     const columns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('tasks') WHERE name IN ('pipeline_task_id','approval_id','pipeline_status','pipeline_synced_at')").first();
-     const outboxColumns=await env.DB.prepare("SELECT COUNT(*) AS total FROM pragma_table_info('telegram_reply_outbox') WHERE name IN ('business_connection_id')").first();
-     if(Number(tables?.total)!==required.length||Number(columns?.total)!==REQUIRED_D1_TASK_COLUMNS.length||Number(outboxColumns?.total)!==REQUIRED_D1_OUTBOX_COLUMNS.length)return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);
-    }catch{return json({ok:false,service:"cloudpilot-edge",ready:false,planner:"d1-native"},503);}
-    const mem0Health=await env.DB.prepare("SELECT id,scheduled_at FROM runtime_heartbeats WHERE id LIKE 'mem0-health:%' ORDER BY scheduled_at DESC LIMIT 1").first();
-    const mem0Status=String(mem0Health?.id||"").split(":")[1]||"unknown";
-    const checkedAt=mem0Health?.scheduled_at||null;
-    const checkedMs=checkedAt?Date.parse(checkedAt):0;
-    const mem0Fresh=Number.isFinite(checkedMs)&&checkedMs>0&&Date.now()>=checkedMs&&Date.now()-checkedMs<=30*60*1000;
-    const runtime=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID);
-    const providerRegistry=await getNvidiaProviderRegistryStatus(env.DB);
-     let inference=isProductionModelEnvironment(env)?await getModelProviderStatus(env,runtime):getNvidiaNimReadiness(env,runtime);
-     if(!isProductionModelEnvironment(env)&&inference.status==="ready"&&!providerRegistry.eligible_for_development)inference={...inference,status:"disabled",reason:providerRegistry.reason||"provider_registry_disabled"};
-     const inferenceReady=inference.status==="ready";
-     const planningEnabled=env.CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED==="true"&&isModelPlanningEnabled(env);
-     const executionEnabled=env.CLOUDPILOT_AGENT_EXECUTION_ENABLED==="true"&&isModelExecutionEnabled(env);
-    const readyForAcceptance=inferenceReady&&planningEnabled&&executionEnabled&&runtime;
-    const autonomy={
-     status:readyForAcceptance?"awaiting_end_to_end_acceptance":"blocked",
-     operational:false,
-     ready_for_acceptance:readyForAcceptance,
-     inference_ready:inferenceReady,
-     planning_enabled:planningEnabled,
-     execution_enabled:executionEnabled,
-     runtime_enabled:runtime,
-     reason:!inferenceReady?inference.reason:!planningEnabled?"model_planning_flags_disabled":!executionEnabled?"agent_execution_flags_disabled":!runtime?"owner_runtime_switch_off":"end_to_end_acceptance_not_verified"
-    };
-    // Top-level ready means the edge API and D1 intake path are available; it is not an autonomy claim.
-    return json({ok:true,service:"cloudpilot-edge",ready:true,planner:"d1-native",inference,provider_registry:isProductionModelEnvironment(env)?null:providerRegistry,autonomy,memory:{provider:mem0Fresh&&mem0Status==="authenticated"?"mem0":"d1-fallback",mem0:mem0Fresh?mem0Status:"stale",checked_at:checkedAt}});
+    const readiness=await getD1NativeReadiness(env);
+    return json(readiness,readiness.ready?200:503);
    }
+   if(!hasTelegramBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    if(!hasPipelineBindings(env))return json({ok:false,service:"cloudpilot-edge",ready:false},503);
    try{
     const placeholders=REQUIRED_D1_TABLES.map(()=>"?").join(",");

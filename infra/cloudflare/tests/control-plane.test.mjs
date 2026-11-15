@@ -64,6 +64,7 @@ function makeEnv(DB) {
     TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
     CLOUDPILOT_D1_DATABASE_ID: "test-d1-id",
     CLOUDPILOT_EDGE_URL: "https://cloudpilot-edge.himaneeshreddyk.workers.dev",
+    CLOUDPILOT_PLANNER_MODE: "d1-native",
   };
 }
 function request(path, options = {}) {
@@ -161,16 +162,22 @@ test("overview returns owner-scoped dashboard activity and seven-day task volume
       .run("task-owner", "task.created", "Owner task was recorded", activityAt);
     sqlite.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
       .run("task-other-owner", "task.created", "Other owner's private event", activityAt);
-    globalThis.fetch = async (input) => {
-      assert.match(String(input), /\/ready$/);
-      return new Response(JSON.stringify({
-        service: "cloudpilot-edge", ready: true, planner: "d1-native",
-        inference: { provider: "anthropic", status: "disabled", production_eligible: false },
-        autonomy: { planning_enabled: true, execution_enabled: true },
-      }), { status: 200 });
+    const env = makeEnv(DB);
+    Object.assign(env, {
+      CLOUDPILOT_ENV: "production",
+      CLOUDPILOT_MODEL_PROVIDER: "anthropic",
+      CLOUDPILOT_MODEL_ID: "claude-sonnet-5-5",
+      ANTHROPIC_MODEL_ID: "claude-sonnet-5-5",
+      CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED: "true",
+      CLOUDPILOT_MODEL_PLANNING_ENABLED: "true",
+      CLOUDPILOT_AGENT_EXECUTION_ENABLED: "true",
+      CLOUDPILOT_MODEL_EXECUTION_ENABLED: "true",
+    });
+    globalThis.fetch = async () => {
+      throw new Error("dashboard readiness must not call the Worker over HTTP");
     };
     const before = sqlite.prepare("SELECT (SELECT COUNT(*) FROM tasks) AS tasks,(SELECT COUNT(*) FROM task_events) AS events").get();
-    const overviewResponse = await handleControlPlaneRequest(request("/v1/overview"), makeEnv(DB));
+    const overviewResponse = await handleControlPlaneRequest(request("/v1/overview"), env);
     assert.equal(overviewResponse.status, 200);
     const overview = await overviewResponse.json();
     assert.equal(overview.database.provider, "cloudflare-d1");
@@ -178,6 +185,7 @@ test("overview returns owner-scoped dashboard activity and seven-day task volume
     assert.equal(overview.counts.tasks_last_7d, 1);
     assert.equal(overview.counts.tasks_previous_7d, 0);
     assert.equal(overview.readiness.planner, "d1-native");
+    assert.equal(overview.readiness.inference.provider, "anthropic");
     assert.equal(overview.readiness.autonomy.execution_enabled, true);
     assert.equal(overview.recent_tasks.length, 1);
     assert.equal(overview.recent_tasks[0].id, "task-owner");
@@ -186,7 +194,7 @@ test("overview returns owner-scoped dashboard activity and seven-day task volume
     assert.equal(overview.recent_activity[0].detail, "Owner task was recorded");
     assert.equal(overview.activity_by_day.length, 7);
     assert.equal(overview.activity_by_day.reduce((total, day) => total + day.count, 0), 1);
-    const tasksResponse = await handleControlPlaneRequest(request("/v1/tasks"), makeEnv(DB));
+    const tasksResponse = await handleControlPlaneRequest(request("/v1/tasks"), env);
     const tasks = await tasksResponse.json();
     assert.equal(tasks.tasks.length, 1);
     assert.equal(tasks.tasks[0].id, "task-owner");
@@ -277,6 +285,37 @@ test("owner memory can be managed in D1 but credential-shaped values are rejecte
     assert.equal(secret.status, 400);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE owner_id=?").get(OWNER).total, 1);
   } finally { close(); }
+});
+
+test("provider page reads D1-native readiness in-process without an HTTP self-request", async () => {
+  const { DB, sqlite, close } = createD1();
+  const previousFetch = globalThis.fetch;
+  try {
+    const env = makeEnv(DB);
+    env.CLOUDPILOT_ENV = "production";
+    env.CLOUDPILOT_MODEL_PROVIDER = "anthropic";
+    env.CLOUDPILOT_MODEL_ID = "claude-sonnet-5-5";
+    env.ANTHROPIC_MODEL_ID = "claude-sonnet-5-5";
+    sqlite.prepare("INSERT INTO nvidia_runtime_control (owner_id,enabled,updated_by,updated_at) VALUES (?,?,?,?)")
+      .run(OWNER, 1, OWNER, new Date().toISOString());
+    globalThis.fetch = async () => {
+      throw new Error("provider readiness must not call the Worker over HTTP");
+    };
+
+    const response = await handleControlPlaneRequest(request("/v1/providers"), env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.edge_status, "ready");
+    assert.equal(body.active_provider, "anthropic");
+    assert.equal(body.inference_status, "disabled");
+    assert.equal(body.production_eligible, false);
+    assert.equal(body.reason, "anthropic_api_key_missing");
+    assert.equal(body.credential_values_exposed, false);
+    assert.ok(body.providers.some((provider) => provider.id === "anthropic"));
+  } finally {
+    globalThis.fetch = previousFetch;
+    close();
+  }
 });
 
 test("provider keys are written server-side as Worker Secrets and never returned", async () => {

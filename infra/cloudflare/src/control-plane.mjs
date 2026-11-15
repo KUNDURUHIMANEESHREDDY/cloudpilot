@@ -1,4 +1,5 @@
 import { enqueueMem0Memory, forgetMem0Memory } from "./memory-lifecycle.mjs";
+import { getD1NativeReadiness } from "./edge-readiness.mjs";
 
 const API_ORIGIN = "https://api.cloudflare.com/client/v4";
 const SCRIPT_NAME = "cloudpilot-edge";
@@ -141,20 +142,6 @@ function requiredText(value, field, maximum) {
 }
 function looksLikeSecret(value) {
   return /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._~-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i.test(value);
-}
-async function edgeReadiness(env) {
-  const base = String(env.CLOUDPILOT_EDGE_URL || "https://cloudpilot-edge.himaneeshreddyk.workers.dev").trim();
-  let endpoint;
-  try {
-    endpoint = new URL("/ready", base);
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("invalid_url");
-  } catch { throw new ControlPlaneError(503, "edge_readiness_url_invalid"); }
-  try {
-    const response = await fetch(endpoint, { method: "GET", headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(8000) });
-    const result = await response.json();
-    if (!response.ok || result?.service !== "cloudpilot-edge") throw new Error("not_ready");
-    return result;
-  } catch { throw new ControlPlaneError(503, "edge_readiness_unavailable"); }
 }
 function secretApiConfig(env) {
   const accountId = String(env.CLOUDFLARE_ACCOUNT_ID || "").trim();
@@ -332,7 +319,7 @@ async function overview(env, owner) {
   });
 
   let ready = null;
-  try { ready = await edgeReadiness(env); } catch {}
+  try { ready = await getD1NativeReadiness(env); } catch {}
   return {
     database: { status: "connected", provider: "cloudflare-d1", database_id: String(env.CLOUDPILOT_D1_DATABASE_ID || "configured") },
     counts: { ...(counts || {}), ...(taskVolume || {}) },
@@ -369,7 +356,7 @@ async function handleApi(request, env) {
 
   if (request.method === "GET" && url.pathname === "/v1/overview") return json(await overview(env, owner));
   if (request.method === "GET" && url.pathname === "/v1/providers") {
-    const ready = await edgeReadiness(env);
+    const ready = await getD1NativeReadiness(env);
     const inference = ready.inference && typeof ready.inference === "object" ? ready.inference : {};
     return json({
       edge_status: ready.ready === true ? "ready" : "not_ready",
