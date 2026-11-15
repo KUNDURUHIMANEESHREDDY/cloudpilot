@@ -1,3 +1,5 @@
+[Reading 418 lines from start (total: 418 lines, 0 remaining)]
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -345,6 +347,12 @@ test("dashboard is served with a per-response CSP nonce and D1 control-plane wor
   assert.match(html, /Recent activity/);
   assert.match(html, /data-go-tab="providers"/);
   assert.match(html, /id="pinRail"/);
+  assert.match(html, /class="rail-toggle" id="pinRail"/);
+  assert.match(html, /aria-label="Expand navigation"/);
+  assert.match(html, /\.rail:hover \+ \.rail-toggle/);
+  assert.match(html, /\.rail\[data-pinned="true"\]\{width:var\(--rail-pin-w\)/);
+  assert.doesNotMatch(html, /\.rail:hover,\s*\.rail\[data-pinned=/);
+  assert.doesNotMatch(html, /\.rail:hover \.rail__(?:word|link|label|user-meta)/);
   assert.doesNotMatch(html, /--mint:|hero-banner|kpi-grid|--canvas:/);
   assert.doesNotMatch(html, /color-scheme:dark|content="dark"/);
   const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
@@ -410,3 +418,5 @@ test("step rejection cancels the D1 task lifecycle and records an audit event", 
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM orchestrator_events WHERE task_id=? AND event_type='orchestrator.step_rejected'").get(taskId).total, 1);
   } finally { close(); }
 });
+
+[executed on device: HIMANEESHREDDYK (e961fc84-b7e5-4969-895b-7e86d79fd136)]
