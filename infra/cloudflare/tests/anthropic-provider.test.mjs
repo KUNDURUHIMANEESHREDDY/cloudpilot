@@ -14,7 +14,7 @@ const spendMigration = readFileSync(new URL("../migrations/0023_anthropic_spend_
 const usageMigration = readFileSync(new URL("../migrations/0024_uncapped_provider_usage_ledger.sql", import.meta.url), "utf8");
 const NOW = new Date("2026-11-14T12:00:00.000Z");
 
-function createDb() {
+function createDb({ legacyUsage = false } = {}) {
   const native = new DatabaseSync(":memory:");
   native.exec(`
     CREATE TABLE inference_quota_daily (
@@ -50,6 +50,18 @@ function createDb() {
       ON nvidia_provider_registry(enabled, allowed_environment);
   `);
   native.exec(spendMigration);
+  if (legacyUsage) {
+    native.prepare(`
+      INSERT INTO inference_quota_daily
+        (quota_date,provider,requests_reserved,requests_used,tokens_reserved,tokens_used,max_requests,max_tokens,status,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+    `).run("2026-11-14","anthropic:claude-sonnet-5-5",0,7,0,200,25,40000,"active","2026-11-14T11:00:00.000Z");
+    native.prepare(`
+      INSERT INTO inference_spend_monthly
+        (usage_month,provider,requests_reserved,requests_used,cost_reserved_micros,cost_used_micros,max_requests,max_cost_micros,status,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+    `).run("2026-11","anthropic",0,7,0,123456,100,5000000,"active","2026-11-14T11:00:00.000Z");
+  }
   native.exec(usageMigration);
   return {
     prepare(sql) {
@@ -91,6 +103,26 @@ function successfulResponse(inputTokens = 12, outputTokens = 9) {
     usage: { input_tokens: inputTokens, output_tokens: outputTokens },
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
+
+
+test("migration 0024 preserves historical spend and counts once across provider/model keys", async () => {
+  const db = createDb({ legacyUsage: true });
+  try {
+    const totals = await db.prepare(
+      "SELECT SUM(request_count) AS requests, SUM(cost_micros) AS cost FROM inference_usage_events WHERE usage_month=? AND provider IN (?,?)"
+    ).bind("2026-11","anthropic","anthropic:claude-sonnet-5-5").first();
+    assert.equal(totals.requests, 7);
+    assert.equal(totals.cost, 123456);
+    const retired = await db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('inference_quota_daily','inference_spend_monthly')"
+    ).all();
+    assert.deepEqual(retired.results, []);
+    const columns = await db.prepare("PRAGMA table_info(nvidia_provider_registry)").all();
+    assert.equal(columns.results.some((column) => column.name === "max_requests_per_day"), false);
+    assert.equal(columns.results.some((column) => column.name === "max_tokens_per_day"), false);
+    assert.equal(columns.results.some((column) => column.name === "max_cost_microunits"), false);
+  } finally { db.close(); }
+});
 
 test("Anthropic requires a production key, exact model, and explicit terms/billing attestation", () => {
   const db = createDb();
