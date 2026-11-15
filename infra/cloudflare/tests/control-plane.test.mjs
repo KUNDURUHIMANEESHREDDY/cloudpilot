@@ -1,23 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleControlPlaneRequest, renderControlPlaneDashboard } from "../src/control-plane.mjs";
-import worker from "../src/index.mjs";
+import worker, { makeReply } from "../src/index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
 const OWNER = "123456";
-const TOKEN = "test-control-plane-token-".padEnd(40, "x");
-const APPROVAL = "test-control-plane-approval-".padEnd(42, "y");
+const SESSION = "a".repeat(64);
 
 function createD1() {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys=ON");
   const migrations = readdirSync(migrationsDir).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
   for (const migration of migrations) sqlite.exec(readFileSync(resolve(migrationsDir, migration), "utf8"));
+  const now = new Date().toISOString();
+  sqlite.prepare("INSERT INTO control_plane_sessions (token_hash,owner_id,created_at,expires_at,last_seen_at) VALUES (?,?,?,?,?)")
+    .run(createHash("sha256").update(SESSION).digest("hex"), OWNER, now, "2099-01-01T00:00:00.000Z", now);
   const DB = {
     prepare(sql) {
       const statement = sqlite.prepare(sql);
@@ -57,16 +60,17 @@ function makeEnv(DB) {
     DB,
     EVENTS: { send: async () => {} },
     TELEGRAM_OWNER_ID: OWNER,
-    CONTROL_PLANE_API_TOKEN: TOKEN,
-    CONTROL_PLANE_APPROVAL_TOKEN: APPROVAL,
+    TELEGRAM_BOT_TOKEN: "test-telegram-bot-token",
+    TELEGRAM_WEBHOOK_SECRET: "test-webhook-secret",
     CLOUDPILOT_D1_DATABASE_ID: "test-d1-id",
     CLOUDPILOT_EDGE_URL: "https://cloudpilot-edge.himaneeshreddyk.workers.dev",
   };
 }
-function request(path, options = {}, token = TOKEN, approval = false) {
+function request(path, options = {}) {
   const headers = new Headers(options.headers || {});
-  headers.set("authorization", "Bearer " + token);
-  if (approval) headers.set("x-cloudpilot-approval-token", APPROVAL);
+  headers.set("cookie", "__Host-cloudpilot_session=" + SESSION);
+  const method = String(options.method || "GET").toUpperCase();
+  if (["POST", "PUT", "DELETE"].includes(method) && !headers.has("origin")) headers.set("origin", "https://edge.test");
   if (options.body !== undefined) headers.set("content-type", "application/json");
   return new Request("https://edge.test" + path, { ...options, headers });
 }
@@ -84,17 +88,64 @@ async function seedTask(sqlite, taskId, approvalId, owner = OWNER) {
     .run(approvalId, taskId, owner, now, "2099-01-01T00:00:00.000Z");
 }
 
-test("D1 control plane rejects unauthenticated requests and reports auth secrets missing explicitly", async () => {
+test("D1 control plane requires a Telegram-issued browser session, not bootstrap bearer secrets", async () => {
   const { DB, close } = createD1();
   try {
-    const unauthorized = await handleControlPlaneRequest(new Request("https://edge.test/v1/overview"), makeEnv(DB));
+    const unauthorized = await handleControlPlaneRequest(new Request("https://edge.test/v1/auth/session"), makeEnv(DB));
     assert.equal(unauthorized.status, 401);
-    const missing = await handleControlPlaneRequest(
-      new Request("https://edge.test/v1/overview", { headers: { authorization: "Bearer " + TOKEN } }),
-      { DB, TELEGRAM_OWNER_ID: OWNER },
+    const authenticated = await handleControlPlaneRequest(
+      new Request("https://edge.test/v1/auth/session", { headers: { cookie: "__Host-cloudpilot_session=" + SESSION } }),
+      makeEnv(DB),
     );
-    assert.equal(missing.status, 503);
-    assert.equal((await missing.json()).error, "control_plane_auth_not_configured");
+    assert.equal(authenticated.status, 200);
+    assert.equal((await authenticated.json()).authenticated, true);
+  } finally { close(); }
+});
+
+test("Telegram owner approves a one-time dashboard login and receives an HttpOnly session", async () => {
+  const { DB, sqlite, close } = createD1();
+  try {
+    const env = makeEnv(DB);
+    const start = await handleControlPlaneRequest(request("/v1/auth/telegram/start", { method: "POST", body: "{}" }), env);
+    assert.equal(start.status, 201);
+    const challenge = await start.json();
+    assert.match(challenge.code, /^[A-F0-9]{32}$/);
+    assert.match(challenge.command, /^\/dashboard_login [A-F0-9]{32}$/);
+    const stored = sqlite.prepare("SELECT code_hash,status,expires_at FROM control_plane_login_challenges WHERE id=?").get(challenge.challenge_id);
+    assert.equal(stored.status, "pending");
+    assert.notEqual(stored.code_hash, challenge.code);
+
+    const otherOwner = await makeReply({ update_id: 700, message: { text: challenge.command, from: { id: "999999" }, chat: { id: "999999", type: "private" } } }, env);
+    assert.equal(otherOwner, null);
+    const approvalMessage = await makeReply({ update_id: 701, message: { text: challenge.command, from: { id: OWNER }, chat: { id: OWNER, type: "private" } } }, env);
+    assert.match(approvalMessage, /Dashboard login approved/);
+    assert.equal(sqlite.prepare("SELECT status FROM control_plane_login_challenges WHERE id=?").get(challenge.challenge_id).status, "approved");
+
+    const poll = await handleControlPlaneRequest(request("/v1/auth/telegram/poll", { method: "POST", body: JSON.stringify({ challenge_id: challenge.challenge_id, code: challenge.code }) }), env);
+    assert.equal(poll.status, 200);
+    assert.equal((await poll.json()).status, "authenticated");
+    const setCookie = poll.headers.get("set-cookie");
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /Secure/);
+    assert.match(setCookie, /SameSite=Strict/);
+    const cookie = setCookie.split(";")[0];
+    const session = await handleControlPlaneRequest(new Request("https://edge.test/v1/auth/session", { headers: { cookie } }), env);
+    assert.equal(session.status, 200);
+    const replay = await handleControlPlaneRequest(request("/v1/auth/telegram/poll", { method: "POST", body: JSON.stringify({ challenge_id: challenge.challenge_id, code: challenge.code }) }), env);
+    assert.equal(replay.status, 409);
+  } finally { close(); }
+});
+
+test("cookie-authenticated state changes reject cross-origin requests", async () => {
+  const { DB, close } = createD1();
+  try {
+    const response = await handleControlPlaneRequest(new Request("https://edge.test/v1/memory", {
+      method: "POST",
+      headers: { cookie: "__Host-cloudpilot_session=" + SESSION, origin: "https://attacker.test", "content-type": "application/json" },
+      body: JSON.stringify({ key: "x", value: "y" }),
+    }), makeEnv(DB));
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error, "same_origin_request_required");
   } finally { close(); }
 });
 
@@ -146,7 +197,7 @@ test("task approval writes only to the existing D1 ledger, audits the decision a
     assert.equal(wrongStepUp.status, 403);
     assert.equal(sqlite.prepare("SELECT status FROM task_approvals WHERE id='approval-approve'").get().status, "pending");
     const response = await handleControlPlaneRequest(
-      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }, TOKEN, true),
+      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "review passed" }) }),
       env,
     );
     assert.equal(response.status, 200);
@@ -159,7 +210,7 @@ test("task approval writes only to the existing D1 ledger, audits the decision a
     assert.equal(queued.length, 1);
     assert.equal(queued[0].type, "orchestrator.dispatch");
     const replay = await handleControlPlaneRequest(
-      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "second attempt" }) }, TOKEN, true),
+      request("/v1/approvals/approval-approve/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "second attempt" }) }),
       env,
     );
     assert.equal(replay.status, 409);
@@ -180,13 +231,13 @@ test("step approval requires exact action hash prefix and remains owner-scoped",
     sqlite.prepare("INSERT INTO orchestrator_step_approvals (id,task_id,step_id,owner_id,status,action_hash,action_json,created_at,expires_at) VALUES (?,?,?,?,'pending',?,'{}',?,?)")
       .run(approvalId, taskId, "step-1", OWNER, hash, now, "2099-01-01T00:00:00.000Z");
     const wrong = await handleControlPlaneRequest(
-      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: "b".repeat(16) }) }, TOKEN, true),
+      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: "b".repeat(16) }) }),
       makeEnv(DB),
     );
     assert.equal(wrong.status, 409);
     assert.equal(sqlite.prepare("SELECT status FROM orchestrator_step_approvals WHERE id=?").get(approvalId).status, "pending");
     const response = await handleControlPlaneRequest(
-      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: hash.slice(0,16) }) }, TOKEN, true),
+      request("/v1/step-approvals/" + approvalId + "/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "approved", actionHashPrefix: hash.slice(0,16) }) }),
       makeEnv(DB),
     );
     assert.equal(response.status, 200);
@@ -209,7 +260,7 @@ test("owner memory can be managed in D1 but credential-shaped values are rejecte
     const memoryId = sqlite.prepare("SELECT id FROM agent_memory WHERE owner_id=? AND memory_key='architecture.database'").get(OWNER).id;
     const blockedDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }), makeEnv(DB));
     assert.equal(blockedDelete.status, 403, "memory deletion must require the separate approval credential");
-    const pendingDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }, TOKEN, true), makeEnv(DB));
+    const pendingDelete = await handleControlPlaneRequest(request("/v1/memory/" + memoryId, { method: "DELETE" }), makeEnv(DB));
     assert.equal(pendingDelete.status, 409, "memory delete must not race a pending Mem0 sync");
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM agent_memory WHERE id=?").get(memoryId).total, 1);
     const secret = await handleControlPlaneRequest(
@@ -240,7 +291,7 @@ test("provider keys are written server-side as Worker Secrets and never returned
     assert.equal((await list.json()).providers.find((item) => item.provider === "anthropic").configured, true);
     const key = "test-provider-api-key-".padEnd(28, "k");
     const response = await handleControlPlaneRequest(
-      request("/v1/providers/openai/credential", { method: "PUT", body: JSON.stringify({ apiKey: key }) }, TOKEN, true),
+      request("/v1/providers/openai/credential", { method: "PUT", body: JSON.stringify({ apiKey: key }) }),
       env,
     );
     assert.equal(response.status, 200);
@@ -268,6 +319,9 @@ test("dashboard is served with a per-response CSP nonce and D1 control-plane wor
   assert.notEqual(nonce, nonce2);
   assert.match(html, /Cloudflare D1 control plane/);
   assert.match(html, /Cloudflare-hosted models are not used/);
+  assert.match(html, /Sign in with Telegram/);
+  assert.match(html, /dashboard_login/);
+  assert.doesNotMatch(html, /CONTROL_PLANE_API_TOKEN|CONTROL_PLANE_APPROVAL_TOKEN/);
   const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));
 });
@@ -287,7 +341,7 @@ test("Cloudflare Worker serves the D1 dashboard and authenticated D1 API routes 
       autonomy: { planning_enabled: true, execution_enabled: true, runtime_enabled: true },
     }), { status: 200 });
     const response = await worker.fetch(
-      new Request("https://edge.test/v1/overview", { headers: { authorization: "Bearer " + TOKEN } }),
+      new Request("https://edge.test/v1/overview", { headers: { cookie: "__Host-cloudpilot_session=" + SESSION } }),
       env,
     );
     assert.equal(response.status, 200);
@@ -318,7 +372,7 @@ test("step rejection cancels the D1 task lifecycle and records an audit event", 
       request("/v1/step-approvals/" + approvalId + "/decision", {
         method: "POST",
         body: JSON.stringify({ decision: "rejected", reason: "unsafe action", actionHashPrefix: hash.slice(0, 16) }),
-      }, TOKEN, true),
+      }),
       makeEnv(DB),
     );
     assert.equal(response.status, 200);
