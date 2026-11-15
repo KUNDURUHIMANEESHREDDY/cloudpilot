@@ -127,7 +127,7 @@ try {
   const requiredTables = [
     "inbound_events", "runtime_heartbeats", "telegram_reply_outbox", "tasks",
     "task_events", "task_runs", "task_run_events", "execution_plans",
-    "inference_quota_daily", "agent_memory", "task_memory", "orchestrator_jobs",
+    "inference_usage_events", "agent_memory", "task_memory", "orchestrator_jobs",
     "orchestrator_events", "task_approvals", "orchestrator_step_runs",
     "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state",
     "memory_archives", "memory_sync_outbox",
