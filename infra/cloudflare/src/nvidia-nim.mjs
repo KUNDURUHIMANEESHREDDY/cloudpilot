@@ -1,43 +1,22 @@
 import { assertNvidiaProviderRegisteredForDevelopment } from "./provider-registry.mjs";
+import { recordProviderUsage } from "./provider-budget.mjs";
 
 const PROVIDER = "nvidia-nim";
 // NVIDIA Developer Program inference is restricted to private development/testing.
-// Production inference is independently blocked until a licensed endpoint and budget controls exist.
-// Conservative CloudPilot-side development caps. These are internal guardrails,
-// not claims about NVIDIA's provider-enforced quota. Operators may lower them;
-// increases require checking the current NVIDIA account limits first.
-const DEFAULT_MAX_REQUESTS_PER_DAY = 10;
-const DEFAULT_MAX_TOKENS_PER_DAY = 20000;
-const HARD_MAX_REQUESTS_PER_DAY = 1000;
-const HARD_MAX_TOKENS_PER_DAY = 1000000;
+// Production inference remains blocked until a separately approved production entitlement exists.
 const MAX_INPUT_BYTES = 8000;
+const MAX_OUTPUT_TOKENS = 4096;
+const DEFAULT_TIMEOUT_MS = 15000;
+const MAX_TIMEOUT_MS = 120000;
 
-function configuredLimit(env, name, fallback, hardMaximum) {
-  const raw = env[name];
-  if (raw === undefined || raw === null || raw === "") return fallback;
-  if (typeof raw !== "string" && typeof raw !== "number") {
-    throw new Error(name + " must be a positive integer");
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1 || value > hardMaximum) {
-    throw new Error(name + " must be between 1 and " + hardMaximum);
-  }
-  return value;
-}
-
-export function getNvidiaNimLimits(env = {}) {
+export function getNvidiaNimLimits() {
   return {
-    maxRequestsPerDay: configuredLimit(env, "NVIDIA_NIM_MAX_REQUESTS_PER_DAY", DEFAULT_MAX_REQUESTS_PER_DAY, HARD_MAX_REQUESTS_PER_DAY),
-    maxTokensPerDay: configuredLimit(env, "NVIDIA_NIM_MAX_TOKENS_PER_DAY", DEFAULT_MAX_TOKENS_PER_DAY, HARD_MAX_TOKENS_PER_DAY),
     maxInputBytes: MAX_INPUT_BYTES,
     maxOutputTokens: MAX_OUTPUT_TOKENS,
     defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
     maxTimeoutMs: MAX_TIMEOUT_MS,
   };
 }
-const MAX_OUTPUT_TOKENS = 4096;
-const DEFAULT_TIMEOUT_MS = 15000;
-const MAX_TIMEOUT_MS = 120000;
 const VERIFICATION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function isFreshAttestation(raw, now = Date.now()) {
@@ -197,53 +176,6 @@ async function readNvidiaNimStream(response, expectedModel) {
   return { output, model: returnedModel, usage };
 }
 
-async function reserveDailyQuota(db, provider, tokens, limits, now = new Date()) {
-  if (!db || typeof db.prepare !== "function") throw new Error("D1 quota store unavailable; inference blocked");
-  if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > limits.maxTokensPerDay) {
-    throw new Error("NVIDIA NIM token reservation exceeds the safe accounting range");
-  }
-  const day = now.toISOString().slice(0, 10);
-  const updatedAt = now.toISOString();
-  // Atomic reservation. Existing same-day limits can only tighten, never silently expand.
-  const result = await db.prepare(`
-    INSERT INTO inference_quota_daily
-      (quota_date, provider, requests_reserved, requests_used, tokens_reserved, tokens_used,
-       max_requests, max_tokens, status, updated_at)
-    VALUES (?, ?, 1, 0, ?, 0, ?, ?, 'active', ?)
-    ON CONFLICT(quota_date, provider) DO UPDATE SET
-      requests_reserved = inference_quota_daily.requests_reserved + 1,
-      tokens_reserved = inference_quota_daily.tokens_reserved + excluded.tokens_reserved,
-      max_requests = MIN(inference_quota_daily.max_requests, excluded.max_requests),
-      max_tokens = MIN(inference_quota_daily.max_tokens, excluded.max_tokens),
-      updated_at = excluded.updated_at
-    WHERE inference_quota_daily.status = 'active'
-      AND inference_quota_daily.requests_reserved + inference_quota_daily.requests_used < MIN(inference_quota_daily.max_requests, excluded.max_requests)
-      AND inference_quota_daily.tokens_reserved + inference_quota_daily.tokens_used + excluded.tokens_reserved <= MIN(inference_quota_daily.max_tokens, excluded.max_tokens)
-    RETURNING quota_date, provider, requests_reserved, tokens_reserved
-  `).bind(day, provider, tokens, limits.maxRequestsPerDay, limits.maxTokensPerDay, updatedAt).first();
-  if (!result) throw new Error("NVIDIA NIM daily usage quota is paused or unavailable; inference blocked");
-  return { day, tokens };
-}
-
-async function settleReservation(db, provider, reservation, actualTokens, now = new Date()) {
-  if (!Number.isSafeInteger(actualTokens) || actualTokens < 0 || actualTokens > reservation.tokens) {
-    // Keep the reservation consumed if provider usage is missing or exceeds the reservation.
-    throw new Error("NVIDIA NIM usage exceeded its reservation; quota remains conservatively reserved");
-  }
-  const result = await db.prepare(`
-    UPDATE inference_quota_daily
-    SET requests_reserved = requests_reserved - 1,
-        requests_used = requests_used + 1,
-        tokens_reserved = tokens_reserved - ?,
-        tokens_used = tokens_used + ?,
-        updated_at = ?
-    WHERE quota_date = ? AND provider = ?
-      AND requests_reserved >= 1 AND tokens_reserved >= ?
-    RETURNING requests_used, tokens_used
-  `).bind(reservation.tokens, actualTokens, now.toISOString(), reservation.day, provider, reservation.tokens).first();
-  if (!result) throw new Error("NVIDIA NIM quota settlement failed; reservation remains conservative");
-}
-
 /**
  * Cloudflare Workers-native NVIDIA NIM adapter.
  * Always uses the single approved Step 5 Preview model. Retries only an
@@ -277,7 +209,6 @@ export async function completeNvidiaNim(env, request, options = {}) {
     const provider = PROVIDER + ":" + model;
     let retry429 = true;
     while (true) {
-      const reservation = await reserveDailyQuota(env.DB, provider, inputBytes + outputTokens, config.limits, new Date(now));
       const requestStartedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort("NVIDIA NIM timeout"), config.timeout);
@@ -321,34 +252,31 @@ export async function completeNvidiaNim(env, request, options = {}) {
           cause_code: String(error?.cause?.code || "").slice(0, 80),
           cause_message: String(error?.cause?.message || "").slice(0, 180)
         }));
-        throw new Error("NVIDIA NIM request failed or timed out; reservation retained and replay blocked");
+        throw new Error("NVIDIA NIM request failed or timed out; replay blocked");
       } finally {
         clearTimeout(timer);
       }
       const responseReceivedAt = Date.now();
 
       if (response.status === 429 && retry429) {
-        // HTTP 429 is an explicit rejection. Release the unused token reservation,
-        // wait briefly, and retry this model once before moving to the next NIM model.
-        await settleReservation(env.DB, provider, reservation, 0, new Date());
+        // HTTP 429 is an explicit provider rejection. Retry this model once after a short delay.
         retry429 = false;
         await new Promise(resolve => setTimeout(resolve, 250));
         continue;
       }
       if (response.status === 404 || response.status === 410 || response.status === 429) {
         // These statuses indicate explicit rejection. There is no alternate model; stop here.
-        await settleReservation(env.DB, provider, reservation, 0, new Date());
         failures.push(model + ": HTTP " + response.status);
         break;
       }
       if (!response.ok) {
         // Treat all other failures, especially 5xx, as ambiguous and do not fail over.
-        throw new Error("NVIDIA NIM inference failed with HTTP " + response.status + "; reservation retained, replay blocked");
+        throw new Error("NVIDIA NIM inference failed with HTTP " + response.status + "; replay blocked");
       }
 
       if (!streamed) throw new Error("NVIDIA NIM returned no verified streaming completion; reservation retained");
       const { output, model: returnedModel, usage } = streamed;
-      await settleReservation(env.DB, provider, reservation, usage.promptTokens + usage.completionTokens, new Date());
+      await recordProviderUsage(env.DB, provider, usage.promptTokens, usage.completionTokens, 0, new Date());
       return {
         output,
         provider: PROVIDER,
