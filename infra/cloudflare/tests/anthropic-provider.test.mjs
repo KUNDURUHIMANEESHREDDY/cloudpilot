@@ -29,6 +29,25 @@ function createDb() {
       updated_at TEXT NOT NULL,
       PRIMARY KEY(quota_date, provider)
     );
+    CREATE TABLE nvidia_provider_registry (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      credential_binding TEXT NOT NULL,
+      allowed_environment TEXT NOT NULL DEFAULT 'development',
+      enabled INTEGER NOT NULL DEFAULT 0,
+      production_eligible INTEGER NOT NULL DEFAULT 0,
+      entitlement_status TEXT NOT NULL DEFAULT 'unverified',
+      max_requests_per_day INTEGER NOT NULL DEFAULT 10,
+      max_tokens_per_day INTEGER NOT NULL DEFAULT 20000,
+      max_cost_microunits INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(provider, model_id)
+    );
+    CREATE INDEX idx_nvidia_provider_registry_enabled
+      ON nvidia_provider_registry(enabled, allowed_environment);
   `);
   native.exec(spendMigration);
   native.exec(usageMigration);
