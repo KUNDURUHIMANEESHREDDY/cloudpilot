@@ -528,7 +528,7 @@ export const DASHBOARD_HTML = `<!doctype html>
     html += '<p class="small muted">Adding or replacing a key does not select a provider, enable inference, or bypass account entitlement and spend controls.</p></div>';
     html += '<div class="panel"><h2>Credential security</h2>';
     html += '<p class="small">API key values are sent directly to the control-plane server and written as Cloudflare Worker Secrets. They are never stored in D1/Postgres, returned by APIs, or saved in browser storage.</p>';
-    html += '<p class="small muted">Enter a provider key below to send it directly to the control-plane API. Keys are never retained in this page after the request. Every write also requires your separate approval credential. The Cloudflare API token stays server-side and is never sent to the browser.</p>';
+    html += '<p class="small muted">Enter a provider key below to send it directly to the control-plane API. The key is not placed in browser storage or returned by the API. Every write also requires your separate approval credential. The Cloudflare API token stays server-side and is never sent to the browser.</p>';
     if (!credentialData.management_ready) {
       html += '<p class="small muted">Secret writes are not configured. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_WORKER_SECRETS_API_TOKEN on the control-plane server. The token needs Workers Scripts Write permission for this Cloudflare account.</p>';
     } else {
