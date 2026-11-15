@@ -36,7 +36,7 @@ test("production release gate is independent of staging and requires enabled exe
   assert.match(release, /NVIDIA_NIM_EXECUTION_ENABLED/);
   assert.ok(release.includes(String.raw`CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"`));
   assert.ok(release.includes(String.raw`CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"`));
-  assert.match(release, /ANTHROPIC_MAX_MONTHLY_COST_CENTS/);
+  assert.doesNotMatch(release, /ANTHROPIC_MAX_(?:MONTHLY_COST_CENTS|REQUESTS_PER_DAY|REQUESTS_PER_MONTH)/);
 });
 
 test("production readiness requires the persistent runtime, planning, chat and execution switches", () => {
