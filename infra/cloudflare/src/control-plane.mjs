@@ -95,11 +95,9 @@ async function pollTelegramLogin(request, env) {
   if (challenge.status === "pending") return json({status:"pending"});
   if (challenge.status !== "approved") throw new ControlPlaneError(409, "dashboard_login_not_approved");
   const sessionToken = randomHex(32).toLowerCase(), tokenHash = await digestHex(sessionToken), expiresAt = new Date(nowMs + SESSION_TTL_MS).toISOString();
-  const results = await env.DB.batch([
-    env.DB.prepare("UPDATE control_plane_login_challenges SET status='consumed' WHERE id=? AND owner_id=? AND status='approved' AND expires_at>?").bind(id, owner, now),
-    env.DB.prepare("INSERT INTO control_plane_sessions (token_hash,owner_id,created_at,expires_at,last_seen_at) VALUES (?,?,?,?,?)").bind(tokenHash, owner, now, expiresAt, now),
-  ]);
-  if (Number(results?.[0]?.meta?.changes || 0) !== 1) throw new ControlPlaneError(409, "dashboard_login_concurrently_consumed");
+  const consumed = await env.DB.prepare("UPDATE control_plane_login_challenges SET status='consumed' WHERE id=? AND owner_id=? AND status='approved' AND expires_at>?").bind(id, owner, now).run();
+  if (Number(consumed?.meta?.changes || 0) !== 1) throw new ControlPlaneError(409, "dashboard_login_concurrently_consumed");
+  await env.DB.prepare("INSERT INTO control_plane_sessions (token_hash,owner_id,created_at,expires_at,last_seen_at) VALUES (?,?,?,?,?)").bind(tokenHash, owner, now, expiresAt, now).run();
   return json({status:"authenticated",expires_at:expiresAt}, 200, {"set-cookie":sessionCookie(sessionToken, Math.floor(SESSION_TTL_MS / 1000))});
 }
 export async function approveDashboardLogin(env, code, updateId) {
