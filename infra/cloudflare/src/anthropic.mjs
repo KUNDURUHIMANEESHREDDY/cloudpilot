@@ -53,8 +53,8 @@ export async function getAnthropicStatus(env = {}) {
   let ledgerAvailable = false;
   try {
     monthRow = await env.DB.prepare(
-      "SELECT COALESCE(SUM(request_count),0) AS requests, COALESCE(SUM(cost_micros),0) AS cost FROM inference_usage_events WHERE usage_month=? AND provider=?"
-    ).bind(monthKey(now), PROVIDER).first();
+      "SELECT COALESCE(SUM(request_count),0) AS requests, COALESCE(SUM(cost_micros),0) AS cost FROM inference_usage_events WHERE usage_month=? AND provider IN (?, ?)"
+    ).bind(monthKey(now), PROVIDER, providerKey).first();
     dayRow = await env.DB.prepare(
       "SELECT COALESCE(SUM(request_count),0) AS requests, COALESCE(SUM(token_count),0) AS tokens FROM inference_usage_events WHERE usage_date=? AND provider=?"
     ).bind(dayKey(now), providerKey).first();
