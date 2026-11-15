@@ -4,12 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import {
   completeAnthropic,
+  getAnthropicLimits,
   getAnthropicStatus,
   isAnthropicConfigured,
   isAnthropicProductionEligible,
 } from "../src/anthropic.mjs";
 
-const migration = readFileSync(new URL("../migrations/0023_anthropic_spend_budget.sql", import.meta.url), "utf8");
+const spendMigration = readFileSync(new URL("../migrations/0023_anthropic_spend_budget.sql", import.meta.url), "utf8");
+const usageMigration = readFileSync(new URL("../migrations/0024_uncapped_provider_usage_ledger.sql", import.meta.url), "utf8");
 const NOW = new Date("2026-11-14T12:00:00.000Z");
 
 function createDb() {
@@ -28,7 +30,8 @@ function createDb() {
       PRIMARY KEY(quota_date, provider)
     );
   `);
-  native.exec(migration);
+  native.exec(spendMigration);
+  native.exec(usageMigration);
   return {
     prepare(sql) {
       const statement = native.prepare(sql);
@@ -70,7 +73,7 @@ function successfulResponse(inputTokens = 12, outputTokens = 9) {
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
 
-test("Anthropic requires a real production key, exact model, and explicit terms/billing attestation", () => {
+test("Anthropic requires a production key, exact model, and explicit terms/billing attestation", () => {
   const db = createDb();
   try {
     const configured = env(db);
@@ -79,19 +82,13 @@ test("Anthropic requires a real production key, exact model, and explicit terms/
     assert.equal(isAnthropicProductionEligible({
       ...configured, ANTHROPIC_BILLING_AND_TERMS_ATTESTED: undefined,
     }), false);
-    assert.equal(isAnthropicConfigured({
-      ...configured, ANTHROPIC_MODEL_ID: "another-model",
-    }), false);
-    assert.equal(isAnthropicConfigured({
-      ...configured, ANTHROPIC_API_KEY: "",
-    }), false);
-    assert.equal(isAnthropicConfigured({
-      ...configured, CLOUDPILOT_ENV: "development",
-    }), false);
+    assert.equal(isAnthropicConfigured({ ...configured, ANTHROPIC_MODEL_ID: "another-model" }), false);
+    assert.equal(isAnthropicConfigured({ ...configured, ANTHROPIC_API_KEY: "" }), false);
+    assert.equal(isAnthropicConfigured({ ...configured, CLOUDPILOT_ENV: "development" }), false);
   } finally { db.close(); }
 });
 
-test("Anthropic completion uses the pinned Messages API and settles daily plus monthly budgets", async () => {
+test("Anthropic completion uses its pinned Messages API and records measured usage", async () => {
   const db = createDb();
   try {
     const configured = env(db);
@@ -122,51 +119,59 @@ test("Anthropic completion uses the pinned Messages API and settles daily plus m
     assert.equal(result.model, "claude-sonnet-5-5");
     assert.deepEqual(result.usage, { inputTokens: 12, outputTokens: 9, costMicros: 114 });
 
-    const daily = await db.prepare("SELECT * FROM inference_quota_daily").first();
-    assert.equal(daily.requests_reserved, 0);
-    assert.equal(daily.requests_used, 1);
-    assert.equal(daily.tokens_reserved, 0);
-    assert.equal(daily.tokens_used, 21);
-
-    const monthly = await db.prepare("SELECT * FROM inference_spend_monthly").first();
-    assert.equal(monthly.requests_reserved, 0);
-    assert.equal(monthly.requests_used, 1);
-    assert.equal(monthly.cost_reserved_micros, 0);
-    assert.equal(monthly.cost_used_micros, 114);
+    const event = await db.prepare("SELECT * FROM inference_usage_events").first();
+    assert.equal(event.provider, "anthropic:claude-sonnet-5-5");
+    assert.equal(event.request_count, 1);
+    assert.equal(event.token_count, 21);
+    assert.equal(event.cost_micros, 114);
 
     const status = await getAnthropicStatus(configured);
     assert.equal(status.status, "ready");
     assert.equal(status.production_eligible, true);
+    assert.equal(status.budget_mode, "unlimited");
     assert.equal(status.monthly_requests_reserved_and_used, 1);
     assert.equal(status.monthly_reserved_and_used_usd, 0.000114);
-    assert.equal(status.monthly_budget_usd, 5);
+    assert.equal(status.monthly_budget_usd, null);
+    assert.equal(status.monthly_request_limit, null);
+    assert.equal(status.daily_request_limit, null);
+    assert.equal(status.daily_token_limit, null);
   } finally { db.close(); }
 });
 
-test("monthly cost budget rejects a request before reaching Anthropic and releases the daily reservation", async () => {
+test("legacy spend and request quota environment values no longer block Anthropic requests", async () => {
   const db = createDb();
   try {
-    const configured = env(db, { ANTHROPIC_MAX_MONTHLY_COST_CENTS: "1" });
+    const configured = env(db, {
+      ANTHROPIC_MAX_MONTHLY_COST_CENTS: "1",
+      ANTHROPIC_MAX_REQUESTS_PER_MONTH: "1",
+      ANTHROPIC_MAX_REQUESTS_PER_DAY: "1",
+      ANTHROPIC_MAX_TOKENS_PER_DAY: "1",
+    });
+    assert.deepEqual(getAnthropicLimits(configured), {
+      inputBytes: 16000, outputTokens: 4096, timeoutMs: 30000,
+    });
     let calls = 0;
-    await assert.rejects(
-      completeAnthropic(configured, {
-        input: "Please plan a multi-step task.",
-        maxOutputTokens: 4096,
+    for (let i = 0; i < 3; i++) {
+      const result = await completeAnthropic(configured, {
+        input: "One more accepted request " + i,
+        maxOutputTokens: 32,
       }, {
         now: NOW,
-        fetch: async () => { calls++; return successfulResponse(); },
-      }),
-      /single-request reservation exceeds the configured monthly spend budget/
-    );
-    assert.equal(calls, 0);
-    const daily = await db.prepare("SELECT * FROM inference_quota_daily").first();
-    assert.equal(daily, null, "the one-request budget preflight blocks before reserving daily quota");
-    const monthly = await db.prepare("SELECT * FROM inference_spend_monthly").first();
-    assert.equal(monthly, null);
+        fetch: async () => { calls++; return successfulResponse(12, 9); },
+      });
+      assert.equal(result.output, "ANTHROPIC_OK");
+    }
+    assert.equal(calls, 3);
+    const aggregate = await db.prepare(
+      "SELECT SUM(request_count) AS requests, SUM(token_count) AS tokens, SUM(cost_micros) AS cost FROM inference_usage_events"
+    ).first();
+    assert.equal(aggregate.requests, 3);
+    assert.equal(aggregate.tokens, 63);
+    assert.equal(aggregate.cost, 342);
   } finally { db.close(); }
 });
 
-test("ambiguous transport errors are never retried and preserve spend reservations", async () => {
+test("ambiguous transport errors are never retried and do not invent usage", async () => {
   const db = createDb();
   try {
     let calls = 0;
@@ -178,15 +183,12 @@ test("ambiguous transport errors are never retried and preserve spend reservatio
       /outcome is ambiguous.*no retry attempted/
     );
     assert.equal(calls, 1);
-    const daily = await db.prepare("SELECT * FROM inference_quota_daily").first();
-    assert.equal(daily.requests_reserved, 1);
-    const monthly = await db.prepare("SELECT * FROM inference_spend_monthly").first();
-    assert.equal(monthly.requests_reserved, 1);
-    assert.ok(monthly.cost_reserved_micros > 0);
+    const row = await db.prepare("SELECT COUNT(*) AS count FROM inference_usage_events").first();
+    assert.equal(row.count, 0);
   } finally { db.close(); }
 });
 
-test("Anthropic 429 errors are not retried and retain the conservative reservation", async () => {
+test("Anthropic provider 429 responses are not retried", async () => {
   const db = createDb();
   try {
     let calls = 0;
@@ -198,12 +200,12 @@ test("Anthropic 429 errors are not retried and retain the conservative reservati
       /HTTP 429.*no retry attempted/
     );
     assert.equal(calls, 1);
-    const monthly = await db.prepare("SELECT * FROM inference_spend_monthly").first();
-    assert.equal(monthly.requests_reserved, 1);
+    const row = await db.prepare("SELECT COUNT(*) AS count FROM inference_usage_events").first();
+    assert.equal(row.count, 0);
   } finally { db.close(); }
 });
 
-test("the selected Anthropic adapter refuses an unverified API key before any network call", async () => {
+test("the Anthropic adapter blocks requests without the explicit billing attestation", async () => {
   const db = createDb();
   try {
     let calls = 0;
