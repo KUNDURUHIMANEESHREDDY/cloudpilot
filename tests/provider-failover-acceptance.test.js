@@ -4,10 +4,12 @@ import { completeNvidiaNim, NVIDIA_NIM_LIMITS } from "../infra/cloudflare/src/nv
 
 const request = { input: "Verify the NVIDIA-only CloudPilot inference path.", systemPrompt: "Be concise.", maxOutputTokens: 64, estimatedCostInr: 0 };
 
-function fakeDb({ quotaAvailable = true } = {}) {
+function fakeDb() {
   const calls = [];
+  const usage = { requests: 0, tokens: 0 };
   return {
     calls,
+    usage,
     prepare(sql) {
       return { bind(...params) { return { async first() {
         calls.push({ sql, params });
@@ -16,11 +18,14 @@ function fakeDb({ quotaAvailable = true } = {}) {
           provider: "nvidia-nim", endpoint: "https://integrate.api.nvidia.com",
           model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
           allowed_environment: "development", enabled: 1, production_eligible: 0,
-          entitlement_status: "developer_preview_verified", max_requests_per_day: 10,
-          max_tokens_per_day: 20000
+          entitlement_status: "developer_preview_verified"
         };
-        if (sql.includes("INSERT INTO inference_quota_daily")) return quotaAvailable ? { requests_reserved: 1, tokens_reserved: params[2] } : null;
-        if (sql.includes("UPDATE inference_quota_daily")) return { requests_used: 1, tokens_used: 20 };
+        if (sql.includes("INSERT INTO inference_usage_events")) {
+          usage.requests += 1;
+          usage.tokens += Number(params[4] || 0);
+          return { event_id: params[0] };
+        }
+        if (sql.includes("FROM inference_usage_events")) return { ...usage };
         return null;
       } }; } };
     }
@@ -38,7 +43,7 @@ function sseResponse(model, content, usage) {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-test("NVIDIA-only adapter sends one authenticated request and settles quota", async () => {
+test("NVIDIA-only adapter sends one authenticated request and records usage", async () => {
   const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
@@ -56,11 +61,11 @@ test("NVIDIA-only adapter sends one authenticated request and settles quota", as
     assert.equal(calls[0].init.headers.accept, "text/event-stream");
     assert.equal(JSON.parse(calls[0].init.body).stream, true);
     assert.deepEqual(JSON.parse(calls[0].init.body).stream_options, { include_usage: true });
-    assert.equal(DB.calls.length, 4);
+    assert.equal(DB.calls.length, 3);
     assert.match(DB.calls[0].sql, /SELECT enabled FROM nvidia_runtime_control/);
     assert.match(DB.calls[1].sql, /FROM nvidia_provider_registry/);
-    assert.match(DB.calls[2].sql, /INSERT INTO inference_quota_daily/);
-    assert.match(DB.calls[3].sql, /UPDATE inference_quota_daily/);
+    assert.match(DB.calls[2].sql, /INSERT INTO inference_usage_events/);
+    assert.deepEqual(DB.usage, { requests: 1, tokens: 20 });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -74,12 +79,18 @@ test("missing account-access verification blocks before network access", async (
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("quota exhaustion blocks before contacting NVIDIA", async () => {
-  const originalFetch = globalThis.fetch; let fetchCalls = 0;
-  globalThis.fetch = async () => { fetchCalls++; throw new Error("must not be called"); };
+test("legacy daily request and token quota settings no longer block NVIDIA inference", async () => {
+  const originalFetch = globalThis.fetch; let fetchCalls = 0; const DB = fakeDb();
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    return sseResponse("stepfun-ai/step-5-preview", "accepted", { prompt_tokens: 12, completion_tokens: 8 });
+  };
   try {
-    await assert.rejects(completeNvidiaNim(verifiedEnv(fakeDb({ quotaAvailable: false })), request), /daily usage quota is paused or unavailable/);
-    assert.equal(fetchCalls, 0);
+    const env = { ...verifiedEnv(DB), NVIDIA_NIM_MAX_REQUESTS_PER_DAY: "1", NVIDIA_NIM_MAX_TOKENS_PER_DAY: "1" };
+    const result = await completeNvidiaNim(env, request);
+    assert.equal(result.output, "accepted");
+    assert.equal(fetchCalls, 1);
+    assert.deepEqual(DB.usage, { requests: 1, tokens: 20 });
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -99,7 +110,7 @@ test("NVIDIA NIM retries one explicit HTTP 429 rejection on the same model", asy
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("streamed completion without verified token usage keeps its reservation and is never replayed", async () => {
+test("streamed completion without verified token usage is not replayed", async () => {
   const originalFetch = globalThis.fetch, calls = [], DB = fakeDb();
   globalThis.fetch = async (_url, init = {}) => {
     calls.push(init);
@@ -112,10 +123,10 @@ test("streamed completion without verified token usage keeps its reservation and
   try {
     await assert.rejects(
       completeNvidiaNim(verifiedEnv(DB), request),
-      /request failed or timed out; reservation retained and replay blocked/
+      /request failed or timed out; replay blocked/
     );
     assert.equal(calls.length, 1);
-    assert.equal(DB.calls.filter(call => call.sql.includes("UPDATE inference_quota_daily")).length, 0);
+    assert.equal(DB.usage.requests, 0, "unverified completions are not recorded as successful usage");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -154,14 +165,15 @@ test("positive estimated cost is allowed and does not block inference", async ()
     const result = await completeNvidiaNim(verifiedEnv(DB), { ...request, estimatedCostInr: 0.01 });
     assert.equal(result.output, "paid inference accepted");
     assert.equal(fetchCalls, 1);
-    assert.equal(DB.calls.length, 4);
+    assert.equal(DB.calls.length, 3);
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("NVIDIA limits remain bounded by conservative daily request and token caps", () => {
-  assert.equal(NVIDIA_NIM_LIMITS.maxRequestsPerDay, 10);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTokensPerDay, 20000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxInputBytes, 8000);
-  assert.equal(NVIDIA_NIM_LIMITS.maxOutputTokens, 4096);
-  assert.equal(NVIDIA_NIM_LIMITS.maxTimeoutMs, 120000);
+test("NVIDIA keeps only per-request technical payload and timeout safeguards", () => {
+  assert.deepEqual(NVIDIA_NIM_LIMITS, {
+    maxInputBytes: 8000,
+    maxOutputTokens: 4096,
+    defaultTimeoutMs: 15000,
+    maxTimeoutMs: 120000
+  });
 });
