@@ -22,8 +22,8 @@ test("production autonomy switches stay ON while provider eligibility remains an
   assert.match(config, /CLOUDPILOT_MODEL_PROVIDER\s*=\s*"anthropic"/);
   assert.match(config, /CLOUDPILOT_MODEL_ID\s*=\s*"claude-sonnet-5-5"/);
   assert.match(config, /ANTHROPIC_MODEL_ID\s*=\s*"claude-sonnet-5-5"/);
-  assert.match(config, /ANTHROPIC_MAX_MONTHLY_COST_CENTS\s*=\s*"500"/);
-  assert.match(config, /ANTHROPIC_MAX_REQUESTS_PER_DAY\s*=\s*"25"/);
+  assert.doesNotMatch(config, /ANTHROPIC_MAX_(?:MONTHLY_COST_CENTS|REQUESTS_PER_DAY|TOKENS_PER_DAY|REQUESTS_PER_MONTH)/);
+  assert.doesNotMatch(config, /NVIDIA_NIM_MAX_(?:REQUESTS_PER_DAY|TOKENS_PER_DAY)/);
   assert.doesNotMatch(config, /ANTHROPIC_API_KEY|ANTHROPIC_BILLING_AND_TERMS_ATTESTED/,
     "Anthropic API credentials and commercial enrollment attestation must remain out-of-band Worker secrets");
 });
