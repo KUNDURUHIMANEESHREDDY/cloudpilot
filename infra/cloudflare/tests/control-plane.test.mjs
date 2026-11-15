@@ -149,12 +149,18 @@ test("cookie-authenticated state changes reject cross-origin requests", async ()
   } finally { close(); }
 });
 
-test("overview and task list read existing owner-scoped D1 data without writing", async () => {
+test("overview returns owner-scoped dashboard activity and seven-day task volume without writing", async () => {
   const { DB, sqlite, close } = createD1();
   const previousFetch = globalThis.fetch;
   try {
     await seedTask(sqlite, "task-owner", "approval-owner", OWNER);
     await seedTask(sqlite, "task-other-owner", "approval-other", "999999");
+    const activityAt = new Date().toISOString();
+    sqlite.prepare("UPDATE tasks SET created_at=?,updated_at=? WHERE id=?").run(activityAt, activityAt, "task-owner");
+    sqlite.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
+      .run("task-owner", "task.created", "Owner task was recorded", activityAt);
+    sqlite.prepare("INSERT INTO task_events (task_id,event_type,detail,created_at) VALUES (?,?,?,?)")
+      .run("task-other-owner", "task.created", "Other owner's private event", activityAt);
     globalThis.fetch = async (input) => {
       assert.match(String(input), /\/ready$/);
       return new Response(JSON.stringify({
@@ -169,8 +175,17 @@ test("overview and task list read existing owner-scoped D1 data without writing"
     const overview = await overviewResponse.json();
     assert.equal(overview.database.provider, "cloudflare-d1");
     assert.equal(overview.counts.tasks, 1);
+    assert.equal(overview.counts.tasks_last_7d, 1);
+    assert.equal(overview.counts.tasks_previous_7d, 0);
     assert.equal(overview.readiness.planner, "d1-native");
     assert.equal(overview.readiness.autonomy.execution_enabled, true);
+    assert.equal(overview.recent_tasks.length, 1);
+    assert.equal(overview.recent_tasks[0].id, "task-owner");
+    assert.equal(overview.recent_activity.length, 1);
+    assert.equal(overview.recent_activity[0].task_id, "task-owner");
+    assert.equal(overview.recent_activity[0].detail, "Owner task was recorded");
+    assert.equal(overview.activity_by_day.length, 7);
+    assert.equal(overview.activity_by_day.reduce((total, day) => total + day.count, 0), 1);
     const tasksResponse = await handleControlPlaneRequest(request("/v1/tasks"), makeEnv(DB));
     const tasks = await tasksResponse.json();
     assert.equal(tasks.tasks.length, 1);
@@ -182,7 +197,6 @@ test("overview and task list read existing owner-scoped D1 data without writing"
     close();
   }
 });
-
 test("task approval writes only to the existing D1 ledger, audits the decision and queues gated dispatch", async () => {
   const { DB, sqlite, close } = createD1();
   try {
@@ -319,6 +333,10 @@ test("dashboard is served with a per-response CSP nonce and D1 control-plane wor
   assert.match(html, /--background:oklch/);
   assert.match(html, /class="sidebar"/);
   assert.match(html, /data-tab="providers"/);
+  assert.match(html, /class="hero-banner"/);
+  assert.match(html, /Task intake/);
+  assert.match(html, /Recent activity/);
+  assert.match(html, /data-go-tab="providers"/);
   assert.doesNotMatch(html, /color-scheme:dark|content="dark"/);
   const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)[1];
   assert.doesNotThrow(() => new Function(script));
