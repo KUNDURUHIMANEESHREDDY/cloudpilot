@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionPlan, PlannedStep } from "./planner.js";
 import { STATIC_AGENT_CATALOGUE, type AgentCatalogue } from "./catalogue.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
+import {
+  MAX_DELEGATION_DEPTH, ROOT_DELEGATION_SCOPE, riskRank, validateDelegationRequest,
+  DelegationError,
+  type DelegationGateway, type DelegationScope
+} from "./delegation.js";
 
 export interface AgentExecutionContext {
   taskId: string;
@@ -9,6 +14,7 @@ export interface AgentExecutionContext {
   step: PlannedStep;
   dependencyResults: Readonly<Record<string, unknown>>;
   signal: AbortSignal;
+  delegation?: DelegationGateway;
 }
 export interface StepLifecycleHandlers {
   onStarted?: (stepId: string,agentId: string,executionId: string) => Promise<void>;
@@ -94,6 +100,10 @@ export class AgentCoordinator {
   }
 
   async execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>> = {}, handlers: StepLifecycleHandlers = {}): Promise<Readonly<Record<string, unknown>>> {
+    return this.#execute(plan, signal, ownerId, completedResults, handlers, ROOT_DELEGATION_SCOPE);
+  }
+
+  async #execute(plan: ExecutionPlan, signal: AbortSignal, ownerId: string, completedResults: Readonly<Record<string, unknown>>, handlers: StepLifecycleHandlers, scope: DelegationScope): Promise<Readonly<Record<string, unknown>>> {
     for (const step of plan.steps) {
       const alreadyCompleted = Object.prototype.hasOwnProperty.call(completedResults, step.id);
       if (alreadyCompleted) continue;
@@ -123,7 +133,10 @@ export class AgentCoordinator {
           const result = await semaphore.run(
             () => this.#global.run(async () => {
               await handlers.onStarted?.(step.id,step.agentId,executionId);
-              return executor.execute({ taskId: plan.taskId, ownerId, step, dependencyResults, signal });
+              return executor.execute({
+                taskId: plan.taskId, ownerId, step, dependencyResults, signal,
+                delegation: this.#delegationGateway(plan, ownerId, signal, handlers, step, scope)
+              });
             },signal),
             signal
           );
@@ -161,5 +174,58 @@ export class AgentCoordinator {
       }
     }
     return Object.freeze(Object.fromEntries(results));
+  }
+
+  /**
+   * Builds the per-step delegation gateway. A delegated subtask runs as a real,
+   * observed single-step plan through the same semaphore and lifecycle path as a
+   * top-level step, so every hop inherits concurrency limits, abort propagation
+   * and audit handlers. Delegation can never escalate privileges: the requested
+   * capabilities must be inside both the target agent's grant and the parent
+   * step's grant, the risk may not exceed the parent step's risk, the target
+   * agent may not already be active in the chain, and the total chain depth is
+   * bounded by MAX_DELEGATION_DEPTH.
+   */
+  #delegationGateway(plan: ExecutionPlan, ownerId: string, signal: AbortSignal, handlers: StepLifecycleHandlers, parentStep: PlannedStep, scope: DelegationScope): DelegationGateway {
+    let counter = 0;
+    return {
+      delegate: async (request) => {
+        if (signal.aborted) throw signal.reason ?? new Error("Execution cancelled");
+        const validated = validateDelegationRequest(request);
+        const allowedDepth = Math.min(validated.maxDepth ?? MAX_DELEGATION_DEPTH, MAX_DELEGATION_DEPTH);
+        if (scope.depth + 1 > allowedDepth) throw new DelegationError("Delegation depth limit exceeded");
+        const agent = this.#catalogue.get(validated.delegateTo);
+        if (!agent || !this.#executors.has(validated.delegateTo)) {
+          throw new DelegationError("Delegation target has no registered executor: " + validated.delegateTo);
+        }
+        if (scope.ancestry.includes(validated.delegateTo)) {
+          throw new DelegationError("Delegation cycle detected: the target agent is already active in this delegation chain");
+        }
+        const ungranted = validated.capabilities.filter((capability) =>
+          !agent.capabilities.includes(capability) || !parentStep.capabilities.includes(capability)
+        );
+        if (ungranted.length > 0) throw new DelegationError("Delegation requests capabilities outside the parent step or target agent grant");
+        if (riskRank(validated.risk) > riskRank(parentStep.risk)) {
+          throw new DelegationError("Delegated subtask risk cannot exceed the parent step risk");
+        }
+        counter += 1;
+        const childStepId = (parentStep.id + ".d" + (scope.depth + 1) + "x" + counter).slice(0, 64);
+        const childStep: PlannedStep = {
+          id: childStepId,
+          agentId: validated.delegateTo,
+          objective: validated.objective,
+          capabilities: [...validated.capabilities],
+          risk: validated.risk,
+          dependsOn: []
+        };
+        const childPlan: ExecutionPlan = {
+          version: 1, taskId: plan.taskId, steps: [childStep],
+          provider: plan.provider, model: plan.model, createdAt: new Date().toISOString()
+        };
+        const childScope: DelegationScope = { ancestry: [...scope.ancestry, validated.delegateTo], depth: scope.depth + 1 };
+        const results = await this.#execute(childPlan, signal, ownerId, {}, handlers, childScope);
+        return results[childStepId];
+      }
+    };
   }
 }

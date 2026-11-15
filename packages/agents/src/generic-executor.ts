@@ -5,10 +5,14 @@ import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
 
 interface AgentReply {
-  type: "tool_call" | "final";
+  type: "tool_call" | "final" | "delegate";
   capability?: string;
   input?: Record<string, unknown>;
   result?: unknown;
+  delegateTo?: string;
+  objective?: string;
+  capabilities?: string[];
+  risk?: string;
 }
 
 export const TOOL_CONTRACT = [
@@ -16,8 +20,9 @@ export const TOOL_CONTRACT = [
   "Every real-world action must be a tool call. Never invent repository contents, tool results, test results, prices, approvals, or deployments.",
   "The tool gateway independently enforces repository allowlists, private-repository policy, zero-spend policy, capability grants and human approvals.",
   "If a tool reports that owner approval is required, the task pauses. Do not simulate the action.",
+  "You may delegate a bounded subtask to another configured agent by returning {\"type\":\"delegate\",\"delegateTo\":\"agent-id\",\"objective\":\"...\",\"capabilities\":[\"exact.capability\"],\"risk\":\"low\"}. Delegation is only permitted inside this step's own capability grant and risk level; the coordinator rejects escalation, cycles and excessive depth.",
   "If blocked by missing access, missing evidence, approval, configuration, or tests, report that explicitly in the final result.",
-  "Return only JSON with double-quoted keys: {\"type\":\"tool_call\",\"capability\":\"exact.capability\",\"input\":{...}} or {\"type\":\"final\",\"result\":{...}}.",
+  "Return only JSON with double-quoted keys: {\"type\":\"tool_call\",\"capability\":\"exact.capability\",\"input\":{...}}, {\"type\":\"delegate\",...} or {\"type\":\"final\",\"result\":{...}}.",
   "Do not include credentials, tokens, private keys, or other secrets in tool inputs or final output."
 ].join("\n");
 
@@ -83,6 +88,23 @@ export class GenericAgentExecutor implements AgentExecutor {
       const parsed = reply as AgentReply;
       if (parsed.type === "final") {
         return { agentId: this.agentId, provider: response.provider, model: response.model, toolCalls: history.length, result: parsed.result ?? null };
+      }
+      if (parsed.type === "delegate") {
+        if (!context.delegation) throw new Error("Agent attempted to delegate but delegation is not available in this execution context");
+        if (typeof parsed.delegateTo !== "string" || typeof parsed.objective !== "string" || !Array.isArray(parsed.capabilities) || typeof parsed.risk !== "string") {
+          throw new Error("Agent delegation reply does not match the delegation schema");
+        }
+        const delegated = await context.delegation.delegate({
+          delegateTo: parsed.delegateTo,
+          objective: parsed.objective,
+          capabilities: parsed.capabilities,
+          risk: parsed.risk as import("../../contracts/src/index.js").RiskLevel
+        });
+        const serialized = JSON.stringify(delegated) ?? "null";
+        if (serialized.length > 100000) throw new Error("Delegated result exceeds the agent context limit");
+        history.push({ capability: "agent.delegation:" + parsed.delegateTo, output: delegated });
+        if (history.length > 12) history.shift();
+        continue;
       }
       if (parsed.type !== "tool_call" || typeof parsed.capability !== "string" || !parsed.input || typeof parsed.input !== "object" || Array.isArray(parsed.input)) {
         throw new Error("Agent response does not match the tool-call schema");
