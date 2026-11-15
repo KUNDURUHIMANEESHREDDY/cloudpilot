@@ -269,14 +269,14 @@ export async function makeReply(update,env){
  else if(/^(?:what is )?(?:the )?nvidia(?: nim)? status$/.test(normalizedText)) nvidiaAction="status";
  if(nvidiaAction==="off"){
   await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,false);
-  return command==="/models"||command==="/model" ? "CloudPilot model service is OFF. New inference requests are blocked immediately." : "NVIDIA NIM service is OFF. New inference requests are blocked immediately; entitlement and quota records are unchanged.";
+  return command==="/models"||command==="/model" ? "CloudPilot model service is OFF. New inference requests are blocked immediately." : "NVIDIA NIM service is OFF. New inference requests are blocked immediately; usage records are unchanged.";
  }
  if(nvidiaAction==="on"){
    if(isProductionModelEnvironment(env)){
     if(!isModelProviderConfigured(env))return "Model service remains OFF. No external provider has verified production eligibility; NVIDIA Developer Program preview access is not production-eligible. No inference request was sent.";
     if(!isModelPlanningEnabled(env)&&!isModelExecutionEnabled(env))return "Model service remains OFF because production planning and execution flags are disabled.";
     await setNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID,true);
-    return "Configured external model provider service is ON. Billing and usage limits are enforced by its registered adapter. Owner approval gates remain active. No inference request was sent.";
+    return "Configured external model provider service is ON. CloudPilot does not impose internal spend or request quotas; provider account billing and rate limits still apply. Owner approval gates remain active. No inference request was sent.";
    }
 
   if(!isNvidiaNimConfigured(env))return "NVIDIA NIM remains OFF. Developer Program access verification, approved-model allowlist, API secret, endpoint, or timeout configuration is missing or expired. No inference request was sent.";
@@ -293,18 +293,19 @@ export async function makeReply(update,env){
   const entitlement=!production&&isNvidiaNimDeveloperAccessConfirmed(env);
   const providerConfigured=isNvidiaNimConfigured(env);
   const day=new Date().toISOString().slice(0,10);
-  const quota=await env.DB.prepare("SELECT SUM(requests_reserved) AS requests_reserved,SUM(requests_used) AS requests_used,SUM(tokens_reserved) AS tokens_reserved,SUM(tokens_used) AS tokens_used,MAX(status) AS status FROM inference_quota_daily WHERE quota_date=? AND provider LIKE 'nvidia-nim:%'").bind(day).first();
-  return "NVIDIA NIM status\nEnvironment: "+(production?"production":"development")+
-   "\nService: "+(enabled?"ON":"OFF (default; fail-closed)")+"\nEndpoint: https://integrate.api.nvidia.com"+
-   "\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel: "+(modelPresent?"configured":"missing")+
-   (production?"\nProduction entitlement: NOT ESTABLISHED; Developer Program preview endpoint is not production-eligible.":
-   "\nDeveloper access review: "+(entitlement?"current":"missing or expired"))+
-   "\nProvider configuration eligible: "+(providerConfigured?"yes":"no")+
-   "\nDaily quota ledger: "+(quota?.status||"not yet initialized")+
-   "\nProduction inference: "+(production?"BLOCKED":"not available outside the private development path")+
-   "\nModel/provider fallback: prohibited (Step-5 only)"+
-   "\nAmbiguous failures: no replay; reservation retained"+
-   "\nOwner approval: required for task execution. No inference was sent by this status command.";
+  const usage=await env.DB.prepare("SELECT COALESCE(SUM(request_count),0) AS requests,COALESCE(SUM(token_count),0) AS tokens FROM inference_usage_events WHERE usage_date=? AND provider LIKE 'nvidia-nim:%'").bind(day).first();
+  return "NVIDIA NIM status\\nEnvironment: "+(production?"production":"development")+
+   "\\nService: "+(enabled?"ON":"OFF (default; fail-closed)")+"\\nEndpoint: https://integrate.api.nvidia.com"+
+   "\\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\\nModel: "+(modelPresent?"configured":"missing")+
+   (production?"\\nProduction entitlement: NOT ESTABLISHED; Developer Program preview endpoint is not production-eligible.":
+   "\\nDeveloper access review: "+(entitlement?"current":"missing or expired"))+
+   "\\nProvider configuration eligible: "+(providerConfigured?"yes":"no")+
+   "\\nUsage recorded today: "+Number(usage?.requests||0)+" requests / "+Number(usage?.tokens||0)+" tokens"+
+   "\\nCloudPilot spend/request quotas: none; provider account limits still apply"+
+   "\\nProduction inference: "+(production?"BLOCKED":"not available outside the private development path")+
+   "\\nModel/provider fallback: prohibited (Step-5 only)"+
+   "\\nAmbiguous failures: no automatic retry; the provider may have processed the request"+
+   "\\nOwner approval: required for task execution. No inference was sent by this status command.";
  }
 
  if(command==="/provider"){ const enabled=await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID); const status=await getModelProviderStatus(env,enabled); if(!isProductionModelEnvironment(env)){ const keyPresent=typeof env.NVIDIA_NIM_API_KEY==="string"&&env.NVIDIA_NIM_API_KEY.trim().length>0; const modelPresent=typeof env.NVIDIA_NIM_MODEL==="string"&&env.NVIDIA_NIM_MODEL.trim().length>0; return "CloudPilot inference provider\nProvider: NVIDIA NIM\nAPI key secret: "+(keyPresent?"present (value protected)":"missing")+"\nModel configured: "+(modelPresent?"yes":"no")+"\nInference: "+(enabled&&status.status==="ready"?"eligible for the configured development path":"LOCKED by production eligibility, configuration, or runtime gate")+"\nProvider billing and any account-level spend controls are managed by NVIDIA.\nPaid/external fallback: none. No inference was sent by this status command."; } return "CloudPilot inference provider\nProvider: "+status.provider+"\nModel: "+(status.model_id||"not configured")+"\nEnvironment: "+status.environment+"\nProvider eligibility: "+(status.status==="ready"?"verified":"LOCKED")+"\nRuntime switch: "+(enabled?"ON":"OFF")+"\nPlanning flag: "+(status.planning_enabled?"enabled":"disabled")+"\nExecution flag: "+(status.execution_enabled?"enabled":"disabled")+"\nReason: "+(status.reason||"none")+"\nRegistered adapters: "+(status.catalog||[]).map(item=>item.id+":"+item.adapter_status).join(", ")+"\nCredentials: protected Worker secrets; values are never displayed.\nNo inference was sent by this status command.";}
@@ -563,21 +564,19 @@ export async function makeReply(update,env){
    if(!enabled||!isNvidiaNimConfigured(env)||!(await getNvidiaRuntimeEnabled(env.DB,env.TELEGRAM_OWNER_ID)))return "NVIDIA NIM live check blocked by the service, production eligibility, or execution gate. No inference was sent.";
    const provider="nvidia-nim:"+String(env.NVIDIA_NIM_MODEL||"");
    const day=new Date().toISOString().slice(0,10);
-   const quotaSql="SELECT requests_reserved,requests_used,tokens_reserved,tokens_used FROM inference_quota_daily WHERE quota_date=? AND provider=?";
-   const before=await env.DB.prepare(quotaSql).bind(day,provider).first()||{};
+   const usageSql="SELECT COALESCE(SUM(request_count),0) AS requests,COALESCE(SUM(token_count),0) AS tokens FROM inference_usage_events WHERE usage_date=? AND provider=?";
+   const before=await env.DB.prepare(usageSql).bind(day,provider).first()||{};
    try{
     const completion=await completeNvidiaNim(env,{input:"Reply with exactly NIM_OK.",systemPrompt:"Return exactly NIM_OK and no other text.",maxOutputTokens:128});
-    const after=await env.DB.prepare(quotaSql).bind(day,provider).first()||{};
-    const settled=Number(after.requests_used||0)===Number(before.requests_used||0)+1
-      &&Number(after.requests_reserved||0)===Number(before.requests_reserved||0)
-      &&Number(after.tokens_used||0)>Number(before.tokens_used||0);
-    return "NVIDIA NIM LIVE CHECK "+liveCheck[1]+"\nResult: "+completion.output.trim()
-      +"\nProvider: "+completion.provider+"\nReturned model: "+completion.model
-      +"\nLatency: "+completion.latencyMs+" ms"
-      +"\nUsage: "+completion.usage.inputTokens+" input / "+completion.usage.outputTokens+" output tokens"
-      +"\nD1 quota settlement: "+(settled?"CONFIRMED":"NOT CONFIRMED")
-      +"\nRequests reserved/used: "+Number(after.requests_reserved||0)+"/"+Number(after.requests_used||0)
-      +"\nTokens reserved/used: "+Number(after.tokens_reserved||0)+"/"+Number(after.tokens_used||0)
+    const after=await env.DB.prepare(usageSql).bind(day,provider).first()||{};
+    const recorded=Number(after.requests||0)===Number(before.requests||0)+1
+      &&Number(after.tokens||0)>Number(before.tokens||0);
+    return "NVIDIA NIM LIVE CHECK "+liveCheck[1]+"\\nResult: "+completion.output.trim()
+      +"\\nProvider: "+completion.provider+"\\nReturned model: "+completion.model
+      +"\\nLatency: "+completion.latencyMs+" ms"
+      +"\\nUsage: "+completion.usage.inputTokens+" input / "+completion.usage.outputTokens+" output tokens"
+      +"\\nD1 usage record: "+(recorded?"CONFIRMED":"NOT CONFIRMED")
+      +"\\nRequests/tokens recorded today: "+Number(after.requests||0)+"/"+Number(after.tokens||0)
 
    }catch(error){
     return "NVIDIA NIM live check failed. No provider fallback or replay was attempted. "+String(error instanceof Error?error.message:"provider error").slice(0,180);
