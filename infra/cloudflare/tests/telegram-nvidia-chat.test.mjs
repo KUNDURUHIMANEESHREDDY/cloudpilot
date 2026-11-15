@@ -14,6 +14,7 @@ function streamedNimResponse(content, promptTokens = 12, completionTokens = 5) {
 
 function fakeDb() {
   const quota = { requests_reserved: 0, requests_used: 0, tokens_reserved: 0, tokens_used: 0, cost_microunits: 0 };
+  const usage = { requests: 0, tokens: 0 };
   return {
     prepare(sql) {
       let values = [];
@@ -22,6 +23,12 @@ function fakeDb() {
         async all() { return { results: [] }; },
         async first() {
           if (sql.includes("SELECT enabled FROM nvidia_runtime_control")) return { enabled: 1 };
+          if (sql.includes("FROM inference_usage_events")) return { ...usage };
+          if (sql.includes("INSERT INTO inference_usage_events")) {
+            usage.requests += 1;
+            usage.tokens += Number(values[4] || 0);
+            return { event_id: values[0] };
+          }
           if (sql.includes("FROM nvidia_provider_registry")) return {
             provider: "nvidia-nim", endpoint: "https://integrate.api.nvidia.com",
             model_id: "stepfun-ai/step-5-preview", credential_binding: "NVIDIA_NIM_API_KEY",
@@ -96,7 +103,7 @@ test("ordinary owner messages are sent to NVIDIA NIM when every safety gate pass
   }
 });
 
-test("unique NVIDIA live-check command confirms returned model, latency, and D1 settlement", async () => {
+test("unique NVIDIA live-check confirms model, latency, and uncapped D1 usage accounting", async () => {
   const originalFetch = globalThis.fetch;
   let requestBody;
   globalThis.fetch = async (_url, options) => {
@@ -119,7 +126,8 @@ test("unique NVIDIA live-check command confirms returned model, latency, and D1 
     assert.match(reply, /Result: NIM_OK/);
     assert.match(reply, /Returned model: stepfun-ai\/step-5-preview/);
     assert.match(reply, /Latency: \d+ ms/);
-    assert.match(reply, /D1 quota settlement: CONFIRMED/);
+    assert.match(reply, /D1 usage record: CONFIRMED/);
+    assert.match(reply, /Requests\/tokens recorded today: 1\/11/);
     assert.equal(requestBody.max_tokens, 128);
   } finally {
     globalThis.fetch = originalFetch;
