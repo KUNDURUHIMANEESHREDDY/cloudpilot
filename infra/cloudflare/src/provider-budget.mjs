@@ -54,8 +54,8 @@ export async function recordProviderUsage(db, provider, inputTokens, outputToken
   }
   const date = now instanceof Date ? now : new Date(now);
   await db.prepare(
-    "INSERT INTO inference_usage_events (event_id,usage_date,usage_month,provider,request_count,token_count,cost_micros,recorded_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), dayKey(date), monthKey(date), provider, inputTokens + outputTokens, costMicros, date.toISOString()).run();
+    "INSERT INTO inference_usage_events (event_id,usage_date,usage_month,provider,request_count,token_count,cost_micros,recorded_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?) RETURNING event_id"
+  ).bind(crypto.randomUUID(), dayKey(date), monthKey(date), provider, inputTokens + outputTokens, costMicros, date.toISOString()).first();
   return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, costMicros };
 }
 
