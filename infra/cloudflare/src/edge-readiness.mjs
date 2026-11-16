@@ -84,9 +84,14 @@ export async function getD1NativeReadiness(env) {
     return notReady();
   }
 
-  const mem0Health = await env.DB.prepare(
-    "SELECT id,scheduled_at FROM runtime_heartbeats WHERE id LIKE 'mem0-health:%' ORDER BY scheduled_at DESC LIMIT 1",
-  ).first();
+  let mem0Health;
+  try {
+    mem0Health = await env.DB.prepare(
+      "SELECT id,scheduled_at FROM runtime_heartbeats WHERE id LIKE 'mem0-health:%' ORDER BY scheduled_at DESC LIMIT 1",
+    ).first();
+  } catch {
+    return notReady();
+  }
   const mem0Status = String(mem0Health?.id || "").split(":")[1] || "unknown";
   const checkedAt = mem0Health?.scheduled_at || null;
   const checkedMs = checkedAt ? Date.parse(checkedAt) : 0;

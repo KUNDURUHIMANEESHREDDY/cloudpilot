@@ -318,6 +318,41 @@ test("provider page reads D1-native readiness in-process without an HTTP self-re
   }
 });
 
+test("provider readiness fails closed when the heartbeat query fails after schema checks", async () => {
+  const { DB, close } = createD1();
+  try {
+    let heartbeatQueryAttempted = false;
+    const failingHeartbeatDB = {
+      prepare(sql) {
+        if (sql.includes("SELECT id,scheduled_at FROM runtime_heartbeats WHERE id LIKE 'mem0-health:%'")) {
+          return {
+            async first() {
+              heartbeatQueryAttempted = true;
+              throw new Error("simulated heartbeat read failure");
+            },
+          };
+        }
+        return DB.prepare(sql);
+      },
+      batch: (...statements) => DB.batch(...statements),
+    };
+    const response = await handleControlPlaneRequest(
+      request("/v1/providers"),
+      makeEnv(failingHeartbeatDB),
+    );
+    assert.equal(heartbeatQueryAttempted, true, "schema checks must pass before the heartbeat query");
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.edge_status, "not_ready");
+    assert.equal(body.active_provider, "unconfigured");
+    assert.equal(body.inference_status, "unknown");
+    assert.equal(body.reason, null);
+    assert.equal(body.credential_values_exposed, false);
+  } finally {
+    close();
+  }
+});
+
 test("provider keys are written server-side as Worker Secrets and never returned", async () => {
   const { DB, close } = createD1();
   const previousFetch = globalThis.fetch;
