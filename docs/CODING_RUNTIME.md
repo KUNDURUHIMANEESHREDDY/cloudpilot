@@ -13,12 +13,11 @@ The existing D1-native agent dispatcher claims and executes the approved plan on
 The `coding_workspace` tool supports:
 
 - `checkout`: shallow, single-branch checkout of the exact allowlisted repository's `main`.
-- `status`, `read_file`, `diff`, `checkpoint`: inspect or persist workspace state.
-- `apply_patch`: apply a bounded unified text patch to safe relative paths.
-- `run_command`: execute a bounded argv command from a restricted read-only inspection allowlist. Language runtimes, package managers, shells, command chaining, recursive hidden-file scans and commands that can invoke other executables are rejected.
+- `list_files`, `status`, `read_file`, `diff`, `checkpoint`: inspect or persist workspace state. File listing and reads reject symbolic links and omit hidden/credential paths.
+- `apply_patch`: apply a bounded unified text patch to safe relative paths; symbolic links, workflow files, secrets and Worker/container configuration are rejected.
 - `commit_push`: perform the separately approved commit and push described below.
 
-The coding-session policy disables test, check, lint, format, typecheck, build and dependency-install commands. The autonomous loop does not expose Python, Node, Go or package-manager command execution. It edits source through bounded unified patches. This prohibition applies to the coding worker; it does not change the repository's CI configuration.
+The autonomous loop exposes no general-purpose command execution. It edits source through bounded unified patches. Tests, checks, builds, linters, formatters, type checks and dependency installs are not part of this runtime. This prohibition applies to the coding worker; it does not change the repository's CI configuration.
 
 ## Repository and credential boundaries
 
@@ -45,9 +44,8 @@ Do not enable the runtime until all of these are confirmed:
 3. The GitHub App ID, installation ID and private key are configured as Worker secrets/vars, and the App has `contents:write` access to the intended private repository only.
 4. The exact Shadow Hunter repository identifier is confirmed and added to `CLOUDPILOT_CODING_ALLOWED_REPOSITORIES`.
 5. Production model execution is enabled with a configured, production-eligible provider, and the CloudPilot agent-execution flag is explicitly enabled.
-6. The exact Shadow Hunter repository identifier is confirmed and added to `CLOUDPILOT_CODING_ALLOWED_REPOSITORIES`.
-5. A controlled owner-approved checkout and read-only workspace operation succeeds before enabling code writes.
-6. A separate explicit owner approval is required for every `commit_push` action.
+6. A controlled owner-approved checkout and read-only workspace operation succeeds before enabling code writes.
+7. A separate explicit owner approval is required for every `commit_push` action.
 
 No production deployment, container start, repository checkout, test run or live GitHub App token exchange has been performed as part of the source implementation. Runtime compatibility, private Git transport, snapshots, billing and push behavior remain unverified until the gates above are completed.
 
