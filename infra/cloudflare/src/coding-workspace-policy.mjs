@@ -7,9 +7,9 @@ const ALLOWED_COMMANDS = new Set([
   "npm", "pnpm", "python3", "rg", "sed", "sort", "tail", "wc",
 ]);
 const BLOCKED_GIT_COMMANDS = new Set([
-  "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean",
+  "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "config",
   "clone", "commit", "fetch", "init", "merge", "pull", "push", "rebase",
-  "reset", "restore", "revert", "switch", "tag",
+  "reset", "restore", "revert", "switch", "tag", "update-index", "symbolic-ref",
 ]);
 const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
 const SECRET_PATTERN = /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/;
