@@ -43,6 +43,68 @@ export async function getNvidiaRuntimeEnabled(db, ownerId) {
   }
 }
 
+async function getCodingRuntimeReadiness(env, autonomy) {
+  const repository = "KUNDURUHIMANEESHREDDY/shadow-hunter";
+  let codingSessionsSchemaReady = false;
+  try {
+    const table = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM sqlite_master WHERE type='table' AND name='coding_sessions'",
+    ).first();
+    codingSessionsSchemaReady = Number(table?.total) === 1;
+  } catch {
+    // A missing or inaccessible coding schema must never make coding ready.
+  }
+
+  const allowlisted = new Set(
+    String(env.CLOUDPILOT_CODING_ALLOWED_REPOSITORIES || "")
+      .split(",").map((value) => value.trim()).filter(Boolean),
+  ).has(repository);
+  const gates = {
+    runtime_enabled: env.CLOUDPILOT_CODING_RUNTIME_ENABLED === "true",
+    repository_allowlisted: allowlisted,
+    coding_sessions_schema_ready: codingSessionsSchemaReady,
+    durable_object_binding_ready: typeof env.CODING_WORKSPACES?.getByName === "function",
+    queue_binding_ready: typeof env.EVENTS?.send === "function",
+    github_app_credentials_present: [
+      env.GITHUB_APP_ID,
+      env.GITHUB_APP_INSTALLATION_ID,
+      env.GITHUB_APP_PRIVATE_KEY,
+    ].every((value) => typeof value === "string" && value.trim().length > 0),
+    production_model_provider_ready: autonomy.inference_ready === true,
+    model_planning_enabled: autonomy.planning_enabled === true,
+    agent_execution_enabled: autonomy.execution_enabled === true,
+    owner_runtime_enabled: autonomy.runtime_enabled === true,
+  };
+  const blockers = Object.entries(gates)
+    .filter(([, passed]) => !passed)
+    .map(([gate]) => ({
+      runtime_enabled: "coding_runtime_disabled",
+      repository_allowlisted: "repository_not_allowlisted",
+      coding_sessions_schema_ready: "coding_sessions_schema_missing",
+      durable_object_binding_ready: "durable_object_binding_missing",
+      queue_binding_ready: "queue_binding_missing",
+      github_app_credentials_present: "github_app_credentials_missing",
+      production_model_provider_ready: "production_model_provider_not_ready",
+      model_planning_enabled: "model_planning_disabled",
+      agent_execution_enabled: "agent_execution_disabled",
+      owner_runtime_enabled: "owner_runtime_disabled",
+    })[gate]);
+
+  const readyForAcceptance = blockers.length === 0;
+  return {
+    status: readyForAcceptance ? "awaiting_controlled_checkout" : "blocked",
+    enabled: gates.runtime_enabled,
+    operational: false,
+    ready_for_acceptance: readyForAcceptance,
+    acceptance_verified: false,
+    repository,
+    branch: "main",
+    gates,
+    blockers,
+    reason: blockers[0] || "controlled_checkout_acceptance_required",
+  };
+}
+
 function notReady() {
   return {
     ok: false,
@@ -137,6 +199,8 @@ export async function getD1NativeReadiness(env) {
             : "end_to_end_acceptance_not_verified",
   };
 
+  const codingRuntime = await getCodingRuntimeReadiness(env, autonomy);
+
   // Top-level ready means the edge API and D1 intake path are available;
   // it does not claim autonomous execution has passed acceptance.
   return {
@@ -147,6 +211,7 @@ export async function getD1NativeReadiness(env) {
     inference,
     provider_registry: isProductionModelEnvironment(env) ? null : providerRegistry,
     autonomy,
+    coding_runtime: codingRuntime,
     memory: {
       provider: mem0Fresh && mem0Status === "authenticated" ? "mem0" : "d1-fallback",
       mem0: mem0Fresh ? mem0Status : "stale",
