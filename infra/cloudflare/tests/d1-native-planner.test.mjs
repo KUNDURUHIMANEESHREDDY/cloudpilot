@@ -20,6 +20,7 @@ function nativeDb(){
      }
      if(sql.includes("SELECT id,task_id,status,expires_at FROM task_approvals WHERE id"))return {id:entry.values[0],task_id:"tg-42",status:"pending",expires_at:"2099-01-01T00:00:00.000Z"};
      if(sql.includes("SELECT * FROM memory_compaction_state"))return {owner_id:entry.values[0],active_generation:1,mem0_paused_month:null,updated_at:"2026-11-10T00:00:00.000Z"};
+     if(sql.includes("name='coding_sessions'"))return {total:0};
      if(sql.includes("sqlite_master"))return {total:21};
      if(sql.includes("pragma_table_info('telegram_reply_outbox')"))return {total:1};
      if(sql.includes("pragma_table_info"))return {total:4};
@@ -49,6 +50,15 @@ test("D1-native readiness separates healthy API intake from a locked autonomous 
   assert.deepEqual(body.inference,{status:"disabled",configured:false,runtime_enabled:false,developer_access_verified:false,billing_mode:"nvidia_developer_program_preview",models:[],reason:"developer_access_unverified"});
   assert.deepEqual(body.autonomy,{status:"blocked",operational:false,ready_for_acceptance:false,inference_ready:false,planning_enabled:false,execution_enabled:false,runtime_enabled:false,reason:"developer_access_unverified"});
   assert.deepEqual(body.memory,{provider:"d1-fallback",mem0:"stale",checked_at:null});
+  assert.equal(body.coding_runtime.enabled,false);
+  assert.equal(body.coding_runtime.operational,false);
+  assert.equal(body.coding_runtime.ready_for_acceptance,false);
+  assert.equal(body.coding_runtime.acceptance_verified,false);
+  assert.equal(body.coding_runtime.repository,"KUNDURUHIMANEESHREDDY/shadow-hunter");
+  assert.ok(body.coding_runtime.blockers.includes("coding_runtime_disabled"));
+  assert.ok(body.coding_runtime.blockers.includes("coding_sessions_schema_missing"));
+  assert.ok(body.coding_runtime.blockers.includes("durable_object_binding_missing"));
+  assert.ok(body.coding_runtime.blockers.includes("github_app_credentials_missing"));
   assert.equal(externalCalls,0);
  }finally{globalThis.fetch=original;}
 });
