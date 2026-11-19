@@ -61,8 +61,8 @@ async function runCodingWorkspaceSession(env, step, context, adapterContext) {
     if (remainingMs < 35000) break;
     turns++;
     const prompt = JSON.stringify({
-      objective: String(context.objective || step.description || "").slice(0, 2400),
-      acceptance_criteria: String(step.acceptance_criteria || "").slice(0, 800),
+      objective: String(context.objective || step.description || "").slice(0, 900),
+      acceptance_criteria: String(step.acceptance_criteria || "").slice(0, 350),
       repository,
       branch: "main",
       segment: {
@@ -70,8 +70,11 @@ async function runCodingWorkspaceSession(env, step, context, adapterContext) {
         max_turns: input.max_turns,
         remaining_seconds: Math.max(0, Math.floor(remainingMs / 1000)),
       },
-      continuation_from_previous_segment: summary,
-      recent_workspace_actions: history.slice(-5),
+      continuation_from_previous_segment: summary.slice(0, 500),
+      recent_workspace_actions: history.slice(-3).map((item) => ({
+        ...item,
+        result: compactCodingObservation(item.result, 900),
+      })),
     });
     let completion;
     try {
@@ -124,11 +127,6 @@ async function runCodingWorkspaceSession(env, step, context, adapterContext) {
       continue;
     }
 
-    if (action.operation === "run_command"
-        && deadline - Date.now() < action.timeout_seconds * 1000 + 20000) {
-      summary = "The remaining segment budget is too small for the requested bounded command; it will be reconsidered in the next segment.";
-      break;
-    }
     try {
       const result = await executeToolAdapter(env, "coding_workspace", action, adapterContext);
       if (result.status !== "completed") throw new Error(String(result.output || "workspace operation was not completed"));
