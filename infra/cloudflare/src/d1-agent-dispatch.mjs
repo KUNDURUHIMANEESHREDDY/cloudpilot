@@ -198,7 +198,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
   let dispatched = 0;
   for (const job of due?.results || []) {
     const lease = crypto.randomUUID();
-    const leaseUntil = new Date(scheduledTime + 4 * 60 * 1000).toISOString();
+    let leaseUntil = new Date(scheduledTime + 4 * 60 * 1000).toISOString();
     const claimed = await env.DB.prepare("UPDATE orchestrator_jobs SET status='leased',lease_token=?,lease_until=?,updated_at=? WHERE id=? AND (status='blocked' OR (status='leased' AND lease_until<=?)) AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved') AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND status IN ('awaiting_provider','running'))").bind(lease,leaseUntil,now,job.id,now,job.task_id,ownerId,job.task_id,job.task_id).run();
     if (Number(claimed?.meta?.changes || 0) !== 1) continue;
     try {
@@ -237,6 +237,15 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         continue;
       }
       const step=plan.steps[pending.sequence_no-1], dependencies=step.depends_on||[];
+      const isCodingSession = step.tool === "coding_workspace" && step.tool_input?.operation === "autonomous_session";
+      const maxAttempts = isCodingSession ? 9 : 5;
+      if (isCodingSession) {
+        // A coding segment has a 210-second work budget plus checkout/evaluation headroom.
+        leaseUntil = new Date(scheduledTime + 8 * 60 * 1000).toISOString();
+        await env.DB.prepare(
+          "UPDATE orchestrator_jobs SET lease_until=?,updated_at=? WHERE id=? AND lease_token=?"
+        ).bind(leaseUntil,now,job.id,lease).run();
+      }
       const prior=rows.filter(row=>row.sequence_no<pending.sequence_no);
       if(dependencies.some(dep=>prior.find(row=>row.sequence_no===dep)?.status!=="succeeded")) {
         await env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Step dependencies are not complete',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease).run();
@@ -248,8 +257,8 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         if (approvalState.pending) continue;
         approvedAction = approvalState.approvedAction;
       }
-      if (Number(pending.attempt_count || 0) >= 5) {
-        const reason="Step reached the five-attempt execution limit; owner review is required.";
+      if (Number(pending.attempt_count || 0) >= maxAttempts) {
+        const reason="Step reached its " + maxAttempts + "-segment execution limit; owner review is required.";
         await env.DB.batch([
           env.DB.prepare("UPDATE orchestrator_step_runs SET status='needs_review',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry')").bind(reason,now,job.task_id,pending.step_id),
           env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error=?,updated_at=? WHERE id=? AND lease_token=?").bind(reason,now,job.id,lease),
@@ -258,7 +267,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         continue;
       }
       const stepLease=crypto.randomUUID();
-      const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry') AND attempt_count<5 AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id,job.task_id,ownerId,job.task_id).run();
+      const stepClaim=await env.DB.prepare("UPDATE orchestrator_step_runs SET status='leased',lease_token=?,lease_until=?,attempt_count=attempt_count+1,updated_at=? WHERE task_id=? AND step_id=? AND status IN ('queued','retry') AND attempt_count<? AND EXISTS (SELECT 1 FROM task_approvals WHERE task_id=? AND owner_id=? AND status='approved') AND EXISTS (SELECT 1 FROM execution_plans WHERE task_id=? AND status='approved')").bind(stepLease,leaseUntil,now,job.task_id,pending.step_id,maxAttempts,job.task_id,ownerId,job.task_id).run();
       if(Number(stepClaim?.meta?.changes||0)!==1)throw new Error("Agent step was concurrently claimed");
       if (approvedAction) {
         const consumed = await env.DB.prepare("UPDATE orchestrator_step_approvals SET status='consumed',consumed_at=? WHERE id=? AND owner_id=? AND status='approved' AND action_hash=? AND expires_at>?").bind(now,approvedAction.id,ownerId,approvedAction.action_hash,now).run();
@@ -273,7 +282,17 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
         env.DB.prepare("INSERT INTO task_run_events (run_id,event_type,detail,created_at) SELECT id,?,?,? FROM task_runs WHERE task_id=?").bind("run.agent_step_started","Agent "+step.agent+" started "+pending.step_id+".",now,job.task_id)
       ]);
       const priorResults=prior.filter(row=>row.status==="succeeded").map(row=>({step_id:row.step_id,result_text:row.result_text}));
-      const worker=await runAgentWorker(env,step,{objective:job.description,priorResults,taskId:job.task_id,ownerId,requiresApproval:requiresOwnerStepApproval(step),approvedAction});
+      const worker=await runAgentWorker(env,step,{objective:job.description,priorResults,taskId:job.task_id,ownerId,continuation:pending.result_text||"",codingSegmentAttempt:Number(pending.attempt_count||0)+1,requiresApproval:requiresOwnerStepApproval(step),approvedAction});
+      if (worker.status === "yielded" && isCodingSession) {
+        const detail = String(worker.result || "Coding segment checkpointed; continuation queued").slice(0, 5000);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE orchestrator_step_runs SET status='retry',lease_token=NULL,lease_until=NULL,result_text=?,last_error='Bounded coding segment checkpointed; automatic continuation queued',updated_at=? WHERE task_id=? AND step_id=? AND lease_token=?").bind(detail,now,job.task_id,pending.step_id,stepLease),
+          env.DB.prepare("UPDATE orchestrator_jobs SET status='blocked',lease_token=NULL,lease_until=NULL,last_error='Coding segment yielded; continuation queued',updated_at=? WHERE id=? AND lease_token=?").bind(now,job.id,lease),
+          env.DB.prepare("INSERT INTO orchestrator_events (job_id,task_id,event_type,detail,created_at) VALUES (?,?,?,?,?)").bind(job.id,job.task_id,"orchestrator.coding_session_yielded",detail,now),
+        ]);
+        dispatched++;
+        continue;
+      }
       if (worker.status === "pending") {
         const detail = String(worker.result || "Approved asynchronous tool was dispatched; independent workflow verification is pending").slice(0, 5000);
         await env.DB.batch([
