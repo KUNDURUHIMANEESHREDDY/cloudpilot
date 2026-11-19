@@ -18,7 +18,7 @@
     "start:worker": "npm run build && node dist/apps/worker/src/main.js",
     "verify": "npm test",
     "test:unit": "node --import ./tests/register-cloudflare-workers.mjs --test tests/*.test.js",
-    "test:cloudflare-nim": "node --experimental-sqlite --test infra/cloudflare/tests/*.test.mjs",
+    "test:cloudflare-nim": "node --import ./tests/register-cloudflare-workers.mjs --experimental-sqlite --test infra/cloudflare/tests/*.test.mjs",
     "start:scheduler": "npm run build && node dist/apps/scheduler/src/main.js",
     "start:telegram": "npm run build && node dist/apps/telegram/src/main.js",
     "start:whatsapp": "npm run build && node dist/apps/whatsapp/src/main.js"

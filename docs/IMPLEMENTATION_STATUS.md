@@ -270,3 +270,9 @@ NVIDIA Developer Program preview access remains subject to NVIDIA's trial terms.
 - Production release verification and deployment jobs both require `workflow_dispatch`, the `main` ref, and the exact input `confirm_production=DEPLOY`. The protected `cloudpilot-production` environment and all existing credentials, provider, resource-identity and readiness gates remain in place.
 - Added a Node-only test loader shim for the Cloudflare Workers built-in module so ordinary Node unit tests can import the Worker entrypoint without pretending to emulate Durable Objects or Containers. Real Worker/Container behavior still requires Cloudflare runtime verification.
 - This change does not run a deployment, alter production Worker variables or secrets, apply a D1 migration, or enable the coding runtime.
+
+## Cloudflare test-suite compatibility — 19 November 2026
+
+- Reused the test-only `cloudflare:workers` resolver in both the application unit suite and the Cloudflare Node test suite. It only supplies inert base classes during Node tests; production Worker imports are unchanged.
+- Updated the Cloudflare migration inventory assertion to include `0026_coding_sessions.sql`, so the test now checks the current complete migration set rather than the pre-coding-runtime list.
+- Cloudflare Containers API access is currently unavailable on this account: its read-only Containers endpoints return an authorization response stating Containers requires the Workers Paid plan. Production Worker settings also do not currently expose the `CODING_WORKSPACES` Durable Object binding. Container startup and live coding execution therefore remain blocked pending plan access and a reviewed production setup.
