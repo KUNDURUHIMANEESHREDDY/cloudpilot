@@ -2,13 +2,12 @@ name = "cloudpilot-edge"
 main = "src/index.mjs"
 compatibility_date = "2026-11-09"
 workers_dev = true
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "enable_ctx_exports"]
 
 # Cloudflare resources provisioned for CloudPilot. No credentials are stored here.
 # Cloud coding remains disabled until Cloudflare Containers entitlement and the
 # exact GitHub App repository grant have been configured and reviewed.
 [[containers]]
-name = "cloudpilot-coding-workspace"
 class_name = "CodingWorkspace"
 scheduling_policy = "durable_object"
 max_instances = 2
