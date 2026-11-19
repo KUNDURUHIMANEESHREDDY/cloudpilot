@@ -388,9 +388,29 @@ export class CodingWorkspace extends DurableObject {
       }
       result = { command: input.command, exit_code: command.exitCode, stdout: command.stdout, stderr: command.stderr };
     } else if (input.operation === "diff") {
-      const diff = await this.run(container, [
-        "git", "diff", "HEAD", "--no-ext-diff", "--unified=0",
-      ], { maxOutputBytes: 256 * 1024 });
+      const pending = await this.run(container, ["git", "log", "--format=%H", "origin/main..HEAD"]);
+      const pendingCommits = pending.stdout.split(/\r?\n/).filter(Boolean);
+      const workingStatus = await this.run(container, ["git", "status", "--porcelain"]);
+      let diff;
+      if (pendingCommits.length) {
+        if (pendingCommits.length !== 1 || workingStatus.stdout.trim()) {
+          throw new Error("An unpublished commit exists alongside additional changes; review and publish it before continuing");
+        }
+        diff = await this.run(container, [
+          "git", "show", "--format=", "--no-ext-diff", "--unified=0", "HEAD",
+        ], { maxOutputBytes: 256 * 1024 });
+      } else {
+        // Intent-to-add makes untracked text files part of the exact diff preview without staging content.
+        await this.run(container, ["git", "add", "-N", "-A"]);
+        const changedPaths = await this.run(container, ["git", "diff", "--name-only", "HEAD"]);
+        const files = changedPaths.stdout.split(/\r?\n/).filter(Boolean);
+        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
+          throw new Error("Workspace diff includes a protected credential, workflow, or runtime configuration path");
+        }
+        diff = await this.run(container, [
+          "git", "diff", "HEAD", "--no-ext-diff", "--unified=0",
+        ], { maxOutputBytes: 256 * 1024 });
+      }
       if (diff.stdout.includes("[output truncated]")) {
         throw new Error("Workspace diff exceeds the 256 KiB review limit");
       }
@@ -398,6 +418,9 @@ export class CodingWorkspace extends DurableObject {
         diff: diff.stdout,
         diff_sha256: await sha256Hex(diff.stdout),
         byte_length: new TextEncoder().encode(diff.stdout).byteLength,
+        changed_paths: pendingCommits.length
+          ? (await this.run(container, ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean)
+          : (await this.run(container, ["git", "diff", "--name-only", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean),
         truncated: false,
       };
     } else if (input.operation === "checkpoint") {
@@ -413,12 +436,28 @@ export class CodingWorkspace extends DurableObject {
       if (!approval) throw new Error("Exact owner step approval is not consumed; push was withheld");
       const branch = (await this.run(container, ["git", "branch", "--show-current"])).stdout.trim();
       if (branch !== "main") throw new Error("Direct coding pushes are restricted to the current main branch");
-      await this.run(container, ["git", "add", "-A"]);
-      const staged = await this.run(container, ["git", "diff", "--cached", "--name-only"]);
-      let files = staged.stdout.split(/\r?\n/).filter(Boolean);
+      const pending = await this.run(container, ["git", "log", "--format=%H", "origin/main..HEAD"]);
+      const pendingCommits = pending.stdout.split(/\r?\n/).filter(Boolean);
+      if (pendingCommits.length > 1) throw new Error("Multiple unpublished commits require manual reconciliation before push");
       let stagedDiff;
       let commitSha;
-      if (files.length) {
+      let files = [];
+      if (pendingCommits.length === 1) {
+        const workingStatus = await this.run(container, ["git", "status", "--porcelain"]);
+        if (workingStatus.stdout.trim()) {
+          throw new Error("An unpublished commit exists alongside additional changes; push or reconcile it before continuing");
+        }
+        commitSha = pendingCommits[0];
+        files = (await this.run(container, [
+          "git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD",
+        ])).stdout.split(/\r?\n/).filter(Boolean);
+        stagedDiff = await this.run(container, [
+          "git", "show", "--format=", "--no-ext-diff", "--unified=0", "HEAD",
+        ], { maxOutputBytes: 256 * 1024 });
+      } else {
+        await this.run(container, ["git", "add", "-A"]);
+        const staged = await this.run(container, ["git", "diff", "--cached", "--name-only"]);
+        files = staged.stdout.split(/\r?\n/).filter(Boolean);
         if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
           throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
         }
@@ -429,20 +468,9 @@ export class CodingWorkspace extends DurableObject {
         stagedDiff = await this.run(container, [
           "git", "diff", "--cached", "--no-ext-diff", "--unified=0",
         ], { maxOutputBytes: 256 * 1024 });
-      } else {
-        const pending = await this.run(container, ["git", "log", "-1", "--format=%H", "origin/main..HEAD"]);
-        commitSha = pending.stdout.trim();
-        if (!commitSha) throw new Error("There are no staged changes or previously committed changes awaiting push");
-        const committedFiles = await this.run(container, [
-          "git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD",
-        ]);
-        files = committedFiles.stdout.split(/\r?\n/).filter(Boolean);
-        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-          throw new Error("Pending commit contains a protected credential, workflow, or runtime configuration path");
-        }
-        stagedDiff = await this.run(container, [
-          "git", "show", "--format=", "--no-ext-diff", "--unified=0", "HEAD",
-        ], { maxOutputBytes: 256 * 1024 });
+      }
+      if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
+        throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
       }
       if (stagedDiff.stdout.includes("[output truncated]")) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
       const actualDiffHash = await sha256Hex(stagedDiff.stdout);
@@ -451,6 +479,11 @@ export class CodingWorkspace extends DurableObject {
       }
       if (credentialLikeDiff(stagedDiff.stdout)) throw new Error("Staged diff appears to contain credentials; commit and push were withheld");
       if (!commitSha) {
+        if (!files.length) throw new Error("There are no staged changes awaiting commit");
+        const binaryFiles = await this.run(container, ["git", "diff", "--cached", "--numstat"]);
+        if (binaryFiles.stdout.split(/\r?\n/).some((line) => /^-\s+-\s+/.test(line))) {
+          throw new Error("Binary changes cannot be approved by the text-diff review flow");
+        }
         await this.run(container, ["git", "commit", "-m", input.message]);
         commitSha = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
       }
