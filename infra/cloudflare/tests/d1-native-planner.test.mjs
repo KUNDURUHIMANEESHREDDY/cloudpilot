@@ -51,6 +51,7 @@ test("D1-native readiness separates healthy API intake from a locked autonomous 
   assert.deepEqual(body.autonomy,{status:"blocked",operational:false,ready_for_acceptance:false,inference_ready:false,planning_enabled:false,execution_enabled:false,runtime_enabled:false,reason:"developer_access_unverified"});
   assert.deepEqual(body.memory,{provider:"d1-fallback",mem0:"stale",checked_at:null});
   assert.equal(body.coding_runtime.enabled,false);
+  assert.ok(body.coding_runtime.blockers.includes("containers_entitlement_not_confirmed"));
   assert.equal(body.coding_runtime.operational,false);
   assert.equal(body.coding_runtime.ready_for_acceptance,false);
   assert.equal(body.coding_runtime.acceptance_verified,false);
