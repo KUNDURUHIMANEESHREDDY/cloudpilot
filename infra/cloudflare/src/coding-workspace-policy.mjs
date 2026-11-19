@@ -94,6 +94,25 @@ export function validateCodingOperation(raw, env = {}) {
     if (branch !== "main") throw new Error("Coding runtime checkout is restricted to main");
     return { operation, repository: validateCodingRepository(raw.repository, env), branch };
   }
+  if (operation === "autonomous_session") {
+    const branch = raw.branch === undefined ? "main" : raw.branch;
+    if (branch !== "main") throw new Error("Coding runtime sessions are restricted to main");
+    const maxTurns = raw.max_turns === undefined ? 6 : raw.max_turns;
+    const budgetSeconds = raw.budget_seconds === undefined ? 200 : raw.budget_seconds;
+    if (!Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 8) {
+      throw new Error("Coding session max_turns must be between 1 and 8");
+    }
+    if (!Number.isInteger(budgetSeconds) || budgetSeconds < 30 || budgetSeconds > 210) {
+      throw new Error("Coding session budget_seconds must be between 30 and 210");
+    }
+    return {
+      operation,
+      repository: validateCodingRepository(raw.repository, env),
+      branch,
+      max_turns: maxTurns,
+      budget_seconds: budgetSeconds,
+    };
+  }
   if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };
   if (operation === "read_file") return { operation, path: validateWorkspacePath(raw.path) };
   if (operation === "apply_patch") return { operation, ...validateCodingPatch(raw.patch) };
@@ -127,6 +146,8 @@ export const CODING_WORKSPACE_POLICY = Object.freeze({
   branch: "main",
   maxPatchBytes: MAX_PATCH_BYTES,
   maxCommandSeconds: 90,
+  maxSessionSeconds: 210,
+  maxContinuationSegments: 9,
   testsEnabled: false,
   checksEnabled: false,
   directPushRequiresConsumedOwnerApproval: true,
