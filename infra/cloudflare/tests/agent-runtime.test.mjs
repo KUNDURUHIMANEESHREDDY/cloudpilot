@@ -134,6 +134,138 @@ test("autonomous coding sessions validate against the Worker allowlist before th
   assert.match(result.error, /inference provider eligibility/);
 });
 
+test("autonomous coding session resumes a yielded segment with prior actions and a workspace adapter", async () => {
+  const repository = "KUNDURUHIMANEESHREDDY/cloudpilot";
+  const diff = "diff --git a/apps/api/src/index.ts b/apps/api/src/index.ts\n+export const value = 2;\n";
+  const workspaceCalls = [];
+  const prompts = [];
+  const modelOutputs = [
+    JSON.stringify({ done: false, summary: "List repository files", action: { operation: "list_files" } }),
+    JSON.stringify({ done: false, summary: "Read the target source file", action: { operation: "read_file", path: "apps/api/src/index.ts" } }),
+    JSON.stringify({
+      done: false,
+      summary: "Apply the focused source patch",
+      action: {
+        operation: "apply_patch",
+        patch: [
+          "diff --git a/apps/api/src/index.ts b/apps/api/src/index.ts",
+          "--- a/apps/api/src/index.ts",
+          "+++ b/apps/api/src/index.ts",
+          "@@ -1 +1 @@",
+          "-export const value = 1;",
+          "+export const value = 2;",
+        ].join("\n"),
+      },
+    }),
+    JSON.stringify({ done: true, summary: "The requested source change is complete." }),
+  ];
+  const env = {
+    ...nimEnv(),
+    CLOUDPILOT_CODING_RUNTIME_ENABLED: "true",
+    CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: repository,
+    CODING_WORKSPACES: {
+      getByName(name) {
+        assert.equal(name, "task-coding-1");
+        return {
+          async execute(input, context) {
+            workspaceCalls.push({ input, context });
+            switch (input.operation) {
+              case "checkout":
+                return { repository, branch: "main", base_sha: "a".repeat(40), checkout: "ready" };
+              case "list_files":
+                return { path: input.path, entries: [{ name: "apps", type: "directory" }], truncated: false };
+              case "read_file":
+                return { path: input.path, content: "export const value = 1;\n" };
+              case "apply_patch":
+                return { applied: true, changed_paths: ["apps/api/src/index.ts"], checkpoint: { saved: true } };
+              case "diff":
+                return {
+                  diff,
+                  diff_sha256: "d".repeat(64),
+                  byte_length: new TextEncoder().encode(diff).byteLength,
+                  changed_paths: ["apps/api/src/index.ts"],
+                  truncated: false,
+                };
+              case "checkpoint":
+                return { saved: true, saved_at: "2026-11-19T00:00:00.000Z" };
+              default:
+                throw new Error("Unexpected workspace operation: " + input.operation);
+            }
+          },
+        };
+      },
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    const userMessage = body.messages.find((message) => message.role === "user");
+    prompts.push(JSON.parse(userMessage.content));
+    const output = modelOutputs.shift();
+    if (!output) throw new Error("Unexpected extra coding-model request");
+    return streamedNimResponse(output);
+  };
+  const step = {
+    id: "step-1",
+    agent: "builder",
+    tool: "coding_workspace",
+    description: "Update the target source value",
+    acceptance_criteria: "The target source value is changed and the exact diff is available",
+    risk: "medium",
+    tool_input: {
+      operation: "autonomous_session",
+      repository,
+      branch: "main",
+      max_turns: 3,
+      budget_seconds: 60,
+    },
+  };
+  const context = {
+    objective: "Change the exported value from one to two",
+    taskId: "task-coding-1",
+    ownerId: "owner-123",
+    codingSegmentAttempt: 1,
+  };
+  try {
+    const first = await runAgentWorker(env, step, context);
+    assert.equal(first.status, "yielded");
+    const firstSegment = JSON.parse(first.result);
+    assert.equal(firstSegment.status, "continuation_required");
+    assert.equal(firstSegment.turns, 3);
+    assert.equal(firstSegment.tests_run, false);
+    assert.equal(firstSegment.checks_run, false);
+    assert.deepEqual(firstSegment.recent_actions.map((item) => item.operation), [
+      "list_files", "read_file", "apply_patch",
+    ]);
+    assert.equal(firstSegment.diff.diff_sha256, "d".repeat(64));
+
+    const second = await runAgentWorker(env, step, {
+      ...context,
+      codingSegmentAttempt: 2,
+      continuation: first.result,
+    });
+    assert.equal(second.status, "completed");
+    const completed = JSON.parse(second.result);
+    assert.equal(completed.status, "objective_satisfied");
+    assert.equal(completed.turns, 1);
+    assert.equal(completed.summary, "The requested source change is complete.");
+    assert.deepEqual(completed.recent_actions.map((item) => item.operation), [
+      "list_files", "read_file", "apply_patch",
+    ]);
+    assert.equal(modelOutputs.length, 0);
+    assert.equal(prompts.length, 4);
+    assert.equal(prompts[3].recent_workspace_actions.length, 3);
+    assert.ok(workspaceCalls.some((item) => item.input.operation === "checkpoint"));
+    assert.ok(workspaceCalls.every((item) => item.context.taskId === "task-coding-1"));
+    assert.ok(workspaceCalls.every((item) => item.context.ownerId === "owner-123"));
+    assert.ok(workspaceCalls.every((item) => item.context.stepId === "step-1"));
+    assert.equal(workspaceCalls.some((item) => item.input.operation === "run_command"), false);
+    assert.equal(workspaceCalls.some((item) => item.input.operation === "commit_push"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("all agent workers remain blocked before adapter execution when inference is disabled", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
