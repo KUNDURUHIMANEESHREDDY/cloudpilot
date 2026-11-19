@@ -6,8 +6,7 @@ const ALLOWED_COMMANDS = new Set([
   "cat", "find", "git", "grep", "head", "jq", "ls", "rg", "sed", "sort", "tail", "wc",
 ]);
 const READ_ONLY_GIT_COMMANDS = new Set([
-  "branch", "diff", "grep", "log", "ls-files", "ls-remote", "remote",
-  "rev-parse", "show", "status",
+  "branch", "ls-files", "ls-remote", "remote", "rev-parse", "status",
 ]);
 const BLOCKED_GIT_COMMANDS = new Set([
   "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "config",
@@ -84,8 +83,23 @@ export function validateCodingCommand(raw) {
         || arg === "--exec" || arg === "-c" || arg.startsWith("--config-env"))) {
       throw new Error("Git external execution and alternate configuration options are disabled");
     }
+    if (args[0] === "branch" && !(args.length === 2 && args[1] === "--show-current")) {
+      throw new Error("Only the current branch name may be inspected with Git");
+    }
+    if (args[0] === "remote" && !(args.length === 2 && args[1] === "get-url" || args.length === 3 && args[1] === "get-url" && args[2] === "origin")) {
+      throw new Error("Only the configured Git origin URL may be inspected");
+    }
+    if (args[0] === "rev-parse" && !["HEAD", "--is-inside-work-tree", "--show-toplevel"].includes(args[1])) {
+      throw new Error("Git revision inspection is restricted to the current workspace");
+    }
+    if (args[0] === "ls-remote" && args[1] !== "origin") {
+      throw new Error("Only the configured GitHub origin may be inspected");
+    }
+    if (args[0] === "status" && args.some((arg) => !["status", "--short", "--branch", "--porcelain"].includes(arg))) {
+      throw new Error("Only safe Git status output is available");
+    }
   }
-  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir"].includes(arg))) {
+  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf"].includes(arg))) {
     throw new Error("Find may inspect paths but cannot execute commands or delete files");
   }
   if (binary === "rg" && args.some((arg) => ["--hidden", "--no-ignore", "-u", "-uu", "-uuu", "--pre"].includes(arg))) {
@@ -103,9 +117,13 @@ export function validateCodingCommand(raw) {
   if (binary === "sort" && args.some((arg) => arg === "-o" || arg.startsWith("--output"))) {
     throw new Error("Sort output-file writes are disabled; use the approved patch operation");
   }
-  if (args.some((arg) => arg.startsWith("/") || arg.includes("\\\\")
-      || /(?:^|\\/)\\.\\.(?:\\/|$)/.test(arg) || SENSITIVE_PATH.test(arg)
-      || /(?:^|\\/)\\.ssh(?:\\/|$)|(?:^|\\/)\\.git(?:\\/|$)/.test(arg))) {
+  if (args.some((arg) => {
+    const pathPart = arg.includes(":") ? arg.slice(arg.indexOf(":") + 1) : arg;
+    return arg.startsWith("/") || arg.includes("\\\\")
+      || /(?:^|\\/)\\.\\.(?:\\/|$)/.test(arg)
+      || SENSITIVE_PATH.test(arg) || SENSITIVE_PATH.test(pathPart)
+      || /(?:^|\\/)\\.ssh(?:\\/|$)|(?:^|\\/)\\.git(?:\\/|$)/.test(pathPart);
+  })) {
     throw new Error("Command arguments cannot reference absolute, traversal, Git metadata or sensitive credential paths");
   }
   const joined = raw.join(" ").toLowerCase();
