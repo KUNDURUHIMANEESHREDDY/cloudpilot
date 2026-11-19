@@ -16,8 +16,11 @@ const GITHUB_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const SECRET_FILE = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
 
 function text(value, max = MAX_OUTPUT_BYTES) {
-  const decoded = new TextDecoder().decode(value || new Uint8Array());
-  return decoded.length > max ? decoded.slice(0, max) + "\n[output truncated]" : decoded;
+  const bytes = value || new Uint8Array();
+  if (bytes.byteLength > max) {
+    return new TextDecoder().decode(bytes.subarray(0, max)) + "\n[output truncated]";
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 function nowIso() {
@@ -499,11 +502,20 @@ export class CodingWorkspace extends DurableObject {
       ).bind(permitUntil, context.approvalId, context.actionHash, context.stepId, commitSha, nowIso(), context.taskId, context.ownerId, repository).run();
       if (Number(permit?.meta?.changes || 0) !== 1) throw new Error("Could not bind the single-use GitHub push permit to the coding session");
       try {
-        await this.runBounded(container, ["git", "push", "origin", "HEAD:refs/heads/main"], 60);
+        let pushError = null;
+        try {
+          await this.runBounded(container, ["git", "push", "origin", "HEAD:refs/heads/main"], 60);
+        } catch (error) {
+          // A lost Git response is ambiguous; resolve the exact remote ref before deciding.
+          pushError = error;
+        }
         const remote = (await this.runBounded(container, ["git", "ls-remote", "origin", "refs/heads/main"], 45)).stdout.trim().split(/\s+/)[0];
-        if (remote !== commitSha) throw new Error("GitHub main did not resolve to the exact commit just pushed; completion was not accepted");
+        if (remote !== commitSha) {
+          if (pushError) throw pushError;
+          throw new Error("GitHub main did not resolve to the exact commit just pushed; completion was not accepted");
+        }
         await this.env.DB.prepare(
-          "UPDATE coding_sessions SET last_commit_sha=?,status='completed',push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,push_commit_sha=NULL,last_error=NULL,updated_at=? WHERE task_id=?"
+          "UPDATE coding_sessions SET last_commit_sha=?,status='active',push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,push_commit_sha=NULL,last_error=NULL,updated_at=? WHERE task_id=?"
         ).bind(commitSha, nowIso(), context.taskId).run();
         await this.checkpoint(container, context.taskId);
         result = {
