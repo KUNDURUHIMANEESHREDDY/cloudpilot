@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CODING_WORKSPACE_POLICY,
-  validateCodingCommand,
   validateCodingOperation,
   validateCodingPatch,
   validateCodingRepository,
@@ -31,6 +30,8 @@ test("workspace paths reject traversal and credential-bearing locations", () => 
   assert.throws(() => validateWorkspacePath(".env.production"), /protected/);
   assert.throws(() => validateWorkspacePath("secrets/provider.json"), /protected/);
   assert.throws(() => validateWorkspacePath(".git/config"), /protected/);
+  assert.throws(() => validateWorkspacePath(".github/workflows/release.yml"), /protected/);
+  assert.throws(() => validateWorkspacePath("infra/cloudflare/wrangler.toml"), /protected/);
 });
 
 test("coding patches are bounded and restricted to safe source paths", () => {
@@ -45,16 +46,34 @@ test("coding patches are bounded and restricted to safe source paths", () => {
   assert.deepEqual(validateCodingPatch(patch).paths, ["apps/api/src/index.ts"]);
   assert.throws(() => validateCodingPatch(patch.replaceAll("apps/api/src/index.ts", "../.env")), /unsafe path segment/);
   assert.throws(() => validateCodingPatch("x".repeat(65 * 1024)), /64 KiB/);
+  assert.throws(() => validateCodingPatch(patch.replaceAll("apps/api/src/index.ts", ".github/workflows/deploy.yml")), /protected/);
+  assert.throws(() => validateCodingPatch(patch + "\\nnew file mode 120000"), /Symbolic-link/);
 });
 
-test("commands are argv-only, bounded, and do not expose test or build execution", () => {
-  assert.deepEqual(validateCodingCommand(["git", "status", "--short"]), ["git", "status", "--short"]);
-  assert.throws(() => validateCodingCommand(["bash", "-c", "git status"]), /Shell execution/);
-  assert.throws(() => validateCodingCommand(["python3", "-c", "import unittest; unittest.main()"]), /allowlist/);
-  assert.throws(() => validateCodingCommand(["node", "--test"]), /allowlist/);
-  assert.throws(() => validateCodingCommand(["find", ".", "-exec", "node", "-e", "process.exit()", ";"]), /cannot execute/);
-  assert.throws(() => validateCodingCommand(["rg", "--hidden", "secret", "."]), /hidden-file/);
-  assert.throws(() => validateCodingCommand(["git", "push", "origin", "main"]), /allowlisted read-only/);
+test("general command execution is not a workspace operation", () => {
+  assert.throws(
+    () => validateCodingOperation({
+      operation: "run_command",
+      command: ["node", "--test"],
+    }, env),
+    /Unsupported coding workspace operation/,
+  );
+});
+
+
+test("file listings are bounded to safe relative directories", () => {
+  assert.deepEqual(
+    validateCodingOperation({ operation: "list_files" }, env),
+    { operation: "list_files", path: "." },
+  );
+  assert.deepEqual(
+    validateCodingOperation({ operation: "list_files", path: "apps/api" }, env),
+    { operation: "list_files", path: "apps/api" },
+  );
+  assert.throws(
+    () => validateCodingOperation({ operation: "list_files", path: "../secrets" }, env),
+    /unsafe path segment/,
+  );
 });
 
 test("checkout is restricted to main and commit approvals bind an exact reviewed diff", () => {
