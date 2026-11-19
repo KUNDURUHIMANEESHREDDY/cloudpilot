@@ -47,7 +47,7 @@ test("coding patches are bounded and restricted to safe source paths", () => {
   assert.throws(() => validateCodingPatch(patch.replaceAll("apps/api/src/index.ts", "../.env")), /unsafe path segment/);
   assert.throws(() => validateCodingPatch("x".repeat(65 * 1024)), /64 KiB/);
   assert.throws(() => validateCodingPatch(patch.replaceAll("apps/api/src/index.ts", ".github/workflows/deploy.yml")), /protected/);
-  assert.throws(() => validateCodingPatch(patch + "\\nnew file mode 120000"), /Symbolic-link/);
+  assert.throws(() => validateCodingPatch(patch + "\nnew file mode 120000"), /Symbolic-link/);
 });
 
 test("general command execution is not a workspace operation", () => {
