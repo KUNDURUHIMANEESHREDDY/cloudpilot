@@ -276,3 +276,11 @@ NVIDIA Developer Program preview access remains subject to NVIDIA's trial terms.
 - Reused the test-only `cloudflare:workers` resolver in both the application unit suite and the Cloudflare Node test suite. It only supplies inert base classes during Node tests; production Worker imports are unchanged.
 - Updated the Cloudflare migration inventory assertion to include `0026_coding_sessions.sql`, so the test now checks the current complete migration set rather than the pre-coding-runtime list.
 - Cloudflare Containers API access is currently unavailable on this account: its read-only Containers endpoints return an authorization response stating Containers requires the Workers Paid plan. Production Worker settings also do not currently expose the `CODING_WORKSPACES` Durable Object binding. Container startup and live coding execution therefore remain blocked pending plan access and a reviewed production setup.
+
+## CloudPilot CI and production-release hardening — 19 November 2026
+
+- The normal \`main\` push path now runs CI only. Production verification and deployment are available only through \`workflow_dispatch\` on \`main\` with the exact input \`confirm_production=DEPLOY\`; the protected production environment and all credential/resource/readiness gates remain.
+- The Node test suites use an asynchronous ESM loader to resolve Cloudflare's \`cloudflare:workers\` built-in to inert test-only base classes. It does not simulate Durable Objects, Container lifecycle, bindings or storage.
+- Readiness tests now verify the new \`coding_runtime\` object and its explicit blockers. Production D1 is still only migrated through 0025; \`coding_sessions\` has not been applied there.
+- Live Cloudflare Containers API checks return an access error stating that Containers require the Workers Paid plan. The deployed production Worker has no \`CODING_WORKSPACES\` Durable Object binding. Container startup, snapshot recovery and live coding execution remain blocked until the plan and reviewed runtime configuration are available.
+- No production deployment, D1 migration, secret write, plan upgrade, inference request, repository checkout or coding-runtime enablement was performed by this work.

@@ -68,7 +68,10 @@ test("staging Worker is isolated from production D1 and queues", () => {
   assert.ok(!staging.includes('queue = "cloudpilot-events"'), "staging must not publish to the production queue");
   assert.ok(!staging.includes('queue = "cloudpilot-events-dlq"'), "staging must not use the production dead-letter queue");
   assert.doesNotMatch(staging, /^\s*\[ai\]\s*$/m, "staging must not configure an inference binding");
-  assert.match(productionWorkflow, /^on:\s*\n  push:\s*\n    branches: \[main\]/m, "main pushes are the automatic production release trigger");
+  assert.match(productionWorkflow, /^on:\s*\n(?:\s*#.*\n)*\s*workflow_dispatch:/m, "production deployment is manual-only");
+  assert.doesNotMatch(productionWorkflow, /^\s{2}push:/m);
+  assert.doesNotMatch(productionWorkflow, /github\.event_name == 'push'/);
+  assert.equal((productionWorkflow.match(/github\.event_name == 'workflow_dispatch' && inputs\.confirm_production == 'DEPLOY'/g) || []).length, 2);
   assert.match(productionWorkflow, /environment:\s*\n      name: cloudpilot-production/);
   assert.doesNotMatch(productionWorkflow, /CLOUDFLARE_STAGING_BASE_URL|cloudpilot-edge-staging/);
   assert.doesNotMatch(staging, /MEM0_API_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_WEBHOOK_SECRET|CLOUDPILOT_GITHUB_TOKEN|CLOUDPILOT_PIPELINE_(?:API_TOKEN|APPROVAL_TOKEN)\s*=/, "staging secrets must be supplied out of band");

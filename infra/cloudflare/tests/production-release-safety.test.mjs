@@ -75,9 +75,10 @@ test("production Worker upload permission is verified before D1 migrations and t
   assert.match(release, /wrangler versions deploy "\$\(\$env:CLOUDPILOT_VERSION_ID\)@100%"/);
 });
 
-test("every main push deploys directly to production; manual retries require typed confirmation", () => {
-  assert.match(release, /^on:\s*\n  push:\s*\n    branches: \[main\]/m);
-  assert.equal((release.match(/github\.event_name == 'push'/g) || []).length, 2);
+test("production deployment is manual-only and requires typed main-branch confirmation", () => {
+  assert.match(release, /^on:\s*\n(?:\s*#.*\n)*\s*workflow_dispatch:/m);
+  assert.doesNotMatch(release, /^\s{2}push:/m);
+  assert.equal((release.match(/github\.event_name == 'push'/g) || []).length, 0);
   assert.equal((release.match(/github\.event_name == 'workflow_dispatch'/g) || []).length, 2);
   assert.equal((release.match(/inputs\.confirm_production == 'DEPLOY'/g) || []).length, 2);
   assert.match(release, /environment:\s*\n      name: cloudpilot-production/);
