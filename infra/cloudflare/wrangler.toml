@@ -10,7 +10,6 @@ compatibility_flags = ["nodejs_compat", "enable_ctx_exports"]
 [[containers]]
 class_name = "CodingWorkspace"
 scheduling_policy = "durable_object"
-max_instances = 2
 
 [containers.images.coding]
 dockerfile = "./Dockerfile.coding"
