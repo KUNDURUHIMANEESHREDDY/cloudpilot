@@ -110,7 +110,11 @@ export function validateCodingOperation(raw, env = {}) {
       throw new Error("Commit message must be 5–120 characters and contain no credential-like content");
     }
     if (raw.branch !== undefined && raw.branch !== "main") throw new Error("Coding runtime pushes are restricted to main");
-    return { operation, message, branch: "main" };
+    const expectedDiffSha256 = typeof raw.expected_diff_sha256 === "string" ? raw.expected_diff_sha256 : "";
+    if (!/^[a-f0-9]{64}$/i.test(expectedDiffSha256)) {
+      throw new Error("Push approval must bind to the SHA-256 of the exact reviewed staged diff");
+    }
+    return { operation, message, branch: "main", expected_diff_sha256: expectedDiffSha256.toLowerCase() };
   }
   throw new Error("Unsupported coding workspace operation");
 }
