@@ -361,11 +361,52 @@ export class CodingWorkspace extends DurableObject {
         this.run(container, ["git", "rev-parse", "HEAD"]),
       ]);
       result = { repository, branch: "main", head_sha: head.stdout.trim(), status: status.stdout.trim() };
+    } else if (input.operation === "list_files") {
+      const safePath = input.path;
+      const script = `import json,pathlib,sys
+root=pathlib.Path('/workspace/project').resolve()
+rel=sys.argv[1]
+current=root
+for part in ([] if rel=="." else rel.split("/")):
+    current=current/part
+    if current.is_symlink():
+        raise SystemExit("symbolic links are not inspected")
+directory=current.resolve(strict=True)
+if not directory.is_relative_to(root) or not directory.is_dir():
+    raise SystemExit("directory must remain inside the project workspace")
+excluded={"node_modules","vendor","dist","build",".next",".cache","coverage"}
+entries=[]
+truncated=False
+for child in sorted(directory.iterdir(),key=lambda item:item.name.lower()):
+    if child.name.startswith(".") or child.name in excluded or child.is_symlink():
+        continue
+    if not (child.is_dir() or child.is_file()):
+        continue
+    entries.append({"name":child.name,"type":"directory" if child.is_dir() else "file"})
+    if len(entries)>=200:
+        truncated=True
+        break
+print(json.dumps({"path":rel,"entries":entries,"truncated":truncated}))
+`;
+      const listing = await this.run(container, ["python3", "-c", script, safePath]);
+      result = JSON.parse(listing.stdout);
     } else if (input.operation === "read_file") {
       const safePath = validateWorkspacePath(input.path);
-      const script = "import pathlib,sys; root=pathlib.Path('/workspace/project').resolve(); p=(root/sys.argv[1]).resolve(strict=True); " +
-        "assert p.is_relative_to(root) and p.is_file(); data=p.read_bytes(); " +
-        "assert len(data)<=65536, 'file exceeds 64 KiB'; sys.stdout.buffer.write(data)";
+      const script = `import pathlib,sys
+root=pathlib.Path('/workspace/project').resolve()
+current=root
+for part in sys.argv[1].split("/"):
+    current=current/part
+    if current.is_symlink():
+        raise SystemExit("symbolic links are not read")
+path=current.resolve(strict=True)
+if not path.is_relative_to(root) or not path.is_file():
+    raise SystemExit("file must remain inside the project workspace")
+data=path.read_bytes()
+if len(data)>65536:
+    raise SystemExit("file exceeds 64 KiB")
+sys.stdout.buffer.write(data)
+`;
       const file = await this.run(container, ["python3", "-c", script, safePath]);
       result = { path: safePath, content: file.stdout };
     } else if (input.operation === "apply_patch") {
@@ -381,15 +422,6 @@ export class CodingWorkspace extends DurableObject {
       }
       const checkpoint = await this.checkpoint(container, context.taskId);
       result = { changed_paths: input.paths, applied: true, checkpoint };
-    } else if (input.operation === "run_command") {
-      let command;
-      try {
-        command = await this.runBounded(container, input.command, input.timeout_seconds);
-      } finally {
-        // Arbitrary project commands may alter files even when they exit unsuccessfully.
-        await this.checkpoint(container, context.taskId);
-      }
-      result = { command: input.command, exit_code: command.exitCode, stdout: command.stdout, stderr: command.stderr };
     } else if (input.operation === "diff") {
       const pending = await this.run(container, ["git", "log", "--format=%H", "origin/main..HEAD"]);
       const pendingCommits = pending.stdout.split(/\r?\n/).filter(Boolean);
