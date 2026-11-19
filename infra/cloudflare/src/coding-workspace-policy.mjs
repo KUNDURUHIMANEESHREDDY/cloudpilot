@@ -1,18 +1,5 @@
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_PATCH_BYTES = 64 * 1024;
-const MAX_COMMAND_ARGS = 32;
-const MAX_COMMAND_ARG_LENGTH = 2048;
-const ALLOWED_COMMANDS = new Set([
-  "cat", "find", "git", "grep", "head", "jq", "ls", "rg", "sed", "sort", "tail", "wc",
-]);
-const READ_ONLY_GIT_COMMANDS = new Set([
-  "branch", "ls-files", "ls-remote", "remote", "rev-parse", "status",
-]);
-const BLOCKED_GIT_COMMANDS = new Set([
-  "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "config",
-  "clone", "commit", "fetch", "init", "merge", "pull", "push", "rebase",
-  "reset", "restore", "revert", "switch", "tag", "update-index", "symbolic-ref",
-]);
 const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
 const SECRET_PATTERN = /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/;
 
@@ -52,86 +39,21 @@ export function validateCodingPatch(value) {
   if (typeof value !== "string" || !value.trim()) throw new Error("Patch must be a non-empty unified diff");
   if (new TextEncoder().encode(value).byteLength > MAX_PATCH_BYTES) throw new Error("Patch exceeds the 64 KiB limit");
   if (SECRET_PATTERN.test(value)) throw new Error("Patch contains credential-like content and was rejected");
+  if (/^(?:new file mode|old mode|new mode) 120000$/m.test(value)) {
+    throw new Error("Symbolic-link changes are not permitted in coding patches");
+  }
   const paths = [];
-  for (const line of value.split(/\r?\n/)) {
-    const match = /^(?:\+\+\+ b\/|--- a\/)(.+)$/.exec(line);
-    if (match && match[1] !== "/dev/null") paths.push(validateWorkspacePath(match[1]));
+  for (const line of value.split(/\\r?\\n/)) {
+    const fileHeaders = /^(?:\\+\\+\\+ b\\/|--- a\\/|rename from |rename to |copy from |copy to )(.+)$/.exec(line);
+    if (fileHeaders && fileHeaders[1] !== "/dev/null") paths.push(validateWorkspacePath(fileHeaders[1]));
+    const gitHeaders = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
+    if (gitHeaders) {
+      paths.push(validateWorkspacePath(gitHeaders[1]));
+      paths.push(validateWorkspacePath(gitHeaders[2]));
+    }
   }
   if (!paths.length) throw new Error("Patch must contain at least one safe file path");
   return { patch: value, paths: [...new Set(paths)] };
-}
-
-export function validateCodingCommand(raw) {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_COMMAND_ARGS
-      || raw.some((part) => typeof part !== "string" || !part || part.length > MAX_COMMAND_ARG_LENGTH || part.includes("\0"))) {
-    throw new Error("Command must be an argv array of 1–32 bounded string arguments");
-  }
-  const [binary, ...args] = raw;
-  if (!ALLOWED_COMMANDS.has(binary) || binary.includes("/")) {
-    throw new Error("Command executable is not in the coding runtime allowlist");
-  }
-  if (["sh", "bash", "dash", "zsh", "cmd", "powershell"].includes(binary)
-      || args.some((arg) => arg === "-c" || arg === "--command" || arg.includes("&&") || arg.includes("||") || arg.includes(";"))) {
-    throw new Error("Shell execution and command chaining are not available in the coding runtime");
-  }
-  if (binary === "git") {
-    if (!args.length || args[0].startsWith("-") || !READ_ONLY_GIT_COMMANDS.has(args[0])
-        || BLOCKED_GIT_COMMANDS.has(args[0])) {
-      throw new Error("Only explicitly allowlisted read-only Git commands are available in coding sessions");
-    }
-    if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv" || arg === "--no-index"
-        || arg === "--exec" || arg === "-c" || arg.startsWith("--config-env"))) {
-      throw new Error("Git external execution and alternate configuration options are disabled");
-    }
-    if (args[0] === "branch" && !(args.length === 2 && args[1] === "--show-current")) {
-      throw new Error("Only the current branch name may be inspected with Git");
-    }
-    if (args[0] === "remote" && !(args.length === 3 && args[1] === "get-url" && args[2] === "origin")) {
-      throw new Error("Only the configured Git origin URL may be inspected");
-    }
-    if (args[0] === "rev-parse" && !["HEAD", "--is-inside-work-tree", "--show-toplevel"].includes(args[1])) {
-      throw new Error("Git revision inspection is restricted to the current workspace");
-    }
-    if (args[0] === "ls-remote" && args[1] !== "origin") {
-      throw new Error("Only the configured GitHub origin may be inspected");
-    }
-    if (args[0] === "status" && args.some((arg) => !["status", "--short", "--branch", "--porcelain"].includes(arg))) {
-      throw new Error("Only safe Git status output is available");
-    }
-  }
-  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf"].includes(arg) || arg.startsWith("-exec") || arg.startsWith("-ok"))) {
-    throw new Error("Find may inspect paths but cannot execute commands or delete files");
-  }
-  if (binary === "rg" && args.some((arg) => ["--hidden", "--no-ignore", "-u", "-uu", "-uuu"].includes(arg) || arg.startsWith("--pre"))) {
-    throw new Error("Recursive hidden-file scanning and external preprocessors are disabled");
-  }
-  if (binary === "grep" && args.some((arg) => ["-r", "-R", "--recursive"].includes(arg))) {
-    throw new Error("Recursive grep is disabled; use explicit safe workspace paths");
-  }
-  if (binary === "jq" && args.includes("--run-tests")) {
-    throw new Error("jq test execution is disabled in coding sessions");
-  }
-  if (binary === "sed" && args.some((arg) => arg.startsWith("-i") || arg.startsWith("--in-place"))) {
-    throw new Error("In-place file editing is disabled; use the approved patch operation");
-  }
-  if (binary === "sort" && args.some((arg) => arg.startsWith("-o") || arg.startsWith("--output"))) {
-    throw new Error("Sort output-file writes are disabled; use the approved patch operation");
-  }
-  if (args.some((arg) => {
-    const pathPart = arg.includes(":") ? arg.slice(arg.indexOf(":") + 1) : arg;
-    return arg.startsWith("/") || arg.includes("\\\\")
-      || /(?:^|\\/)\\.\\.(?:\\/|$)/.test(arg)
-      || SENSITIVE_PATH.test(arg) || SENSITIVE_PATH.test(pathPart)
-      || /(?:^|\\/)\\.ssh(?:\\/|$)|(?:^|\\/)\\.git(?:\\/|$)/.test(pathPart);
-  })) {
-    throw new Error("Command arguments cannot reference absolute, traversal, Git metadata or sensitive credential paths");
-  }
-  const joined = raw.join(" ").toLowerCase();
-  if (/\b(test|tests|pytest|vitest|jest|mocha|check|lint|typecheck|build|unittest)\b/.test(joined)
-      || (binary === "git" && args[0] === "diff" && args.includes("--check"))) {
-    throw new Error("Verification, test, build, and dependency-install commands are disabled by the current coding-session policy");
-  }
-  return [...raw];
 }
 
 export function validateCodingOperation(raw, env = {}) {
@@ -161,7 +83,7 @@ export function validateCodingOperation(raw, env = {}) {
       budget_seconds: budgetSeconds,
     };
   }
-  if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };
+  if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };\n  if (operation === "list_files") {\n    const path = raw.path === undefined ? "." : raw.path;\n    return { operation, path: path === "." ? "." : validateWorkspacePath(path) };\n  }
   if (operation === "read_file") return { operation, path: validateWorkspacePath(raw.path) };
   if (operation === "apply_patch") return { operation, ...validateCodingPatch(raw.patch) };
   if (operation === "run_command") {
@@ -193,7 +115,6 @@ export function containsCredentialLikeContent(value) {
 export const CODING_WORKSPACE_POLICY = Object.freeze({
   branch: "main",
   maxPatchBytes: MAX_PATCH_BYTES,
-  maxCommandSeconds: 90,
   maxSessionSeconds: 210,
   maxContinuationSegments: 9,
   testsEnabled: false,
