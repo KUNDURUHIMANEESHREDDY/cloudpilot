@@ -3,8 +3,11 @@ const MAX_PATCH_BYTES = 64 * 1024;
 const MAX_COMMAND_ARGS = 32;
 const MAX_COMMAND_ARG_LENGTH = 2048;
 const ALLOWED_COMMANDS = new Set([
-  "cat", "find", "git", "go", "grep", "head", "jq", "ls", "node",
-  "npm", "pnpm", "python3", "rg", "sed", "sort", "tail", "wc",
+  "cat", "find", "git", "grep", "head", "jq", "ls", "rg", "sed", "sort", "tail", "wc",
+]);
+const READ_ONLY_GIT_COMMANDS = new Set([
+  "branch", "diff", "grep", "log", "ls-files", "ls-remote", "remote",
+  "rev-parse", "show", "status",
 ]);
 const BLOCKED_GIT_COMMANDS = new Set([
   "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "config",
@@ -72,14 +75,41 @@ export function validateCodingCommand(raw) {
       || args.some((arg) => arg === "-c" || arg === "--command" || arg.includes("&&") || arg.includes("||") || arg.includes(";"))) {
     throw new Error("Shell execution and command chaining are not available in the coding runtime");
   }
-  if (binary === "git" && BLOCKED_GIT_COMMANDS.has(args[0])) {
-    throw new Error("Repository mutation commands are available only through dedicated approved workspace operations");
+  if (binary === "git") {
+    if (!args.length || args[0].startsWith("-") || !READ_ONLY_GIT_COMMANDS.has(args[0])
+        || BLOCKED_GIT_COMMANDS.has(args[0])) {
+      throw new Error("Only explicitly allowlisted read-only Git commands are available in coding sessions");
+    }
+    if (args.some((arg) => arg === "--ext-diff" || arg === "--textconv" || arg === "--no-index"
+        || arg === "--exec" || arg === "-c" || arg.startsWith("--config-env"))) {
+      throw new Error("Git external execution and alternate configuration options are disabled");
+    }
+  }
+  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir"].includes(arg))) {
+    throw new Error("Find may inspect paths but cannot execute commands or delete files");
+  }
+  if (binary === "rg" && args.some((arg) => ["--hidden", "--no-ignore", "-u", "-uu", "-uuu", "--pre"].includes(arg))) {
+    throw new Error("Recursive hidden-file scanning and external preprocessors are disabled");
+  }
+  if (binary === "grep" && args.some((arg) => ["-r", "-R", "--recursive"].includes(arg))) {
+    throw new Error("Recursive grep is disabled; use explicit safe workspace paths");
+  }
+  if (binary === "jq" && args.includes("--run-tests")) {
+    throw new Error("jq test execution is disabled in coding sessions");
+  }
+  if (binary === "sed" && args.some((arg) => arg === "-i" || arg.startsWith("--in-place"))) {
+    throw new Error("In-place file editing is disabled; use the approved patch operation");
+  }
+  if (binary === "sort" && args.some((arg) => arg === "-o" || arg.startsWith("--output"))) {
+    throw new Error("Sort output-file writes are disabled; use the approved patch operation");
+  }
+  if (args.some((arg) => arg.startsWith("/") || arg.includes("\\\\")
+      || /(?:^|\\/)\\.\\.(?:\\/|$)/.test(arg) || SENSITIVE_PATH.test(arg)
+      || /(?:^|\\/)\\.ssh(?:\\/|$)|(?:^|\\/)\\.git(?:\\/|$)/.test(arg))) {
+    throw new Error("Command arguments cannot reference absolute, traversal, Git metadata or sensitive credential paths");
   }
   const joined = raw.join(" ").toLowerCase();
-  if (/\b(test|tests|pytest|vitest|jest|mocha|check|lint|typecheck|build)\b/.test(joined)
-      || (binary === "npm" && ["test", "run", "build", "install", "ci"].includes(args[0]))
-      || (binary === "pnpm" && ["test", "run", "build", "install", "add"].includes(args[0]))
-      || (binary === "go" && args[0] === "test")
+  if (/\b(test|tests|pytest|vitest|jest|mocha|check|lint|typecheck|build|unittest)\b/.test(joined)
       || (binary === "git" && args[0] === "diff" && args.includes("--check"))) {
     throw new Error("Verification, test, build, and dependency-install commands are disabled by the current coding-session policy");
   }
