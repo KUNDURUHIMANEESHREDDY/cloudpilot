@@ -222,14 +222,14 @@ export class CodingWorkspace extends DurableObject {
   async ensureContainer(repository, sessionId) {
     const container = this.ctx.container;
     if (!container) throw new Error("Coding workspace container is unavailable");
-    await container.interceptOutboundHttps(
-      "github.com",
-      this.ctx.exports.GitHubGateway({ props: { repository, sessionId } }),
-    );
     if (container.running) {
       await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       return container;
     }
+    await container.interceptOutboundHttps(
+      "github.com",
+      this.ctx.exports.GitHubGateway({ props: { repository, sessionId } }),
+    );
     const snapshot = await this.ctx.storage.get(SNAPSHOT_KEY);
     const image = container.images?.coding;
     if (!image) throw new Error("The coding container image is not configured in Wrangler");
@@ -439,9 +439,7 @@ sys.stdout.buffer.write(data)
         await this.run(container, ["git", "add", "-N", "-A"]);
         const changedPaths = await this.run(container, ["git", "diff", "--name-only", "HEAD"]);
         const files = changedPaths.stdout.split(/\r?\n/).filter(Boolean);
-        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-          throw new Error("Workspace diff includes a protected credential, workflow, or runtime configuration path");
-        }
+        assertSafeChangedPaths(files);
         diff = await this.run(container, [
           "git", "diff", "HEAD", "--no-ext-diff", "--unified=0",
         ], { maxOutputBytes: 256 * 1024 });
@@ -452,9 +450,7 @@ sys.stdout.buffer.write(data)
       const changedPaths = pendingCommits.length
         ? (await this.run(container, ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean)
         : (await this.run(container, ["git", "diff", "--name-only", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean);
-      if (changedPaths.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-        throw new Error("Workspace diff includes a protected credential, workflow, or runtime configuration path");
-      }
+      assertSafeChangedPaths(changedPaths);
       result = {
         diff: diff.stdout,
         diff_sha256: await sha256Hex(diff.stdout),
@@ -497,9 +493,7 @@ sys.stdout.buffer.write(data)
         await this.run(container, ["git", "add", "-A"]);
         const staged = await this.run(container, ["git", "diff", "--cached", "--name-only"]);
         files = staged.stdout.split(/\r?\n/).filter(Boolean);
-        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-          throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
-        }
+        assertSafeChangedPaths(files);
         const binaryFiles = await this.run(container, ["git", "diff", "--cached", "--numstat"]);
         if (binaryFiles.stdout.split(/\r?\n/).some((line) => /^-\s+-\s+/.test(line))) {
           throw new Error("Binary changes cannot be approved by the text-diff review flow");
@@ -508,9 +502,7 @@ sys.stdout.buffer.write(data)
           "git", "diff", "--cached", "--no-ext-diff", "--unified=0",
         ], { maxOutputBytes: 256 * 1024 });
       }
-      if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-        throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
-      }
+      assertSafeChangedPaths(files);
       if (stagedDiff.stdout.includes("[output truncated]")) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
       const actualDiffHash = await sha256Hex(stagedDiff.stdout);
       if (actualDiffHash !== input.expected_diff_sha256) {
