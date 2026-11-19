@@ -10,13 +10,13 @@ import {
 } from "../src/coding-workspace-policy.mjs";
 
 const env = {
-  CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: "KUNDURUHIMANEESHREDDY/shadow-hunter",
+  CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: "example-owner/sample-repo",
 };
 
 test("coding repository access requires an exact configured allowlist entry", () => {
   assert.equal(
-    validateCodingRepository("KUNDURUHIMANEESHREDDY/shadow-hunter", env),
-    "KUNDURUHIMANEESHREDDY/shadow-hunter",
+    validateCodingRepository("example-owner/sample-repo", env),
+    "example-owner/sample-repo",
   );
   assert.throws(
     () => validateCodingRepository("KUNDURUHIMANEESHREDDY/other", env),
@@ -59,19 +59,19 @@ test("checkout is restricted to main and commit approvals bind an exact reviewed
   assert.deepEqual(
     validateCodingOperation({
       operation: "checkout",
-      repository: "KUNDURUHIMANEESHREDDY/shadow-hunter",
+      repository: "example-owner/sample-repo",
       branch: "main",
     }, env),
     {
       operation: "checkout",
-      repository: "KUNDURUHIMANEESHREDDY/shadow-hunter",
+      repository: "example-owner/sample-repo",
       branch: "main",
     },
   );
   assert.throws(
     () => validateCodingOperation({
       operation: "checkout",
-      repository: "KUNDURUHIMANEESHREDDY/shadow-hunter",
+      repository: "example-owner/sample-repo",
       branch: "production",
     }, env),
     /restricted to main/,
