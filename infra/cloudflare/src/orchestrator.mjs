@@ -70,7 +70,7 @@ const SYSTEM_PROMPT = [
   "Every step must have a measurable acceptance_criteria string.",
   "Never include secrets, credentials, or instructions to bypass approvals, safety gates, budgets, or access controls.",
   "External side effects, repository writes, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
-  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, coding_workspace {operation,repository?,branch?,path?,patch?,command?,timeout_seconds?,message?}, telegram_notify {message}, data_analysis {} or none {}. Use only workspace operations checkout, status, read_file, apply_patch, run_command, diff, checkpoint, commit_push. Checkout and push are restricted to main. commit_push is a high-risk side effect requiring a separate exact owner approval. Never run tests, checks, builds, linters, type checks, or dependency installs in coding sessions.",
+  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, coding_workspace {operation,repository?,branch?,path?,patch?,command?,timeout_seconds?,message?,expected_diff_sha256?}, telegram_notify {message}, data_analysis {} or none {}. Use only workspace operations checkout, status, read_file, apply_patch, run_command, diff, checkpoint, commit_push. Before commit_push, call diff, show its full returned diff to the owner for review, then include that exact diff_sha256 as expected_diff_sha256 in the high-risk commit_push action. Never approve a push based only on a commit message. Checkout and push are restricted to main. commit_push is a high-risk side effect requiring a separate exact owner approval. Never run tests, checks, builds, linters, type checks, or dependency installs in coding sessions.",
   "Never target staging or production infrastructure, never write secrets/configuration files, and never put credentials in tool_input.",
   "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,tool_input:object,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
 ].join(" ");
@@ -223,7 +223,7 @@ export async function evaluateOrchestratorStep(env, db, input) {
         && verification?.commit_sha === adapterOutput?.commit_sha
         && /^[0-9a-f]{40}$/i.test(String(adapterOutput?.commit_sha || ""))
         && adapterOutput?.pushed === true
-        && typeof adapterEvidence?.repository === "string";
+        && typeof adapterOutput?.repository === "string";
     } else if (input.step.tool === "telegram_notify") {
       independentlyVerified = verification?.status === "provider_acknowledged"
         && verification?.provider === "telegram"
