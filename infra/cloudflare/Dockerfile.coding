@@ -1,0 +1,12 @@
+FROM node:24-trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates coreutils git python3 ripgrep jq \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+RUN mkdir -p /workspace/project && chown -R node:node /workspace
+USER node
+CMD ["sleep", "infinity"]
