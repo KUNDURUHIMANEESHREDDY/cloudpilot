@@ -3,6 +3,7 @@ import type { AgentDefinition } from "../../contracts/src/index.js";
 import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
+import { summarizeToolEvidence } from "./output-quality.js";
 
 interface AgentReply {
   type: "tool_call" | "final" | "delegate";
@@ -87,7 +88,7 @@ export class GenericAgentExecutor implements AgentExecutor {
       if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw new Error("Agent response must be a JSON object");
       const parsed = reply as AgentReply;
       if (parsed.type === "final") {
-        return { agentId: this.agentId, provider: response.provider, model: response.model, toolCalls: history.length, result: parsed.result ?? null };
+        return { agentId: this.agentId, provider: response.provider, model: response.model, toolCalls: history.length, toolEvidence: summarizeToolEvidence(history), result: parsed.result ?? null };
       }
       if (parsed.type === "delegate") {
         if (!context.delegation) throw new Error("Agent attempted to delegate but delegation is not available in this execution context");

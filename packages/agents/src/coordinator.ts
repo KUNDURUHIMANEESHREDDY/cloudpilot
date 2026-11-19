@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionPlan, PlannedStep } from "./planner.js";
 import { STATIC_AGENT_CATALOGUE, type AgentCatalogue } from "./catalogue.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
+import { assessAgentOutput, type AgentOutputQualityAssessment } from "./output-quality.js";
 import {
   MAX_DELEGATION_DEPTH, ROOT_DELEGATION_SCOPE, riskRank, validateDelegationRequest,
   DelegationError,
@@ -19,6 +20,7 @@ export interface AgentExecutionContext {
 export interface StepLifecycleHandlers {
   onStarted?: (stepId: string,agentId: string,executionId: string) => Promise<void>;
   onCompleted?: (stepId: string,result: unknown,agentId: string,executionId: string) => Promise<void>;
+  onQualityAssessed?: (stepId: string,assessment: AgentOutputQualityAssessment,agentId: string,executionId: string) => Promise<void>;
   onFailed?: (stepId: string,agentId: string,executionId: string,errorType: string) => Promise<void>;
   onWaitingApproval?: (stepId: string,agentId: string,executionId: string) => Promise<void>;
 }
@@ -150,6 +152,8 @@ export class AgentCoordinator {
         const step = outcome.step;
         if (outcome.status === "fulfilled") {
           try {
+            const quality = assessAgentOutput({ objective: step.objective, risk: step.risk, capabilities: step.capabilities, result: outcome.result });
+            await handlers.onQualityAssessed?.(step.id,quality,step.agentId,outcome.executionId);
             await handlers.onCompleted?.(step.id,outcome.result,step.agentId,outcome.executionId);
             results.set(step.id,outcome.result);
             pending.delete(step.id);

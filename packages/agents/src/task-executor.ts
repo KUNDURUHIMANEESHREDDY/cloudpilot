@@ -70,6 +70,7 @@ export class PlannedTaskExecutor implements TaskExecutor {
     const coordinator = new AgentCoordinator(snapshot.executors, this.#globalConcurrency, snapshot.catalogue);
     const results = await coordinator.execute(plan,signal,task.owner_id,completedResults,{
       onStarted:(stepId,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_started",{ stepId,executionId },agentId),
+      onQualityAssessed:(stepId,assessment,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_quality_assessed",{ stepId,executionId,assessment },agentId),
       onCompleted:(stepId,result,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_completed",{ stepId,executionId,result },agentId),
       onFailed:(stepId,agentId,executionId,errorType) => this.#store.appendEvent(task.owner_id,task.id,"task.step_failed",{ stepId,executionId,errorType },agentId),
       onWaitingApproval:(stepId,agentId,executionId) => this.#store.appendEvent(task.owner_id,task.id,"task.step_waiting_approval",{ stepId,executionId },agentId)

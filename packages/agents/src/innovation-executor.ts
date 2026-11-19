@@ -5,6 +5,7 @@ import type { ToolGateway } from "../../security/src/tool-gateway.js";
 import type { OpportunityScore } from "../../intelligence/src/opportunity-scoring.js";
 import type { ProjectQualityResult, ProjectSpecification } from "../../innovation/src/quality-gate.js";
 import { getAgentDefinition } from "./registry.js";
+import { summarizeToolEvidence } from "./output-quality.js";
 
 interface ToolReply { type: "tool_call" | "final"; capability?: string; input?: Record<string, unknown>; result?: unknown; }
 interface RepoResult { fullName: string; htmlUrl: string; defaultBranch: string; private: true; installationAccess: "ready" | "not_installed"; }
@@ -108,7 +109,8 @@ export class InnovationAgentExecutor implements AgentExecutor {
             status, summary: result.summary,
             opportunityScore, qualityResult, repository: createdRepo,
             files: [...filesWritten], testsExecuted: true,
-            verification, projectId: project.id, projectStatus: project.status
+            verification, projectId: project.id, projectStatus: project.status,
+            toolEvidence: summarizeToolEvidence(history)
           };
         }
         if (createdRepo) throw new Error("Innovation agent cannot report a rejected candidate after creating a repository");

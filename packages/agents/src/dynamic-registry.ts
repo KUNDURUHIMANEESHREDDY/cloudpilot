@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import type { AgentDefinition, AgentLifecycleStatus, TaskDepartment } from "../../contracts/src/index.js";
 import { AGENT_CATALOGUE } from "./registry.js";
 import { recommendAgentLifecycle, isAutomaticallyApplicable, type AgentPerformanceEvidence } from "./lifecycle.js";
+import { summarizeAgentOutputQuality } from "./output-quality.js";
 
 export const AGENT_DEPARTMENTS: readonly TaskDepartment[] = ["orchestration","engineering","intelligence","innovation","operations","security","evolution"];
 
@@ -259,6 +260,26 @@ export class AgentRegistry {
       );
     }
     return applied;
+  }
+
+  async outputQuality(agentId: string): Promise<ReturnType<typeof summarizeAgentOutputQuality>> {
+    const result = await this.#pool.query<{ assessment: unknown }>(\`
+      SELECT payload->'assessment' AS assessment
+      FROM task_events
+      WHERE actor_id=$1 AND event_type='task.step_quality_assessed'
+        AND created_at >= now()-interval '30 days'
+      ORDER BY created_at DESC LIMIT 100
+    \`,[agentId]);
+    const assessments = result.rows.flatMap((row) => {
+      const value = row.assessment;
+      const assessment = value !== null && typeof value === "object" && !Array.isArray(value)
+        ? value as Record<string,unknown>
+        : undefined;
+      if (!assessment || typeof assessment.score !== "number" ||
+          (assessment.verdict !== "accept" && assessment.verdict !== "review" && assessment.verdict !== "reject")) return [];
+      return [{ score:assessment.score, verdict:assessment.verdict }];
+    });
+    return summarizeAgentOutputQuality(assessments);
   }
 
   async events(agentId: string, limit = 50): Promise<Array<{ event_type:string; payload:unknown; actor_id:string; created_at:Date }>> {

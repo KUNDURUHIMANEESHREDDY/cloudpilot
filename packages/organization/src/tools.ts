@@ -201,7 +201,7 @@ export function registerOrganizationTools(gateway: ToolGateway, deps: Organizati
     execute: async (input, context) => {
       const agent = await registry.get(requireId(input.agentId,"Agent ID"),true);
       if (!agent) throw new Error("Agent not found");
-      const [performance, events] = await Promise.all([registry.performance(agent.id),registry.events(agent.id,20)]);
+      const [performance, outputQuality, events] = await Promise.all([registry.performance(agent.id),registry.outputQuality(agent.id),registry.events(agent.id,20)]);
       return {
         agent: {
           id: agent.id, name: agent.name, department: agent.department,
@@ -210,6 +210,7 @@ export function registerOrganizationTools(gateway: ToolGateway, deps: Organizati
           createdBy: agent.created_by, updatedAt: agent.updated_at
         },
         performance,
+        outputQuality,
         recentEvents: events
       };
     }

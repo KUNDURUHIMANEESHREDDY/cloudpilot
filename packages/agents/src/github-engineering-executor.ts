@@ -3,6 +3,7 @@ import type { AgentExecutionContext, AgentExecutor } from "./coordinator.js";
 import { getAgentDefinition } from "./registry.js";
 import type { ProviderRouter } from "../../providers/src/router.js";
 import type { ToolGateway } from "../../security/src/tool-gateway.js";
+import { summarizeToolEvidence } from "./output-quality.js";
 
 interface AgentReply {
   type: "tool_call" | "final";
@@ -75,7 +76,7 @@ export class GitHubEngineeringAgentExecutor implements AgentExecutor {
       if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw new Error("Engineering agent response must be a JSON object");
       const parsed = reply as AgentReply;
       if (parsed.type === "final") {
-        return { agentId: this.agentId, provider: response.provider, model: response.model, toolCalls: history.length, result: parsed.result ?? null };
+        return { agentId: this.agentId, provider: response.provider, model: response.model, toolCalls: history.length, toolEvidence: summarizeToolEvidence(history), result: parsed.result ?? null };
       }
       if (parsed.type !== "tool_call" || typeof parsed.capability !== "string" || !parsed.input || typeof parsed.input !== "object" || Array.isArray(parsed.input)) {
         throw new Error("Engineering agent response does not match the tool-call schema");
