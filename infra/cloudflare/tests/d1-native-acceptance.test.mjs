@@ -441,6 +441,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
         branch: "main",
         gates: {
           runtime_enabled: false,
+          containers_entitlement_confirmed: false,
           repository_allowlisted: false,
           coding_sessions_schema_ready: true,
           durable_object_binding_ready: false,
@@ -453,6 +454,7 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
         },
         blockers: [
           "coding_runtime_disabled",
+          "containers_entitlement_not_confirmed",
           "repository_not_allowlisted",
           "durable_object_binding_missing",
           "github_app_credentials_missing",
