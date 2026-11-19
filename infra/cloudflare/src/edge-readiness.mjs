@@ -61,6 +61,7 @@ async function getCodingRuntimeReadiness(env, autonomy) {
   ).has(repository);
   const gates = {
     runtime_enabled: env.CLOUDPILOT_CODING_RUNTIME_ENABLED === "true",
+    containers_entitlement_confirmed: env.CLOUDPILOT_CONTAINERS_ENTITLEMENT_CONFIRMED === "true",
     repository_allowlisted: allowlisted,
     coding_sessions_schema_ready: codingSessionsSchemaReady,
     durable_object_binding_ready: typeof env.CODING_WORKSPACES?.getByName === "function",
@@ -79,6 +80,7 @@ async function getCodingRuntimeReadiness(env, autonomy) {
     .filter(([, passed]) => !passed)
     .map(([gate]) => ({
       runtime_enabled: "coding_runtime_disabled",
+      containers_entitlement_confirmed: "containers_entitlement_not_confirmed",
       repository_allowlisted: "repository_not_allowlisted",
       coding_sessions_schema_ready: "coding_sessions_schema_missing",
       durable_object_binding_ready: "durable_object_binding_missing",
