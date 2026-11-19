@@ -1,6 +1,7 @@
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_PATCH_BYTES = 64 * 1024;
 const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
+const PROTECTED_PATH = /^(?:\.github\/workflows(?:\/|$)|infra\/cloudflare\/wrangler(?:\.staging)?\.toml$|infra\/cloudflare\/Dockerfile\.coding$|\.dev\.vars$)/i;
 const SECRET_PATTERN = /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/;
 
 export function codingRepositoryAllowlist(env = {}) {
@@ -29,7 +30,8 @@ export function validateWorkspacePath(value) {
   if (parts.some((part) => !part || part === "." || part === "..")) {
     throw new Error("Workspace path contains an unsafe path segment");
   }
-  if (SENSITIVE_PATH.test(value) || PROTECTED_PATH.test(value) || parts.includes(".git") || parts.includes(".ssh")) {
+  if (SENSITIVE_PATH.test(value) || PROTECTED_PATH.test(value)
+      || parts.includes(".git") || parts.includes(".ssh")) {
     throw new Error("Workspace path is protected and cannot be read or changed by the coding agent");
   }
   return value;
@@ -42,14 +44,17 @@ export function validateCodingPatch(value) {
   if (/^(?:new file mode|old mode|new mode) 120000$/m.test(value)) {
     throw new Error("Symbolic-link changes are not permitted in coding patches");
   }
+  if (/^(?:GIT binary patch|Binary files )/m.test(value) || /^(?:diff --git|---|\+\+\+) "/m.test(value)) {
+    throw new Error("Binary changes and quoted patch paths are not permitted");
+  }
   const paths = [];
-  for (const line of value.split(/\\r?\\n/)) {
-    const fileHeaders = /^(?:\\+\\+\\+ b\\/|--- a\\/|rename from |rename to |copy from |copy to )(.+)$/.exec(line);
-    if (fileHeaders && fileHeaders[1] !== "/dev/null") paths.push(validateWorkspacePath(fileHeaders[1]));
-    const gitHeaders = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
-    if (gitHeaders) {
-      paths.push(validateWorkspacePath(gitHeaders[1]));
-      paths.push(validateWorkspacePath(gitHeaders[2]));
+  for (const line of value.split(/\r?\n/)) {
+    const fileHeader = /^(?:--- a\/|\+\+\+ b\/|rename from |rename to |copy from |copy to )(.+)$/.exec(line);
+    if (fileHeader && fileHeader[1] !== "/dev/null") paths.push(validateWorkspacePath(fileHeader[1]));
+    const gitHeader = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (gitHeader) {
+      paths.push(validateWorkspacePath(gitHeader[1]));
+      paths.push(validateWorkspacePath(gitHeader[2]));
     }
   }
   if (!paths.length) throw new Error("Patch must contain at least one safe file path");
@@ -83,16 +88,13 @@ export function validateCodingOperation(raw, env = {}) {
       budget_seconds: budgetSeconds,
     };
   }
-  if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };\n  if (operation === "list_files") {\n    const path = raw.path === undefined ? "." : raw.path;\n    return { operation, path: path === "." ? "." : validateWorkspacePath(path) };\n  }
+  if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };
+  if (operation === "list_files") {
+    const path = raw.path === undefined ? "." : raw.path;
+    return { operation, path: path === "." ? "." : validateWorkspacePath(path) };
+  }
   if (operation === "read_file") return { operation, path: validateWorkspacePath(raw.path) };
   if (operation === "apply_patch") return { operation, ...validateCodingPatch(raw.patch) };
-  if (operation === "run_command") {
-    const timeoutSeconds = raw.timeout_seconds === undefined ? 45 : raw.timeout_seconds;
-    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 90) {
-      throw new Error("Coding commands are limited to 1–90 seconds");
-    }
-    return { operation, command: validateCodingCommand(raw.command), timeout_seconds: timeoutSeconds };
-  }
   if (operation === "commit_push") {
     const message = typeof raw.message === "string" ? raw.message.trim() : "";
     if (message.length < 5 || message.length > 120 || SECRET_PATTERN.test(message)) {
