@@ -136,7 +136,7 @@ export class CodingWorkspace extends DurableObject {
     if (!image) throw new Error("The coding container image is not configured in Wrangler");
     container.start({
       image,
-      instance: "lite",
+      instance: "standard-1",
       enableInternet: false,
       ...(snapshot ? { containerSnapshot: snapshot } : {}),
     });
