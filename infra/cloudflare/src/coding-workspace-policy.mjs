@@ -90,11 +90,9 @@ export function validateCodingOperation(raw, env = {}) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Coding workspace input must be an object");
   const operation = raw.operation;
   if (operation === "checkout") {
-    return {
-      operation,
-      repository: validateCodingRepository(raw.repository, env),
-      branch: raw.branch === undefined ? "main" : raw.branch,
-    };
+    const branch = raw.branch === undefined ? "main" : raw.branch;
+    if (branch !== "main") throw new Error("Coding runtime checkout is restricted to main");
+    return { operation, repository: validateCodingRepository(raw.repository, env), branch };
   }
   if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };
   if (operation === "read_file") return { operation, path: validateWorkspacePath(raw.path) };
