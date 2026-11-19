@@ -86,7 +86,7 @@ export function validateCodingCommand(raw) {
     if (args[0] === "branch" && !(args.length === 2 && args[1] === "--show-current")) {
       throw new Error("Only the current branch name may be inspected with Git");
     }
-    if (args[0] === "remote" && !(args.length === 2 && args[1] === "get-url" || args.length === 3 && args[1] === "get-url" && args[2] === "origin")) {
+    if (args[0] === "remote" && !(args.length === 3 && args[1] === "get-url" && args[2] === "origin")) {
       throw new Error("Only the configured Git origin URL may be inspected");
     }
     if (args[0] === "rev-parse" && !["HEAD", "--is-inside-work-tree", "--show-toplevel"].includes(args[1])) {
@@ -99,10 +99,10 @@ export function validateCodingCommand(raw) {
       throw new Error("Only safe Git status output is available");
     }
   }
-  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf"].includes(arg))) {
+  if (binary === "find" && args.some((arg) => ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf"].includes(arg) || arg.startsWith("-exec") || arg.startsWith("-ok"))) {
     throw new Error("Find may inspect paths but cannot execute commands or delete files");
   }
-  if (binary === "rg" && args.some((arg) => ["--hidden", "--no-ignore", "-u", "-uu", "-uuu", "--pre"].includes(arg))) {
+  if (binary === "rg" && args.some((arg) => ["--hidden", "--no-ignore", "-u", "-uu", "-uuu"].includes(arg) || arg.startsWith("--pre"))) {
     throw new Error("Recursive hidden-file scanning and external preprocessors are disabled");
   }
   if (binary === "grep" && args.some((arg) => ["-r", "-R", "--recursive"].includes(arg))) {
@@ -111,10 +111,10 @@ export function validateCodingCommand(raw) {
   if (binary === "jq" && args.includes("--run-tests")) {
     throw new Error("jq test execution is disabled in coding sessions");
   }
-  if (binary === "sed" && args.some((arg) => arg === "-i" || arg.startsWith("--in-place"))) {
+  if (binary === "sed" && args.some((arg) => arg.startsWith("-i") || arg.startsWith("--in-place"))) {
     throw new Error("In-place file editing is disabled; use the approved patch operation");
   }
-  if (binary === "sort" && args.some((arg) => arg === "-o" || arg.startsWith("--output"))) {
+  if (binary === "sort" && args.some((arg) => arg.startsWith("-o") || arg.startsWith("--output"))) {
     throw new Error("Sort output-file writes are disabled; use the approved patch operation");
   }
   if (args.some((arg) => {
