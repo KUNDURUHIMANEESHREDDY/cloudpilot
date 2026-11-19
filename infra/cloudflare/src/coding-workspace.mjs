@@ -414,13 +414,17 @@ export class CodingWorkspace extends DurableObject {
       if (diff.stdout.includes("[output truncated]")) {
         throw new Error("Workspace diff exceeds the 256 KiB review limit");
       }
+      const changedPaths = pendingCommits.length
+        ? (await this.run(container, ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean)
+        : (await this.run(container, ["git", "diff", "--name-only", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean);
+      if (changedPaths.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
+        throw new Error("Workspace diff includes a protected credential, workflow, or runtime configuration path");
+      }
       result = {
         diff: diff.stdout,
         diff_sha256: await sha256Hex(diff.stdout),
         byte_length: new TextEncoder().encode(diff.stdout).byteLength,
-        changed_paths: pendingCommits.length
-          ? (await this.run(container, ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean)
-          : (await this.run(container, ["git", "diff", "--name-only", "HEAD"])).stdout.split(/\r?\n/).filter(Boolean),
+        changed_paths: changedPaths,
         truncated: false,
       };
     } else if (input.operation === "checkpoint") {
