@@ -1,0 +1,131 @@
+const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const MAX_PATCH_BYTES = 64 * 1024;
+const MAX_COMMAND_ARGS = 32;
+const MAX_COMMAND_ARG_LENGTH = 2048;
+const ALLOWED_COMMANDS = new Set([
+  "cat", "find", "git", "go", "grep", "head", "jq", "ls", "node",
+  "npm", "pnpm", "python3", "rg", "sed", "sort", "tail", "wc",
+]);
+const BLOCKED_GIT_COMMANDS = new Set([
+  "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean",
+  "clone", "commit", "fetch", "init", "merge", "pull", "push", "rebase",
+  "reset", "restore", "revert", "switch", "tag",
+]);
+const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
+const SECRET_PATTERN = /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/;
+
+export function codingRepositoryAllowlist(env = {}) {
+  const raw = typeof env.CLOUDPILOT_CODING_ALLOWED_REPOSITORIES === "string"
+    ? env.CLOUDPILOT_CODING_ALLOWED_REPOSITORIES
+    : "";
+  return new Set(raw.split(",").map((value) => value.trim()).filter(Boolean));
+}
+
+export function validateCodingRepository(value, env = {}) {
+  if (typeof value !== "string" || !REPOSITORY_PATTERN.test(value) || value.includes("..")) {
+    throw new Error("Coding repository must be an exact owner/repository identifier");
+  }
+  if (!codingRepositoryAllowlist(env).has(value)) {
+    throw new Error("Coding repository is not present in CLOUDPILOT_CODING_ALLOWED_REPOSITORIES");
+  }
+  return value;
+}
+
+export function validateWorkspacePath(value) {
+  if (typeof value !== "string" || !value || value.length > 240
+      || value.includes("\\") || value.includes("\0") || value.startsWith("/")) {
+    throw new Error("Workspace path must be a bounded relative path");
+  }
+  const parts = value.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) {
+    throw new Error("Workspace path contains an unsafe path segment");
+  }
+  if (SENSITIVE_PATH.test(value) || parts.includes(".git") || parts.includes(".ssh")) {
+    throw new Error("Workspace path is protected and cannot be read or changed by the coding agent");
+  }
+  return value;
+}
+
+export function validateCodingPatch(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("Patch must be a non-empty unified diff");
+  if (new TextEncoder().encode(value).byteLength > MAX_PATCH_BYTES) throw new Error("Patch exceeds the 64 KiB limit");
+  if (SECRET_PATTERN.test(value)) throw new Error("Patch contains credential-like content and was rejected");
+  const paths = [];
+  for (const line of value.split(/\r?\n/)) {
+    const match = /^(?:\+\+\+ b\/|--- a\/)(.+)$/.exec(line);
+    if (match && match[1] !== "/dev/null") paths.push(validateWorkspacePath(match[1]));
+  }
+  if (!paths.length) throw new Error("Patch must contain at least one safe file path");
+  return { patch: value, paths: [...new Set(paths)] };
+}
+
+export function validateCodingCommand(raw) {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_COMMAND_ARGS
+      || raw.some((part) => typeof part !== "string" || !part || part.length > MAX_COMMAND_ARG_LENGTH || part.includes("\0"))) {
+    throw new Error("Command must be an argv array of 1–32 bounded string arguments");
+  }
+  const [binary, ...args] = raw;
+  if (!ALLOWED_COMMANDS.has(binary) || binary.includes("/")) {
+    throw new Error("Command executable is not in the coding runtime allowlist");
+  }
+  if (["sh", "bash", "dash", "zsh", "cmd", "powershell"].includes(binary)
+      || args.some((arg) => arg === "-c" || arg === "--command" || arg.includes("&&") || arg.includes("||") || arg.includes(";"))) {
+    throw new Error("Shell execution and command chaining are not available in the coding runtime");
+  }
+  if (binary === "git" && BLOCKED_GIT_COMMANDS.has(args[0])) {
+    throw new Error("Repository mutation commands are available only through dedicated approved workspace operations");
+  }
+  const joined = raw.join(" ").toLowerCase();
+  if (/\b(test|tests|pytest|vitest|jest|mocha|check|lint|typecheck|build)\b/.test(joined)
+      || (binary === "npm" && ["test", "run", "build", "install", "ci"].includes(args[0]))
+      || (binary === "pnpm" && ["test", "run", "build", "install", "add"].includes(args[0]))
+      || (binary === "go" && args[0] === "test")
+      || (binary === "git" && args[0] === "diff" && args.includes("--check"))) {
+    throw new Error("Verification, test, build, and dependency-install commands are disabled by the current coding-session policy");
+  }
+  return [...raw];
+}
+
+export function validateCodingOperation(raw, env = {}) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Coding workspace input must be an object");
+  const operation = raw.operation;
+  if (operation === "checkout") {
+    return {
+      operation,
+      repository: validateCodingRepository(raw.repository, env),
+      branch: raw.branch === undefined ? "main" : raw.branch,
+    };
+  }
+  if (operation === "status" || operation === "diff" || operation === "checkpoint") return { operation };
+  if (operation === "read_file") return { operation, path: validateWorkspacePath(raw.path) };
+  if (operation === "apply_patch") return { operation, ...validateCodingPatch(raw.patch) };
+  if (operation === "run_command") {
+    const timeoutSeconds = raw.timeout_seconds === undefined ? 45 : raw.timeout_seconds;
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 90) {
+      throw new Error("Coding commands are limited to 1–90 seconds");
+    }
+    return { operation, command: validateCodingCommand(raw.command), timeout_seconds: timeoutSeconds };
+  }
+  if (operation === "commit_push") {
+    const message = typeof raw.message === "string" ? raw.message.trim() : "";
+    if (message.length < 5 || message.length > 120 || SECRET_PATTERN.test(message)) {
+      throw new Error("Commit message must be 5–120 characters and contain no credential-like content");
+    }
+    if (raw.branch !== undefined && raw.branch !== "main") throw new Error("Coding runtime pushes are restricted to main");
+    return { operation, message, branch: "main" };
+  }
+  throw new Error("Unsupported coding workspace operation");
+}
+
+export function containsCredentialLikeContent(value) {
+  return typeof value === "string" && SECRET_PATTERN.test(value);
+}
+
+export const CODING_WORKSPACE_POLICY = Object.freeze({
+  branch: "main",
+  maxPatchBytes: MAX_PATCH_BYTES,
+  maxCommandSeconds: 90,
+  testsEnabled: false,
+  checksEnabled: false,
+  directPushRequiresConsumedOwnerApproval: true,
+});
