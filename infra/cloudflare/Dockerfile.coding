@@ -7,6 +7,6 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
-RUN mkdir -p /workspace/project && chown -R node:node /workspace
+RUN mkdir -p /workspace && chown -R node:node /workspace
 USER node
 CMD ["sleep", "infinity"]
