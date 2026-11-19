@@ -42,7 +42,7 @@ export function validateWorkspacePath(value) {
   if (parts.some((part) => !part || part === "." || part === "..")) {
     throw new Error("Workspace path contains an unsafe path segment");
   }
-  if (SENSITIVE_PATH.test(value) || parts.includes(".git") || parts.includes(".ssh")) {
+  if (SENSITIVE_PATH.test(value) || PROTECTED_PATH.test(value) || parts.includes(".git") || parts.includes(".ssh")) {
     throw new Error("Workspace path is protected and cannot be read or changed by the coding agent");
   }
   return value;
