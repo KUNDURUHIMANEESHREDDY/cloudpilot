@@ -2,7 +2,7 @@ import { completeModel, isModelProviderConfigured, isModelPlanningEnabled, isMod
 import { validateToolInput, isSideEffectStep } from "./tool-adapters.mjs";
 
 const AGENTS = new Set(["researcher", "analyst", "builder", "operator", "verifier"]);
-const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "telegram_notify", "none"]);
+const TOOLS = new Set(["web_research", "data_analysis", "repository_read", "repository_write", "coding_workspace", "telegram_notify", "none"]);
 const STAGING_DATABASE_ID = "e7292f55-c90e-4d34-8b77-c97c3e5ec15a";
 const STAGING_BASE_URL = "https://cloudpilot-edge-staging.himaneeshreddyk.workers.dev";
 const MAX_STEPS = 8;
@@ -65,12 +65,12 @@ const SYSTEM_PROMPT = [
   "You are CloudPilot's task-planning controller. Return only a JSON object, no markdown.",
   "Convert the owner's objective into a safe, executable, ordered plan.",
   "Use only agent values researcher, analyst, builder, operator, verifier.",
-  "Use only tool values web_research, data_analysis, repository_read, repository_write, telegram_notify, none.",
+  "Use only tool values web_research, data_analysis, repository_read, repository_write, coding_workspace, telegram_notify, none.",
   "Do not claim tools or agents have executed. This is a proposal only.",
   "Every step must have a measurable acceptance_criteria string.",
   "Never include secrets, credentials, or instructions to bypass approvals, safety gates, budgets, or access controls.",
   "External side effects, repository writes, owner notifications and destructive operations must be marked high risk and require a separate explicit approval.",
-  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, telegram_notify {message}, data_analysis {} or none {}.",
+  "Include tool_input for every tool: web_research {query}, repository_read {path}, repository_write {path,content,message,expected_sha,branch:'main'}, coding_workspace {operation,repository?,branch?,path?,patch?,command?,timeout_seconds?,message?}, telegram_notify {message}, data_analysis {} or none {}. Use only workspace operations checkout, status, read_file, apply_patch, run_command, diff, checkpoint, commit_push. Checkout and push are restricted to main. commit_push is a high-risk side effect requiring a separate exact owner approval. Never run tests, checks, builds, linters, type checks, or dependency installs in coding sessions.",
   "Never target staging or production infrastructure, never write secrets/configuration files, and never put credentials in tool_input.",
   "Return schema: { title:string, objective:string, steps:[{agent:string,tool:string,tool_input:object,description:string,acceptance_criteria:string,risk:'low'|'medium'|'high',depends_on:number[]}] }.",
 ].join(" ");
@@ -216,6 +216,14 @@ export async function evaluateOrchestratorStep(env, db, input) {
         && verification?.method === "github_contents_read_after_write"
         && /^[0-9a-f]{40}$/i.test(String(verification?.file_sha || ""))
         && /^[0-9a-f]{40}$/i.test(String(verification?.commit_sha || ""));
+    } else if (input.step.tool === "coding_workspace" && input.step.tool_input?.operation === "commit_push") {
+      independentlyVerified = verification?.status === "verified"
+        && verification?.method === "github_main_read_after_push"
+        && verification?.branch === "main"
+        && verification?.commit_sha === adapterOutput?.commit_sha
+        && /^[0-9a-f]{40}$/i.test(String(adapterOutput?.commit_sha || ""))
+        && adapterOutput?.pushed === true
+        && typeof adapterEvidence?.repository === "string";
     } else if (input.step.tool === "telegram_notify") {
       independentlyVerified = verification?.status === "provider_acknowledged"
         && verification?.provider === "telegram"
