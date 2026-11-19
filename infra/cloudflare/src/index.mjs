@@ -10,6 +10,7 @@ import { processMemorySyncOutbox, searchMem0Memory, enqueueMem0Memory, forgetMem
 import { extractGitHubRepositoryUrl, isGitHubRepositoryReportRequest, fetchGitHubRepositoryReport } from "./github-repo-report.mjs";
 import { recoverAwaitingProviderTasks } from "./task-recovery.mjs";
 import { handleControlPlaneRequest, renderControlPlaneDashboard, approveDashboardLogin } from "./control-plane.mjs";
+export { CodingWorkspace, GitHubGateway } from "./coding-workspace.mjs";
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
