@@ -74,7 +74,7 @@ export async function finalizeD1NativeCompletedJobs(env, now) {
     if (Number(claimed?.meta?.changes || 0) !== 1) continue;
     try {
       let plan;
-      try { plan = validateApprovedExecutionPlan(JSON.parse(job.plan_json), { allowStaging: isStagingEnvironment(env) }); }
+      try { plan = validateApprovedExecutionPlan(JSON.parse(job.plan_json), { allowStaging: isStagingEnvironment(env), env }); }
       catch { throw new Error("Stored execution plan failed finalization validation"); }
       const ledger = await env.DB.prepare("SELECT step_id,sequence_no,tool,input_json,status,attempt_count,result_text,evaluation_json FROM orchestrator_step_runs WHERE task_id=? ORDER BY sequence_no").bind(job.task_id).all();
       const rows = ledger?.results || [];
@@ -133,7 +133,7 @@ async function notifyStepApprovalOwner(env, approval, job, step, actionHash, now
 }
 
 async function ensureStepApproval(env, job, step, ownerId, now) {
-  const action = buildToolAction(step);
+  const action = buildToolAction(step, env);
   const actionHash = await hashToolAction(action);
   let approval = await env.DB.prepare("SELECT id,status,action_hash,action_json,expires_at,notification_attempted_at FROM orchestrator_step_approvals WHERE task_id=? AND step_id=? AND owner_id=?").bind(job.task_id,step.id,ownerId).first();
   if (!approval) {
@@ -204,7 +204,7 @@ export async function processD1NativeApprovedJobs(env, scheduledTime, now) {
     try {
       let plan;
       try { plan = JSON.parse(job.plan_json); } catch { throw new Error("Stored execution plan is invalid JSON"); }
-      plan = validateApprovedExecutionPlan(plan, { allowStaging: isStagingEnvironment(env) });
+      plan = validateApprovedExecutionPlan(plan, { allowStaging: isStagingEnvironment(env), env });
       for (let i=0;i<plan.steps.length;i++) {
         const step=plan.steps[i];
         await env.DB.prepare("INSERT OR IGNORE INTO orchestrator_step_runs (id,task_id,step_id,sequence_no,agent,tool,status,attempt_count,input_json,created_at,updated_at) VALUES (?,?,?,?,?,?,'queued',0,?,?,?)").bind(job.task_id+":"+step.id,job.task_id,step.id,i+1,step.agent,step.tool,JSON.stringify({description:step.description,acceptance_criteria:step.acceptance_criteria,risk:step.risk,depends_on:step.depends_on,tool_input:step.tool_input}),now,now).run();

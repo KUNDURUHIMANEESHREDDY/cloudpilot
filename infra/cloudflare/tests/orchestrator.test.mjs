@@ -144,6 +144,27 @@ test("dispatch-time plan validation rejects staging tools in production-only mod
   assert.throws(() => validateApprovedExecutionPlan(staging), /failed agent, tool, dependency, or safety validation/);
 });
 
+test("approved-plan validation receives the coding repository allowlist", () => {
+  const repository = "KUNDURUHIMANEESHREDDY/cloudpilot";
+  const plan = {
+    version: 2,
+    steps: [{
+      id: "step-1", agent: "builder", tool: "coding_workspace",
+      tool_input: {
+        operation: "autonomous_session", repository, branch: "main",
+        max_turns: 4, budget_seconds: 90,
+      },
+      description: "Implement a bounded source change",
+      acceptance_criteria: "The requested source change is complete",
+      risk: "medium", depends_on: [],
+    }],
+  };
+  assert.equal(validateApprovedExecutionPlan(plan, {
+    env: { CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: repository },
+  }).steps[0].tool_input.repository, repository);
+  assert.throws(() => validateApprovedExecutionPlan(plan), /CLOUDPILOT_CODING_ALLOWED_REPOSITORIES/);
+});
+
 test("coding workspace main pushes require a separate owner approval", () => {
   assert.equal(requiresOwnerStepApproval({
     risk: "low",

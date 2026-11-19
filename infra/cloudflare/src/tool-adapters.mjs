@@ -66,7 +66,7 @@ function validateRepositoryPath(value) {
   return path;
 }
 
-export function validateToolInput(tool, raw = {}) {
+export function validateToolInput(tool, raw = {}, env = {}) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Tool input must be an object");
   rejectProtectedIntegrationLifecycleAction(tool, raw);
   switch (tool) {
@@ -126,7 +126,7 @@ export function isSideEffectStep(step) {
     || (step?.tool === "coding_workspace" && step?.tool_input?.operation === "commit_push");
 }
 
-export function buildToolAction(step) {
+export function buildToolAction(step, env = {}) {
   return {
     version: 1,
     step_id: boundedText(step.id, "Step ID", 1, 80),
@@ -135,7 +135,7 @@ export function buildToolAction(step) {
     acceptance_criteria: boundedText(step.acceptance_criteria, "Step acceptance criteria", 1, 500),
     risk: step.risk,
     tool: step.tool,
-    input: validateToolInput(step.tool, step.tool_input || {}),
+    input: validateToolInput(step.tool, step.tool_input || {}, env),
   };
 }
 
@@ -354,7 +354,7 @@ async function research(query) {
 
 
 export async function executeToolAdapter(env, tool, rawInput, context = {}) {
-  const input = validateToolInput(tool, rawInput || {});
+  const input = validateToolInput(tool, rawInput || {}, env);
   if (tool === "none") return { tool, status: "not_requested", output: "" };
   if (tool === "data_analysis") {
     const rows = (Array.isArray(context.priorResults) ? context.priorResults : []).slice(0, 6);

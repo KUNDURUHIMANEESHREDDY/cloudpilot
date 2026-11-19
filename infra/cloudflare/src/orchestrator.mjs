@@ -19,7 +19,7 @@ const MAX_DESCRIPTION = 4000;
  * Validate the persisted plan again at dispatch time. The D1 row is durable
  * state, not a trust boundary: it may be stale, malformed, or manually edited.
  */
-export function validateApprovedExecutionPlan(plan, { allowStaging = false } = {}) {
+export function validateApprovedExecutionPlan(plan, { allowStaging = false, env = {} } = {}) {
   if (!plan || typeof plan !== "object" || !Array.isArray(plan.steps)
       || plan.steps.length < 1 || plan.steps.length > MAX_STEPS) {
     throw new Error("Stored execution plan failed step-count validation");
@@ -40,7 +40,7 @@ export function validateApprovedExecutionPlan(plan, { allowStaging = false } = {
       throw new Error("Stored plan step " + (index + 1) + " failed agent, tool, dependency, or safety validation");
     }
     let toolInput;
-    try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
+    try { toolInput = validateToolInput(step.tool, step.tool_input || {}, env); }
     catch (error) { throw new Error("Stored plan step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
     if (isSideEffectStep(step) && step.risk !== "high") {
       throw new Error("Stored plan side-effect step " + (index + 1) + " must be classified high risk");
@@ -96,7 +96,7 @@ function fallbackPlan(objective, reason = "Model planning is disabled; determini
   };
 }
 
-function parseAndValidatePlan(raw, objective, { allowStaging = false } = {}) {
+function parseAndValidatePlan(raw, objective, { allowStaging = false, env = {} } = {}) {
   let parsed;
   try { parsed = JSON.parse(raw); } catch { throw new Error("Planner output was not valid JSON"); }
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.steps)
@@ -116,7 +116,7 @@ function parseAndValidatePlan(raw, objective, { allowStaging = false } = {}) {
       throw new Error("Planner step " + (index + 1) + " failed agent, tool, dependency, or safety validation");
     }
     let toolInput;
-    try { toolInput = validateToolInput(step.tool, step.tool_input || {}); }
+    try { toolInput = validateToolInput(step.tool, step.tool_input || {}, env); }
     catch (error) { throw new Error("Planner step " + (index + 1) + " has invalid tool input: " + String(error?.message || "invalid input")); }
     if (isSideEffectStep(step) && step.risk !== "high") {
       throw new Error("Planner side-effect step " + (index + 1) + " must be classified high risk");
@@ -167,7 +167,7 @@ export async function createOrchestratorPlan(env, db, objective, memoryRows = []
       maxOutputTokens: 4096,
       estimatedCostInr: 0,
     });
-    return parseAndValidatePlan(completion.output, cleanObjective, { allowStaging: isStagingEnvironment(env) });
+    return parseAndValidatePlan(completion.output, cleanObjective, { allowStaging: isStagingEnvironment(env), env });
   } catch (error) {
     // Invalid model output or provider failure never turns into execution.
     return fallbackPlan(cleanObjective, "Model planning failed closed: " + String(error?.message || "unknown error").slice(0, 240));

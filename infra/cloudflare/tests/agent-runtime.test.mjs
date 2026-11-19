@@ -116,6 +116,24 @@ test("data_analysis adapter is deterministic, bounded and read-only", async () =
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("autonomous coding sessions validate against the Worker allowlist before the runtime gate", async () => {
+  const repository = "KUNDURUHIMANEESHREDDY/cloudpilot";
+  const result = await runAgentWorker({
+    CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: repository,
+  }, {
+    id: "step-1", agent: "builder", tool: "coding_workspace",
+    description: "Implement a bounded source change",
+    acceptance_criteria: "The requested source change is complete",
+    risk: "medium",
+    tool_input: {
+      operation: "autonomous_session", repository, branch: "main",
+      max_turns: 4, budget_seconds: 90,
+    },
+  }, { objective: "Fix a bug" });
+  assert.equal(result.status, "blocked");
+  assert.match(result.error, /inference provider eligibility/);
+});
+
 test("all agent workers remain blocked before adapter execution when inference is disabled", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;

@@ -22,6 +22,46 @@ test("tool input validation restricts repository paths and deployment targets", 
   assert.throws(() => validateToolInput("cloudflare_staging", { environment: "production" }), /Only the isolated staging/);
 });
 
+test("coding workspace validation and adapter dispatch use the Worker repository allowlist", async () => {
+  const repository = "KUNDURUHIMANEESHREDDY/cloudpilot";
+  const codingEnv = { CLOUDPILOT_CODING_ALLOWED_REPOSITORIES: repository };
+  const sessionInput = {
+    operation: "autonomous_session", repository, branch: "main",
+    max_turns: 4, budget_seconds: 90,
+  };
+  assert.deepEqual(validateToolInput("coding_workspace", sessionInput, codingEnv), sessionInput);
+  assert.throws(() => validateToolInput("coding_workspace", sessionInput), /CLOUDPILOT_CODING_ALLOWED_REPOSITORIES/);
+
+  const action = buildToolAction({
+    id: "step-1", agent: "builder", description: "Implement the requested change",
+    acceptance_criteria: "The change is complete and reviewed", risk: "medium",
+    tool: "coding_workspace", tool_input: sessionInput,
+  }, codingEnv);
+  assert.deepEqual(action.input, sessionInput);
+
+  let invocation;
+  const runtimeEnv = {
+    ...codingEnv, CLOUDPILOT_CODING_RUNTIME_ENABLED: "true",
+    CODING_WORKSPACES: {
+      getByName(name) {
+        assert.equal(name, "task-123");
+        return { async execute(input, context) {
+          invocation = { input, context };
+          return { repository, branch: "main", base_sha: "a".repeat(40) };
+        } };
+      },
+    },
+  };
+  const result = await executeToolAdapter(runtimeEnv, "coding_workspace", {
+    operation: "checkout", repository, branch: "main",
+  }, { taskId: "task-123", ownerId: "owner-123", stepId: "step-1" });
+  assert.equal(result.status, "completed");
+  assert.equal(invocation.context.ownerId, "owner-123");
+  assert.equal(invocation.context.stepId, "step-1");
+  assert.equal(invocation.input.operation, "checkout");
+  assert.equal(invocation.input.repository, repository);
+});
+
 test("CloudPilot agents cannot disable, disconnect, reset, revoke, remove or shut down protected integrations", () => {
   const blockedTools = [
     "cloudflare_disconnect",

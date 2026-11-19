@@ -117,7 +117,7 @@ async function runCodingWorkspaceSession(env, step, context, adapterContext) {
         tool: "coding_workspace",
         tool_input: decision.action,
         depends_on: [],
-      }).input;
+      }, env).input;
     } catch (error) {
       history.push({ turn: turns, result: "action_rejected", reason: String(error?.message || "invalid action") });
       summary = "The proposed action was rejected by workspace policy. Choose a safe, allowed action.";
@@ -215,7 +215,7 @@ export async function runAgentWorker(env, step, context = {}) {
 
   let action;
   try {
-    action = buildToolAction(step);
+    action = buildToolAction(step, env);
   } catch (error) {
     return { status: "blocked", error: String(error?.message || "Tool input validation failed").slice(0, 400) };
   }
