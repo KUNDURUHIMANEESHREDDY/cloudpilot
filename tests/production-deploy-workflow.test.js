@@ -7,9 +7,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflow = readFileSync(resolve(ROOT, ".github", "workflows", "deploy-production.yml"), "utf8");
 
-test("every main push runs the production deployment workflow", () => {
-  assert.match(workflow, /branches: \[main\]/);
-  assert.match(workflow, /github\.event_name == 'push'/);
+test("production deployment is manual-only and requires explicit main-branch authorization", () => {
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /default: "STOP"/);
+  assert.match(workflow, /github\.event_name == 'workflow_dispatch' && inputs\.confirm_production == 'DEPLOY'/);
+  assert.doesNotMatch(workflow, /^\s*push:/m);
+  assert.doesNotMatch(workflow, /github\.event_name == 'push'/);
   assert.match(workflow, /name: cloudpilot-production/);
   assert.match(workflow, /versions upload/);
   assert.match(workflow, /versions deploy/);

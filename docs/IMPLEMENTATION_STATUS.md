@@ -263,3 +263,10 @@ NVIDIA Developer Program preview access remains subject to NVIDIA's trial terms.
 - Added regression coverage for allowlisted autonomous-session plan validation, action construction, Worker adapter dispatch and the agent's fail-closed inference gate.
 - Source-only change. Production CLOUDPILOT_CODING_RUNTIME_ENABLED remains false and CLOUDPILOT_CODING_ALLOWED_REPOSITORIES remains empty. No Cloudflare deployment, D1 migration, secret, GitHub App permission or production runtime setting was changed.
 - Local tests and live end-to-end acceptance have not yet been run for this change. Container entitlement/startup, real GitHub App checkout, provider-backed multi-turn coding, checkpoint restore and exact-diff publication remain unverified.
+
+## Production release trigger hardening — 19 November 2026
+
+- Removed the automatic `push: main` trigger from `.github/workflows/deploy-production.yml`. Ordinary commits now run CI only.
+- Production release verification and deployment jobs both require `workflow_dispatch`, the `main` ref, and the exact input `confirm_production=DEPLOY`. The protected `cloudpilot-production` environment and all existing credentials, provider, resource-identity and readiness gates remain in place.
+- Added a Node-only test loader shim for the Cloudflare Workers built-in module so ordinary Node unit tests can import the Worker entrypoint without pretending to emulate Durable Objects or Containers. Real Worker/Container behavior still requires Cloudflare runtime verification.
+- This change does not run a deployment, alter production Worker variables or secrets, apply a D1 migration, or enable the coding runtime.

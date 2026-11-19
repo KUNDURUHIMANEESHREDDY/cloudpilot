@@ -1,8 +1,8 @@
 name: CloudPilot Production Deploy
 
 on:
-  push:
-    branches: [main]
+  # Production releases are deliberately absent from ordinary main pushes.
+  # CI remains push-triggered in ci.yml; deploy requires this explicit gate.
   workflow_dispatch:
     inputs:
       confirm_production:
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'DEPLOY'))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'DEPLOY'
     runs-on: [self-hosted, Windows, X64, cloudpilot]
     timeout-minutes: 40
     defaults:
@@ -82,7 +82,7 @@ jobs:
 
   deploy-production:
     needs: verify
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'DEPLOY'))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'DEPLOY'
     runs-on: [self-hosted, Windows, X64, cloudpilot]
     environment:
       name: cloudpilot-production
