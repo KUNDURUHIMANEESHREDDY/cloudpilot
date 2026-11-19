@@ -50,9 +50,11 @@ test("coding patches are bounded and restricted to safe source paths", () => {
 test("commands are argv-only, bounded, and do not expose test or build execution", () => {
   assert.deepEqual(validateCodingCommand(["git", "status", "--short"]), ["git", "status", "--short"]);
   assert.throws(() => validateCodingCommand(["bash", "-c", "git status"]), /Shell execution/);
-  assert.throws(() => validateCodingCommand(["npm", "test"]), /disabled/);
-  assert.throws(() => validateCodingCommand(["npm", "run", "build"]), /disabled/);
-  assert.throws(() => validateCodingCommand(["git", "push", "origin", "main"]), /dedicated approved/);
+  assert.throws(() => validateCodingCommand(["python3", "-c", "import unittest; unittest.main()"]), /allowlist/);
+  assert.throws(() => validateCodingCommand(["node", "--test"]), /allowlist/);
+  assert.throws(() => validateCodingCommand(["find", ".", "-exec", "node", "-e", "process.exit()", ";"]), /cannot execute/);
+  assert.throws(() => validateCodingCommand(["rg", "--hidden", "secret", "."]), /hidden-file/);
+  assert.throws(() => validateCodingCommand(["git", "push", "origin", "main"]), /allowlisted read-only/);
 });
 
 test("checkout is restricted to main and commit approvals bind an exact reviewed diff", () => {
@@ -95,4 +97,36 @@ test("coding runtime policy keeps tests/checks disabled and main push approval-g
   assert.equal(CODING_WORKSPACE_POLICY.checksEnabled, false);
   assert.equal(CODING_WORKSPACE_POLICY.branch, "main");
   assert.equal(CODING_WORKSPACE_POLICY.directPushRequiresConsumedOwnerApproval, true);
+});
+
+test("autonomous sessions are bounded to main and resumable segments", () => {
+  assert.deepEqual(
+    validateCodingOperation({
+      operation: "autonomous_session",
+      repository: "example-owner/sample-repo",
+    }, env),
+    {
+      operation: "autonomous_session",
+      repository: "example-owner/sample-repo",
+      branch: "main",
+      max_turns: 6,
+      budget_seconds: 200,
+    },
+  );
+  assert.throws(
+    () => validateCodingOperation({
+      operation: "autonomous_session",
+      repository: "example-owner/sample-repo",
+      budget_seconds: 211,
+    }, env),
+    /between 30 and 210/,
+  );
+  assert.throws(
+    () => validateCodingOperation({
+      operation: "autonomous_session",
+      repository: "example-owner/sample-repo",
+      max_turns: 9,
+    }, env),
+    /between 1 and 8/,
+  );
 });
