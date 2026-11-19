@@ -24,6 +24,20 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function encodeBase64Utf8(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
 function requireTaskContext(context) {
   for (const field of ["taskId", "ownerId", "stepId"]) {
     if (typeof context?.[field] !== "string" || !context[field].trim() || context[field].length > 120) {
@@ -193,17 +207,26 @@ export class GitHubGateway extends WorkerEntrypoint {
 }
 
 export class CodingWorkspace extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() =>
+        ctx.container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS),
+      );
+    }
+  }
+
   async ensureContainer(repository, sessionId) {
     const container = this.ctx.container;
     if (!container) throw new Error("Coding workspace container is unavailable");
+    await container.interceptOutboundHttps(
+      "github.com",
+      this.ctx.exports.GitHubGateway({ props: { repository, sessionId } }),
+    );
     if (container.running) {
       await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
       return container;
     }
-    await this.ctx.container.interceptOutboundHttps(
-      "github.com",
-      this.ctx.exports.GitHubGateway({ props: { repository, sessionId } }),
-    );
     const snapshot = await this.ctx.storage.get(SNAPSHOT_KEY);
     const image = container.images?.coding;
     if (!image) throw new Error("The coding container image is not configured in Wrangler");
@@ -343,7 +366,7 @@ export class CodingWorkspace extends DurableObject {
       const file = await this.run(container, ["python3", "-c", script, safePath]);
       result = { path: safePath, content: file.stdout };
     } else if (input.operation === "apply_patch") {
-      const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(input.patch)));
+      const encoded = encodeBase64Utf8(input.patch);
       await this.run(container, ["python3", "-c", "import base64,os;open('/workspace/.cloudpilot.patch','wb').write(base64.b64decode(os.environ['CLOUDPILOT_PATCH']))"], {
         cwd: "/workspace", env: { CLOUDPILOT_PATCH: encoded },
       });
@@ -365,8 +388,18 @@ export class CodingWorkspace extends DurableObject {
       }
       result = { command: input.command, exit_code: command.exitCode, stdout: command.stdout, stderr: command.stderr };
     } else if (input.operation === "diff") {
-      const diff = await this.run(container, ["git", "diff", "--no-ext-diff", "--unified=3"]);
-      result = { diff: diff.stdout.slice(0, MAX_OUTPUT_BYTES), truncated: diff.stdout.length > MAX_OUTPUT_BYTES };
+      const diff = await this.run(container, [
+        "git", "diff", "HEAD", "--no-ext-diff", "--unified=0",
+      ], { maxOutputBytes: 256 * 1024 });
+      if (diff.stdout.includes("[output truncated]")) {
+        throw new Error("Workspace diff exceeds the 256 KiB review limit");
+      }
+      result = {
+        diff: diff.stdout,
+        diff_sha256: await sha256Hex(diff.stdout),
+        byte_length: new TextEncoder().encode(diff.stdout).byteLength,
+        truncated: false,
+      };
     } else if (input.operation === "checkpoint") {
       result = await this.checkpoint(container, context.taskId);
     } else if (input.operation === "commit_push") {
@@ -382,21 +415,44 @@ export class CodingWorkspace extends DurableObject {
       if (branch !== "main") throw new Error("Direct coding pushes are restricted to the current main branch");
       await this.run(container, ["git", "add", "-A"]);
       const staged = await this.run(container, ["git", "diff", "--cached", "--name-only"]);
-      const files = staged.stdout.split(/\r?\n/).filter(Boolean);
+      let files = staged.stdout.split(/\r?\n/).filter(Boolean);
+      let stagedDiff;
       let commitSha;
       if (files.length) {
         if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
           throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
         }
-        const stagedDiff = await this.run(container, ["git", "diff", "--cached", "--no-ext-diff", "--unified=0"]);
-        if (stagedDiff.stdout.length > 256 * 1024) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
-        if (credentialLikeDiff(stagedDiff.stdout)) throw new Error("Staged diff appears to contain credentials; commit and push were withheld");
-        await this.run(container, ["git", "commit", "-m", input.message]);
-        commitSha = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
+        const binaryFiles = await this.run(container, ["git", "diff", "--cached", "--numstat"]);
+        if (binaryFiles.stdout.split(/\r?\n/).some((line) => /^-\s+-\s+/.test(line))) {
+          throw new Error("Binary changes cannot be approved by the text-diff review flow");
+        }
+        stagedDiff = await this.run(container, [
+          "git", "diff", "--cached", "--no-ext-diff", "--unified=0",
+        ], { maxOutputBytes: 256 * 1024 });
       } else {
         const pending = await this.run(container, ["git", "log", "-1", "--format=%H", "origin/main..HEAD"]);
         commitSha = pending.stdout.trim();
         if (!commitSha) throw new Error("There are no staged changes or previously committed changes awaiting push");
+        const committedFiles = await this.run(container, [
+          "git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD",
+        ]);
+        files = committedFiles.stdout.split(/\r?\n/).filter(Boolean);
+        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
+          throw new Error("Pending commit contains a protected credential, workflow, or runtime configuration path");
+        }
+        stagedDiff = await this.run(container, [
+          "git", "show", "--format=", "--no-ext-diff", "--unified=0", "HEAD",
+        ], { maxOutputBytes: 256 * 1024 });
+      }
+      if (stagedDiff.stdout.includes("[output truncated]")) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
+      const actualDiffHash = await sha256Hex(stagedDiff.stdout);
+      if (actualDiffHash !== input.expected_diff_sha256) {
+        throw new Error("Workspace diff changed after owner review; commit and push were withheld");
+      }
+      if (credentialLikeDiff(stagedDiff.stdout)) throw new Error("Staged diff appears to contain credentials; commit and push were withheld");
+      if (!commitSha) {
+        await this.run(container, ["git", "commit", "-m", input.message]);
+        commitSha = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
       }
       if (!/^[a-f0-9]{40}$/i.test(commitSha)) throw new Error("Git did not return a valid commit SHA");
       const permitUntil = new Date(Date.now() + 90_000).toISOString();
