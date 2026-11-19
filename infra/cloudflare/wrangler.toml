@@ -4,6 +4,25 @@ compatibility_date = "2026-11-09"
 workers_dev = true
 
 # Cloudflare resources provisioned for CloudPilot. No credentials are stored here.
+# Cloud coding remains disabled until Cloudflare Containers entitlement and the
+# exact GitHub App repository grant have been configured and reviewed.
+[[containers]]
+name = "cloudpilot-coding-workspace"
+class_name = "CodingWorkspace"
+scheduling_policy = "durable_object"
+max_instances = 2
+
+[containers.images.coding]
+dockerfile = "./Dockerfile.coding"
+
+[[durable_objects.bindings]]
+name = "CODING_WORKSPACES"
+class_name = "CodingWorkspace"
+
+[exports.CodingWorkspace]
+type = "durable-object"
+storage = "sqlite"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "cloudpilot"
@@ -33,7 +52,7 @@ CLOUDPILOT_ENV = "production"
 CLOUDPILOT_D1_DATABASE_ID = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
 CLOUDFLARE_ACCOUNT_ID = "e15f135fd5ae49e30f892777aebec675"
 CLOUDPILOT_EDGE_URL = "https://cloudpilot-edge.himaneeshreddyk.workers.dev"
-CLOUDPILOT_PLANNER_MODE = "d1-native"
+CLOUDPILOT_PLANNER_MODE = "d1-native"\nCLOUDPILOT_CODING_RUNTIME_ENABLED = "false"\nCLOUDPILOT_CODING_ALLOWED_REPOSITORIES = ""
 # Owner-requested runtime switches persist ON. Provider eligibility remains an independent gate.
 CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"
 CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"
