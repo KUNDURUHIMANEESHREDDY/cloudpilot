@@ -38,6 +38,64 @@ function credentialLikeDiff(diff) {
     || /(?:^|\n)\+[^\n]*(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*\S+/i.test(diff);
 }
 
+async function inspectReceivePackCommands(request) {
+  const reader = request.clone().body?.getReader();
+  if (!reader) throw new Error("Git push request has no command stream");
+  let buffer = new Uint8Array();
+  let ended = false;
+  const ensure = async (length) => {
+    while (buffer.length < length && !ended) {
+      const next = await reader.read();
+      ended = next.done;
+      if (next.value?.length) {
+        if (buffer.length + next.value.length > 8192) {
+          const remaining = Math.max(0, 8192 - buffer.length);
+          const chunk = next.value.subarray(0, remaining);
+          const merged = new Uint8Array(buffer.length + chunk.length);
+          merged.set(buffer);
+          merged.set(chunk, buffer.length);
+          buffer = merged;
+        } else {
+          const merged = new Uint8Array(buffer.length + next.value.length);
+          merged.set(buffer);
+          merged.set(next.value, buffer.length);
+          buffer = merged;
+        }
+      }
+    }
+    return buffer.length >= length;
+  };
+  const take = (length) => {
+    const value = buffer.subarray(0, length);
+    buffer = buffer.subarray(length);
+    return value;
+  };
+  const commands = [];
+  try {
+    for (;;) {
+      if (!(await ensure(4))) throw new Error("Git push command stream ended before its flush packet");
+      const header = new TextDecoder().decode(take(4));
+      if (!/^[0-9a-f]{4}$/.test(header)) throw new Error("Git push contains an invalid packet-line header");
+      const packetLength = Number.parseInt(header, 16);
+      if (packetLength === 0) break;
+      if (packetLength < 4 || packetLength > 4096) throw new Error("Git push command packet length is invalid");
+      if (!(await ensure(packetLength - 4))) throw new Error("Git push command packet is truncated");
+      const payload = new TextDecoder().decode(take(packetLength - 4));
+      const command = payload.split("\0", 1)[0].trim();
+      const fields = command.split(/\s+/);
+      if (fields.length !== 3 || !/^[a-f0-9]{40}$/i.test(fields[0])
+          || !/^[a-f0-9]{40}$/i.test(fields[1]) || !/^refs\//.test(fields[2])) {
+        throw new Error("Git push command did not contain one canonical ref update");
+      }
+      commands.push({ oldSha: fields[0], newSha: fields[1], ref: fields[2] });
+      if (commands.length > 1) throw new Error("Multi-ref Git pushes are not permitted");
+    }
+    return commands;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 export class GitHubGateway extends WorkerEntrypoint {
   async fetch(request) {
     const repository = this.ctx.props?.repository;
@@ -74,7 +132,7 @@ export class GitHubGateway extends WorkerEntrypoint {
     if (receiveDiscovery || receivePack) {
       const now = nowIso();
       const permit = await this.env.DB.prepare(
-        "SELECT s.push_authorized_until,s.push_approval_id,s.push_action_hash,s.push_step_id," +
+        "SELECT s.push_authorized_until,s.push_approval_id,s.push_action_hash,s.push_step_id,s.push_commit_sha," +
         "a.status AS approval_status,a.action_hash AS approval_hash,a.owner_id AS approval_owner " +
         "FROM coding_sessions s JOIN orchestrator_step_approvals a ON a.id=s.push_approval_id " +
         "WHERE s.task_id=? AND s.repository=? AND s.push_authorized_until>? " +
@@ -84,6 +142,26 @@ export class GitHubGateway extends WorkerEntrypoint {
       if (!permit || permit.approval_status !== "consumed" || permit.approval_hash !== permit.push_action_hash) {
         return new Response("Push requires a current consumed owner approval", { status: 403 });
       }
+      if (receivePack) {
+        let commands;
+        try { commands = await inspectReceivePackCommands(request); }
+        catch { return new Response("Git push command could not be verified", { status: 400 }); }
+        if (commands.length !== 1 || commands[0].ref !== "refs/heads/main"
+            || commands[0].newSha !== permit.push_commit_sha || /^0+$/.test(commands[0].newSha)) {
+          return new Response("Only the owner-approved commit can be pushed to refs/heads/main", { status: 403 });
+        }
+        const consumed = await this.env.DB.prepare(
+          "UPDATE coding_sessions SET push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,push_commit_sha=NULL,updated_at=? " +
+          "WHERE task_id=? AND repository=? AND push_authorized_until>? AND push_approval_id=? AND push_action_hash=? AND push_step_id=? AND push_commit_sha=? " +
+          "AND EXISTS (SELECT 1 FROM orchestrator_step_approvals a WHERE a.id=coding_sessions.push_approval_id " +
+          "AND a.task_id=coding_sessions.task_id AND a.step_id=coding_sessions.push_step_id AND a.owner_id=coding_sessions.owner_id " +
+          "AND a.status='consumed' AND a.action_hash=coding_sessions.push_action_hash)"
+        ).bind(nowIso(), sessionId, expected, now, permit.push_approval_id, permit.push_action_hash,
+          permit.push_step_id, permit.push_commit_sha).run();
+        if (Number(consumed?.meta?.changes || 0) !== 1) {
+          return new Response("Git push approval was already used or expired", { status: 403 });
+        }
+      }
     }
 
     let token;
@@ -92,11 +170,6 @@ export class GitHubGateway extends WorkerEntrypoint {
     } catch {
       return new Response("GitHub repository authorization is unavailable", { status: 503 });
     }
-    const headers = new Headers(request.headers);
-    headers.set("authorization", "Basic " + btoa("x-access-token:" + token));
-    headers.set("user-agent", "CloudPilot-Coding-Runtime/1.0");
-    headers.delete("cookie");
-    headers.delete("proxy-authorization");
     let upstream;
     try {
       upstream = new Request(url, request);
@@ -322,16 +395,16 @@ export class CodingWorkspace extends DurableObject {
       if (!/^[a-f0-9]{40}$/i.test(commitSha)) throw new Error("Git did not return a valid commit SHA");
       const permitUntil = new Date(Date.now() + 90_000).toISOString();
       const permit = await this.env.DB.prepare(
-        "UPDATE coding_sessions SET push_authorized_until=?,push_approval_id=?,push_action_hash=?,push_step_id=?,updated_at=? " +
+        "UPDATE coding_sessions SET push_authorized_until=?,push_approval_id=?,push_action_hash=?,push_step_id=?,push_commit_sha=?,updated_at=? " +
         "WHERE task_id=? AND owner_id=? AND repository=? AND status='active'"
-      ).bind(permitUntil, context.approvalId, context.actionHash, context.stepId, nowIso(), context.taskId, context.ownerId, repository).run();
+      ).bind(permitUntil, context.approvalId, context.actionHash, context.stepId, commitSha, nowIso(), context.taskId, context.ownerId, repository).run();
       if (Number(permit?.meta?.changes || 0) !== 1) throw new Error("Could not bind the single-use GitHub push permit to the coding session");
       try {
         await this.runBounded(container, ["git", "push", "origin", "HEAD:refs/heads/main"], 60);
         const remote = (await this.runBounded(container, ["git", "ls-remote", "origin", "refs/heads/main"], 45)).stdout.trim().split(/\s+/)[0];
         if (remote !== commitSha) throw new Error("GitHub main did not resolve to the exact commit just pushed; completion was not accepted");
         await this.env.DB.prepare(
-          "UPDATE coding_sessions SET last_commit_sha=?,status='completed',push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,last_error=NULL,updated_at=? WHERE task_id=?"
+          "UPDATE coding_sessions SET last_commit_sha=?,status='completed',push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,push_commit_sha=NULL,last_error=NULL,updated_at=? WHERE task_id=?"
         ).bind(commitSha, nowIso(), context.taskId).run();
         await this.checkpoint(container, context.taskId);
         result = {
@@ -340,7 +413,7 @@ export class CodingWorkspace extends DurableObject {
         };
       } finally {
         await this.env.DB.prepare(
-          "UPDATE coding_sessions SET push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,updated_at=? WHERE task_id=?"
+          "UPDATE coding_sessions SET push_authorized_until=NULL,push_approval_id=NULL,push_action_hash=NULL,push_step_id=NULL,push_commit_sha=NULL,updated_at=? WHERE task_id=?"
         ).bind(nowIso(), context.taskId).run();
       }
     }
