@@ -39,8 +39,12 @@ async function runCodingWorkspaceSession(env, step, context, adapterContext) {
   }
 
   const deadline = Date.now() + input.budget_seconds * 1000;
-  const history = [];
-  let summary = String(context.continuation || "").slice(0, 2400);
+  let priorSegment = null;
+  try { priorSegment = JSON.parse(String(context.continuation || "")); } catch {}
+  const history = Array.isArray(priorSegment?.recent_actions)
+    ? priorSegment.recent_actions.slice(-3)
+    : [];
+  let summary = String(priorSegment?.summary || context.continuation || "").slice(0, 600);
   let finished = false;
   let turns = 0;
   const systemPrompt = [
