@@ -200,7 +200,7 @@ export class GitHubGateway extends WorkerEntrypoint {
     let upstream;
     try {
       upstream = new Request(url, request);
-      upstream.headers.set("authorization", "Basic " + btoa("x-access-token:" + token));
+      upstream.headers.set("authorization", "Basic " + btoa(["x-access-token", token].join(":")));
       upstream.headers.set("user-agent", "CloudPilot-Coding-Runtime/1.0");
       upstream.headers.delete("cookie");
       upstream.headers.delete("proxy-authorization");
