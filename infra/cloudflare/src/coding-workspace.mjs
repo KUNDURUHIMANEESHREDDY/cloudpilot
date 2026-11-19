@@ -27,6 +27,16 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+function assertSafeChangedPaths(paths) {
+  for (const path of paths) {
+    try {
+      validateWorkspacePath(path);
+    } catch {
+      throw new Error("Workspace changes include a protected, credential-bearing or unsafe path");
+    }
+  }
+}
+
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
