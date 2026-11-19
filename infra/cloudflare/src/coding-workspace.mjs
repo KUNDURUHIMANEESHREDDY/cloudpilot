@@ -99,17 +99,16 @@ export class GitHubGateway extends WorkerEntrypoint {
     headers.delete("proxy-authorization");
     let upstream;
     try {
-      upstream = new Request(url.toString(), {
-        method: request.method,
-        headers,
-        ...(request.method === "GET" || request.method === "HEAD" ? {} : { body: request.body }),
-        redirect: "manual",
-      });
+      upstream = new Request(url, request);
+      upstream.headers.set("authorization", "Basic " + btoa("x-access-token:" + token));
+      upstream.headers.set("user-agent", "CloudPilot-Coding-Runtime/1.0");
+      upstream.headers.delete("cookie");
+      upstream.headers.delete("proxy-authorization");
     } catch {
       return new Response("Invalid Git transport request", { status: 400 });
     }
     try {
-      const response = await fetch(upstream);
+      const response = await fetch(upstream, { redirect: "manual" });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         return new Response("GitHub redirects are not forwarded by the credential gateway", { status: 502 });
       }
@@ -230,18 +229,25 @@ export class CodingWorkspace extends DurableObject {
 
     let result;
     if (input.operation === "checkout") {
-      const current = await this.run(container, ["git", "status", "--short", "--branch"], { cwd: "/workspace" });
-      if (!current.stdout.includes("## main") && current.stdout.trim() !== "") {
-        throw new Error("Existing coding workspace is not on main; automatic branch switching is disabled");
+      const existing = await this.run(container, [
+        "git", "-C", WORKSPACE_ROOT, "rev-parse", "--is-inside-work-tree",
+      ], { cwd: "/workspace" }).catch(() => null);
+      let clone = { stdout: "existing checkout", stderr: "" };
+      if (existing?.stdout.trim() !== "true") {
+        clone = await this.runBounded(container, [
+          "git", "clone", "--filter=blob:none", "--depth=1", "--single-branch",
+          "--branch=main", "https://github.com/" + repository + ".git", "project",
+        ], 90, { cwd: "/workspace" });
+      } else {
+        const [currentBranch, remoteUrl] = await Promise.all([
+          this.run(container, ["git", "branch", "--show-current"]),
+          this.run(container, ["git", "remote", "get-url", "origin"]),
+        ]);
+        if (currentBranch.stdout.trim() !== "main"
+            || remoteUrl.stdout.trim() !== "https://github.com/" + repository + ".git") {
+          throw new Error("Existing checkout does not match the approved repository main branch");
+        }
       }
-      const clone = await this.runBounded(container, [
-        "git", "clone", "--filter=blob:none", "--depth=1", "--single-branch",
-        "--branch=main", "https://github.com/" + repository + ".git", "project",
-      ], 90, { cwd: "/workspace" }).catch(async (error) => {
-        const check = await this.run(container, ["git", "rev-parse", "--is-inside-work-tree"]).catch(() => null);
-        if (check?.stdout.trim() === "true") return { stdout: "existing checkout", stderr: "" };
-        throw error;
-      });
       await this.run(container, ["git", "config", "user.name", "CloudPilot"]);
       await this.run(container, ["git", "config", "user.email", "cloudpilot@users.noreply.github.com"]);
       const head = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
@@ -298,15 +304,21 @@ export class CodingWorkspace extends DurableObject {
       await this.run(container, ["git", "add", "-A"]);
       const staged = await this.run(container, ["git", "diff", "--cached", "--name-only"]);
       const files = staged.stdout.split(/\r?\n/).filter(Boolean);
-      if (!files.length) throw new Error("There are no staged changes to commit");
-      if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
-        throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
+      let commitSha;
+      if (files.length) {
+        if (files.some((path) => SECRET_FILE.test(path) || path.startsWith(".github/workflows/") || path === "infra/cloudflare/wrangler.toml")) {
+          throw new Error("Commit contains a protected credential, workflow, or runtime configuration path");
+        }
+        const stagedDiff = await this.run(container, ["git", "diff", "--cached", "--no-ext-diff", "--unified=0"]);
+        if (stagedDiff.stdout.length > 256 * 1024) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
+        if (credentialLikeDiff(stagedDiff.stdout)) throw new Error("Staged diff appears to contain credentials; commit and push were withheld");
+        await this.run(container, ["git", "commit", "-m", input.message]);
+        commitSha = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
+      } else {
+        const pending = await this.run(container, ["git", "log", "-1", "--format=%H", "origin/main..HEAD"]);
+        commitSha = pending.stdout.trim();
+        if (!commitSha) throw new Error("There are no staged changes or previously committed changes awaiting push");
       }
-      const stagedDiff = await this.run(container, ["git", "diff", "--cached", "--no-ext-diff", "--unified=0"]);
-      if (stagedDiff.stdout.length > 256 * 1024) throw new Error("Staged diff exceeds the 256 KiB commit review limit");
-      if (credentialLikeDiff(stagedDiff.stdout)) throw new Error("Staged diff appears to contain credentials; commit and push were withheld");
-      await this.run(container, ["git", "commit", "-m", input.message]);
-      const commitSha = (await this.run(container, ["git", "rev-parse", "HEAD"])).stdout.trim();
       if (!/^[a-f0-9]{40}$/i.test(commitSha)) throw new Error("Git did not return a valid commit SHA");
       const permitUntil = new Date(Date.now() + 90_000).toISOString();
       const permit = await this.env.DB.prepare(
