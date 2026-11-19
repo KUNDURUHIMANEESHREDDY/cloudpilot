@@ -53,6 +53,7 @@ CLOUDFLARE_ACCOUNT_ID = "e15f135fd5ae49e30f892777aebec675"
 CLOUDPILOT_EDGE_URL = "https://cloudpilot-edge.himaneeshreddyk.workers.dev"
 CLOUDPILOT_PLANNER_MODE = "d1-native"
 CLOUDPILOT_CODING_RUNTIME_ENABLED = "false"
+CLOUDPILOT_CONTAINERS_ENTITLEMENT_CONFIRMED = "false"
 CLOUDPILOT_CODING_ALLOWED_REPOSITORIES = "KUNDURUHIMANEESHREDDY/shadow-hunter"
 # Owner-requested runtime switches persist ON. Provider eligibility remains an independent gate.
 CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"
