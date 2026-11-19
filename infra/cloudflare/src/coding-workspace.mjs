@@ -229,8 +229,8 @@ export class CodingWorkspace extends DurableObject {
       },
     });
     const output = await process.output();
-    const stdout = text(output.stdout);
-    const stderr = text(output.stderr);
+    const stdout = text(output.stdout, options.maxOutputBytes || MAX_OUTPUT_BYTES);
+    const stderr = text(output.stderr, 12000);
     if (output.exitCode !== 0) {
       throw new Error(
         "Coding workspace command failed (exit " + String(output.exitCode) + "): " +
@@ -356,7 +356,13 @@ export class CodingWorkspace extends DurableObject {
       const checkpoint = await this.checkpoint(container, context.taskId);
       result = { changed_paths: input.paths, applied: true, checkpoint };
     } else if (input.operation === "run_command") {
-      const command = await this.runBounded(container, input.command, input.timeout_seconds);
+      let command;
+      try {
+        command = await this.runBounded(container, input.command, input.timeout_seconds);
+      } finally {
+        // Arbitrary project commands may alter files even when they exit unsuccessfully.
+        await this.checkpoint(container, context.taskId);
+      }
       result = { command: input.command, exit_code: command.exitCode, stdout: command.stdout, stderr: command.stderr };
     } else if (input.operation === "diff") {
       const diff = await this.run(container, ["git", "diff", "--no-ext-diff", "--unified=3"]);
