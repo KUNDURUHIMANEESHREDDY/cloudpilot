@@ -1,3 +1,5 @@
+import { validateCodingOperation } from "./coding-workspace-policy.mjs";
+
 const DEFAULT_REPOSITORY = "KUNDURUHIMANEESHREDDY/cloudpilot";
 const MAX_RESEARCH_RESULTS = 3;
 const MAX_REPOSITORY_FILE_BYTES = 128 * 1024;
@@ -93,6 +95,8 @@ export function validateToolInput(tool, raw = {}) {
       if (raw.branch !== undefined && raw.branch !== "main") throw new Error("CloudPilot repository writes are restricted to main");
       return { path, content, message, branch: "main", expected_sha: expectedSha };
     }
+    case "coding_workspace":
+      return validateCodingOperation(raw, env);
     case "cloudflare_staging": {
       if (raw.environment !== "staging") throw new Error("Only the isolated staging environment can be dispatched");
       const operation = raw.operation === undefined ? "deploy" : raw.operation;
@@ -118,7 +122,8 @@ export async function hashToolAction(action) {
 export function isSideEffectStep(step) {
   return step?.tool === "repository_write"
     || step?.tool === "telegram_notify"
-    || (step?.tool === "cloudflare_staging" && (step?.tool_input?.operation || "deploy") === "deploy");
+    || (step?.tool === "cloudflare_staging" && (step?.tool_input?.operation || "deploy") === "deploy")
+    || (step?.tool === "coding_workspace" && step?.tool_input?.operation === "commit_push");
 }
 
 export function buildToolAction(step) {
@@ -219,6 +224,53 @@ async function githubInstallationToken(env) {
       || data.permissions.contents !== "write" || data.permissions.actions !== "write"
       || grantedRepositories.length !== 1 || grantedRepositories[0] !== DEFAULT_REPOSITORY) {
     throw new Error("GitHub App installation token did not grant the exact repository and required permissions");
+  }
+  return { repository, token: data.token };
+}
+
+export async function githubInstallationTokenForRepository(env, repository) {
+  if (typeof repository !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    throw new Error("Coding GitHub token requires an exact owner/repository identifier");
+  }
+  const allowed = new Set(String(env.CLOUDPILOT_CODING_ALLOWED_REPOSITORIES || "")
+    .split(",").map((value) => value.trim()).filter(Boolean));
+  if (!allowed.has(repository)) throw new Error("Coding GitHub token is restricted to the exact configured repository allowlist");
+  const appId = String(env.GITHUB_APP_ID || "").trim();
+  const installationId = String(env.GITHUB_APP_INSTALLATION_ID || "").trim();
+  const privateKey = typeof env.GITHUB_APP_PRIVATE_KEY === "string" ? env.GITHUB_APP_PRIVATE_KEY : "";
+  if (!/^[0-9]+$/.test(appId) || !/^[0-9]+$/.test(installationId) || !privateKey.trim()) {
+    throw new Error("GitHub App credentials are unavailable for the coding runtime");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const payload = base64Url(new TextEncoder().encode(JSON.stringify({ iat: now - 60, exp: now + 540, iss: appId })));
+  const signingInput = header + "." + payload;
+  const key = await crypto.subtle.importKey(
+    "pkcs8", pemBytes(privateKey), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
+  );
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(signingInput));
+  const jwt = signingInput + "." + base64Url(new Uint8Array(signature));
+  const repositoryName = repository.split("/")[1];
+  const response = await fetch("https://api.github.com/app/installations/" + installationId + "/access_tokens", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + jwt,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ repositories: [repositoryName], permissions: { contents: "write" } }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error("GitHub App coding installation-token exchange returned HTTP " + response.status);
+  const data = await response.json();
+  const granted = Array.isArray(data.repositories)
+    ? data.repositories.map((item) => item?.full_name).filter((name) => typeof name === "string")
+    : [];
+  if (typeof data.token !== "string" || !data.token || data.permissions?.contents !== "write"
+      || granted.length !== 1 || granted[0] !== repository) {
+    throw new Error("GitHub App did not grant contents:write for the one exact coding repository");
   }
   return { repository, token: data.token };
 }
@@ -379,6 +431,27 @@ export async function executeToolAdapter(env, tool, rawInput, context = {}) {
       repository: DEFAULT_REPOSITORY, path: input.path, commit: result.commit.sha, html_url: result.content?.html_url || null,
       verification,
     }) };
+  }
+  if (tool === "coding_workspace") {
+    if (env.CLOUDPILOT_CODING_RUNTIME_ENABLED !== "true") {
+      throw new Error("Cloud coding runtime is disabled; no workspace was started");
+    }
+    const taskId = boundedText(context.taskId, "Task ID", 1, 120);
+    const ownerId = boundedText(context.ownerId, "Owner ID", 1, 32);
+    if (typeof env.CODING_WORKSPACES?.getByName !== "function") {
+      throw new Error("Cloud coding workspace Durable Object binding is not configured");
+    }
+    const workspace = env.CODING_WORKSPACES.getByName(taskId);
+    const result = await workspace.execute(input, {
+      taskId,
+      ownerId,
+      stepId: boundedText(context.stepId, "Step ID", 1, 80),
+      ...(context.approvedAction ? {
+        approvalId: boundedText(context.approvedAction.id, "Step approval ID", 1, 80),
+        actionHash: boundedText(context.approvedAction.action_hash, "Approved action hash", 64, 64),
+      } : {}),
+    });
+    return { tool, status: "completed", output: JSON.stringify(result) };
   }
   if (tool === "cloudflare_staging" && input.operation === "verify") {
     const rawBase = typeof env.CLOUDPILOT_STAGING_BASE_URL === "string" ? env.CLOUDPILOT_STAGING_BASE_URL.trim() : "";
