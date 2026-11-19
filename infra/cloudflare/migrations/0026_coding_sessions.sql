@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS coding_sessions (
   push_approval_id TEXT,
   push_action_hash TEXT,
   push_step_id TEXT,
+  push_commit_sha TEXT CHECK(push_commit_sha IS NULL OR length(push_commit_sha)=40),
   last_error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
