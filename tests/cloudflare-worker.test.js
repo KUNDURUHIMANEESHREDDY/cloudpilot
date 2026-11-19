@@ -189,6 +189,7 @@ test("D1-native readiness requires the complete local schema and configured bind
         branch: "main",
         gates: {
           runtime_enabled: false,
+          containers_entitlement_confirmed: false,
           repository_allowlisted: false,
           coding_sessions_schema_ready: false,
           durable_object_binding_ready: false,
@@ -201,6 +202,7 @@ test("D1-native readiness requires the complete local schema and configured bind
         },
         blockers: [
           "coding_runtime_disabled",
+          "containers_entitlement_not_confirmed",
           "repository_not_allowlisted",
           "coding_sessions_schema_missing",
           "durable_object_binding_missing",
