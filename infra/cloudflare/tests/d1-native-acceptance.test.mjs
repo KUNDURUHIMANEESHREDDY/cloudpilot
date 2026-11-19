@@ -431,6 +431,38 @@ test("staging readiness stays fail-closed until the D1-native approvals migratio
         entitlement_status: "developer_preview_verified", reason: null
       },
       autonomy: { status: "blocked", operational: false, ready_for_acceptance: false, inference_ready: false, planning_enabled: false, execution_enabled: false, runtime_enabled: false, reason: "developer_access_unverified" },
+      coding_runtime: {
+        status: "blocked",
+        enabled: false,
+        operational: false,
+        ready_for_acceptance: false,
+        acceptance_verified: false,
+        repository: "KUNDURUHIMANEESHREDDY/shadow-hunter",
+        branch: "main",
+        gates: {
+          runtime_enabled: false,
+          repository_allowlisted: false,
+          coding_sessions_schema_ready: true,
+          durable_object_binding_ready: false,
+          queue_binding_ready: true,
+          github_app_credentials_present: false,
+          production_model_provider_ready: false,
+          model_planning_enabled: false,
+          agent_execution_enabled: false,
+          owner_runtime_enabled: false,
+        },
+        blockers: [
+          "coding_runtime_disabled",
+          "repository_not_allowlisted",
+          "durable_object_binding_missing",
+          "github_app_credentials_missing",
+          "production_model_provider_not_ready",
+          "model_planning_disabled",
+          "agent_execution_disabled",
+          "owner_runtime_disabled",
+        ],
+        reason: "coding_runtime_disabled",
+      },
       memory: { provider: "d1-fallback", mem0: "stale", checked_at: null },
     });
   } finally {
