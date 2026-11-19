@@ -34,12 +34,13 @@ The production Wrangler configuration deliberately sets:
 
 ```toml
 CLOUDPILOT_CODING_RUNTIME_ENABLED = "false"
-CLOUDPILOT_CODING_ALLOWED_REPOSITORIES = ""
+CLOUDPILOT_CODING_ALLOWED_REPOSITORIES = "KUNDURUHIMANEESHREDDY/shadow-hunter"
+CLOUDPILOT_CONTAINERS_ENTITLEMENT_CONFIRMED = "false"
 ```
 
 Do not enable the runtime until all of these are confirmed:
 
-1. The Cloudflare account has Containers access and the applicable Workers plan/billing has been reviewed.
+1. The Cloudflare account has Containers access on a Workers Paid plan and the applicable billing has been explicitly reviewed; set `CLOUDPILOT_CONTAINERS_ENTITLEMENT_CONFIRMED=true` only after the live Containers API succeeds.
 2. The production Worker is deployed with the Durable Object namespace, container image and migration `0026_coding_sessions.sql`.
 3. The GitHub App ID, installation ID and private key are configured as Worker secrets/vars, and the App has `contents:write` access to the intended private repository only.
 4. The exact Shadow Hunter repository identifier is confirmed and added to `CLOUDPILOT_CODING_ALLOWED_REPOSITORIES`.
@@ -56,6 +57,7 @@ The repository source now includes the resumable coding workspace and a separate
 A read-only inspection of the production Cloudflare resources found:
 
 - The deployed `cloudpilot-edge` Worker is on an earlier release and does not expose the `CODING_WORKSPACES` Durable Object binding or deployed container configuration.
+- Cloudflare Containers API access returned an authorization response stating that Containers deployment requires the Workers Paid plan. The explicit `containers_entitlement_confirmed` readiness gate therefore remains false.
 - Production D1 is at migration `0025_control_plane_telegram_sessions.sql`. Migration `0026_coding_sessions.sql` has not been applied, and the `coding_sessions` table is absent.
 - The Worker settings list GitHub App secret bindings, but the exact installation access to Shadow Hunter has not been validated with a live repository checkout.
 - Production selects Anthropic, but the Worker secret metadata does not contain an `ANTHROPIC_API_KEY` binding. No production inference call was made.
