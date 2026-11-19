@@ -2,6 +2,7 @@ name = "cloudpilot-edge"
 main = "src/index.mjs"
 compatibility_date = "2026-11-09"
 workers_dev = true
+compatibility_flags = ["nodejs_compat"]
 
 # Cloudflare resources provisioned for CloudPilot. No credentials are stored here.
 # Cloud coding remains disabled until Cloudflare Containers entitlement and the
@@ -52,7 +53,9 @@ CLOUDPILOT_ENV = "production"
 CLOUDPILOT_D1_DATABASE_ID = "35047d34-b8f4-4a2a-9321-fb5b5e48e409"
 CLOUDFLARE_ACCOUNT_ID = "e15f135fd5ae49e30f892777aebec675"
 CLOUDPILOT_EDGE_URL = "https://cloudpilot-edge.himaneeshreddyk.workers.dev"
-CLOUDPILOT_PLANNER_MODE = "d1-native"\nCLOUDPILOT_CODING_RUNTIME_ENABLED = "false"\nCLOUDPILOT_CODING_ALLOWED_REPOSITORIES = ""
+CLOUDPILOT_PLANNER_MODE = "d1-native"
+CLOUDPILOT_CODING_RUNTIME_ENABLED = "false"
+CLOUDPILOT_CODING_ALLOWED_REPOSITORIES = ""
 # Owner-requested runtime switches persist ON. Provider eligibility remains an independent gate.
 CLOUDPILOT_AGENT_EXECUTION_ENABLED = "true"
 CLOUDPILOT_MODEL_ORCHESTRATOR_ENABLED = "true"
