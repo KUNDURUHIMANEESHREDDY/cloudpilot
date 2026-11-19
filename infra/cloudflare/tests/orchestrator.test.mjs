@@ -143,3 +143,16 @@ test("dispatch-time plan validation rejects staging tools in production-only mod
   const staging = { version: 2, steps: [{ id: "step-1", agent: "operator", tool: "cloudflare_staging", tool_input: { environment: "staging", operation: "verify" }, description: "Verify", acceptance_criteria: "Health is ready", risk: "low", depends_on: [] }] };
   assert.throws(() => validateApprovedExecutionPlan(staging), /failed agent, tool, dependency, or safety validation/);
 });
+
+test("coding workspace main pushes require a separate owner approval", () => {
+  assert.equal(requiresOwnerStepApproval({
+    risk: "low",
+    tool: "coding_workspace",
+    tool_input: { operation: "commit_push", expected_diff_sha256: "a".repeat(64) },
+  }), true);
+  assert.equal(requiresOwnerStepApproval({
+    risk: "low",
+    tool: "coding_workspace",
+    tool_input: { operation: "diff" },
+  }), false);
+});
