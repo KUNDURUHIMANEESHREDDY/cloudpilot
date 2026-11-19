@@ -1,7 +1,7 @@
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MAX_PATCH_BYTES = 64 * 1024;
 const SENSITIVE_PATH = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?)(?:\/|$)|(?:^|\/)(?:id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
-const PROTECTED_PATH = /^(?:\.github\/workflows(?:\/|$)|infra\/cloudflare\/wrangler(?:\.staging)?\.toml$|infra\/cloudflare\/Dockerfile\.coding$|\.dev\.vars$)/i;
+const PROTECTED_PATH = /^(?:\.github(?:\/|$)|infra\/cloudflare\/wrangler(?:\.staging)?\.toml$|infra\/cloudflare\/Dockerfile\.coding$|\.dev\.vars$)/i;
 const SECRET_PATTERN = /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{20,}|[0-9]{8,12}:[A-Za-z0-9_-]{30,})/;
 
 export function codingRepositoryAllowlist(env = {}) {
