@@ -17,6 +17,10 @@ test("production deployment is manual-only and requires explicit main-branch aut
   assert.match(workflow, /versions upload/);
   assert.match(workflow, /versions deploy/);
   assert.match(workflow, /CLOUDFLARE_PRODUCTION_BASE_URL/);
+  assert.ok(workflow.includes("WRANGLER_DOCKER_BIN"));
+  assert.ok(workflow.toLowerCase().includes("docker.exe"));
+  assert.ok(workflow.includes("DOCKER_HOST: 'npipe:////./pipe/docker_engine'"));
+  assert.match(workflow, /Worker version upload preflight failed/);
   assert.doesNotMatch(workflow, /CLOUDFLARE_STAGING_BASE_URL|cloudpilot-edge-staging/);
 });
 
