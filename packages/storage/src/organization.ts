@@ -14,7 +14,8 @@ export interface EvolutionProposalRecord {
   id: string; owner_id: string; task_id: string | null; audit_id: string | null;
   title: string; rationale: string; changes: unknown; baseline: unknown;
   validation: unknown; status: ProposalStatus; approval_id: string | null;
-  applied_commits: unknown; rolled_back_at: Date | null; created_at: Date; updated_at: Date;
+  applied_commits: unknown; rollback_commits: unknown; ci_status: unknown;
+  rolled_back_at: Date | null; created_at: Date; updated_at: Date;
 }
 export interface ProjectRecord {
   id: string; owner_id: string; task_id: string | null; name: string;
@@ -135,6 +136,8 @@ export class OrganizationStore {
     baseline?: unknown;
     approvalId?: string | null;
     appliedCommits?: unknown;
+    rollbackCommits?: unknown;
+    ciStatus?: unknown;
     rolledBack?: boolean;
   }): Promise<EvolutionProposalRecord> {
     if (update.status && !PROPOSAL_STATUSES.includes(update.status)) throw new Error("Unknown proposal status");
@@ -145,6 +148,8 @@ export class OrganizationStore {
     if (update.baseline !== undefined) { values.push(JSON.stringify(update.baseline)); sets.push("baseline=$" + values.length); }
     if (update.approvalId !== undefined) { values.push(update.approvalId); sets.push("approval_id=$" + values.length); }
     if (update.appliedCommits !== undefined) { values.push(JSON.stringify(update.appliedCommits)); sets.push("applied_commits=$" + values.length); }
+    if (update.rollbackCommits !== undefined) { values.push(JSON.stringify(update.rollbackCommits)); sets.push("rollback_commits=$" + values.length); }
+    if (update.ciStatus !== undefined) { values.push(JSON.stringify(update.ciStatus)); sets.push("ci_status=$" + values.length); }
     if (update.rolledBack) sets.push("rolled_back_at=now()");
     const result = await this.#pool.query<EvolutionProposalRecord>(
       "UPDATE evolution_proposals SET " + sets.join(",") + " WHERE owner_id=$1 AND id=$2 RETURNING *",

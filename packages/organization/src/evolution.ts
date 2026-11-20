@@ -21,6 +21,7 @@ export interface EvolutionRepository {
   listWorkflowRuns(repository: string, workflowFile?: string, limit?: number): Promise<Array<{ id: number; status: string; conclusion: string | null; head_sha: string; html_url: string; created_at: string; event: string }>>;
 }
 
+const APPROVAL_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const FORBIDDEN_SEGMENTS = [".env", ".npmrc", ".pypirc", ".netrc", ".git-credentials"];
 const FORBIDDEN_PREFIXES = [".github/", "infra/"];
 const ALLOWED_INFRA_PREFIX = "infra/migrations/";
@@ -87,6 +88,17 @@ export interface EvolutionBaseline {
   files: EvolutionBaselineFile[];
 }
 
+export interface EvolutionCiStatus {
+  checkedAt: string;
+  commitSha: string;
+  state: "pending" | "success" | "failure" | "unknown";
+  workflowRunId: number | null;
+  workflowConclusion: string | null;
+  workflowUrl: string | null;
+  checksTotal: number;
+  checksFailed: number;
+}
+
 export interface EvolutionAuditResult {
   score: number;
   findings: Array<{ key: string; severity: "info" | "warning" | "critical"; detail: string }>;
@@ -151,6 +163,11 @@ export class EvolutionEngine {
     if (proposal.status !== "validated") throw new Error("Evolution proposal must pass sandbox validation before it can be applied");
     const validation = proposal.validation as EvolutionValidation | null;
     if (!validation?.syntax.passed) throw new Error("Evolution proposal has no passing sandbox validation record");
+    // The gateway consumes the owner's single-use approval and passes its id through.
+    // Requiring it here keeps a direct call from committing without a consumed owner approval.
+    if (typeof input.approvalId !== "string" || !APPROVAL_ID_PATTERN.test(input.approvalId)) {
+      throw new Error("Evolution apply requires the consumed owner approval id");
+    }
     const changes = validateEvolutionChanges(proposal.changes);
     const baseline: EvolutionBaseline = { capturedAt: new Date().toISOString(), repository: this.#repositoryName, files: [] };
     for (const change of changes.changes) {
@@ -192,6 +209,9 @@ export class EvolutionEngine {
     const proposal = await this.#store.getProposal(input.ownerId,input.proposalId);
     if (!proposal) throw new Error("Evolution proposal not found");
     if (proposal.status !== "applied") throw new Error("Only an applied proposal can be rolled back");
+    if (typeof input.approvalId !== "string" || !APPROVAL_ID_PATTERN.test(input.approvalId)) {
+      throw new Error("Evolution rollback requires the consumed owner approval id");
+    }
     const baseline = proposal.baseline as Partial<EvolutionBaseline> | null;
     if (!baseline || !Array.isArray(baseline.files) || baseline.files.length === 0) throw new Error("Evolution proposal has no captured baseline to restore");
     const commits: Array<{ path: string; commitSha: string }> = [];
@@ -219,29 +239,45 @@ export class EvolutionEngine {
     }
     const updated = await this.#store.updateProposal(input.ownerId,input.proposalId,{
       status: "rolled_back",
-      appliedCommits: commits,
+      rollbackCommits: commits,
       rolledBack: true,
       approvalId: input.approvalId
     });
     return { proposal: updated, commits };
   }
 
-  async ciStatus(ownerId: string, proposalId: string): Promise<{ proposalId: string; commits: unknown; checks: unknown; workflowRuns: unknown }> {
+  async ciStatus(ownerId: string, proposalId: string): Promise<{ proposalId: string; commits: unknown; checks: unknown; workflowRuns: unknown; ci: EvolutionCiStatus | null }> {
     const proposal = await this.#store.getProposal(ownerId,proposalId);
     if (!proposal) throw new Error("Evolution proposal not found");
     const commits = Array.isArray(proposal.applied_commits) ? proposal.applied_commits as Array<{ path: string; commitSha: string }> : [];
     const last = commits.at(-1);
-    if (!last) return { proposalId, commits, checks: null, workflowRuns: await this.#repository.listWorkflowRuns(this.#repositoryName,undefined,10) };
+    if (!last) return { proposalId, commits, checks: null, workflowRuns: await this.#repository.listWorkflowRuns(this.#repositoryName,undefined,10), ci: null };
     const [checks, workflowRuns] = await Promise.all([
       this.#repository.getCommitChecks(this.#repositoryName,last.commitSha),
       this.#repository.listWorkflowRuns(this.#repositoryName,undefined,20)
     ]);
-    return {
-      proposalId,
-      commits,
-      checks,
-      workflowRuns: workflowRuns.filter((run) => run.head_sha === last.commitSha)
+    const matching = workflowRuns.filter((run) => run.head_sha === last.commitSha);
+    const run = matching.find((candidate) => candidate.status !== "completed") ?? matching[0] ?? null;
+    const state: EvolutionCiStatus["state"] = !run
+      ? "unknown"
+      : run.status !== "completed"
+        ? "pending"
+        : run.conclusion === "success"
+          ? "success"
+          : "failure";
+    const ci: EvolutionCiStatus = {
+      checkedAt: new Date().toISOString(),
+      commitSha: last.commitSha,
+      state,
+      workflowRunId: run?.id ?? null,
+      workflowConclusion: run?.conclusion ?? null,
+      workflowUrl: run?.html_url ?? null,
+      checksTotal: checks.total_count,
+      checksFailed: checks.check_runs.filter((check) => check.conclusion !== null && check.conclusion !== "success" && check.conclusion !== "neutral" && check.conclusion !== "skipped").length
     };
+    // Persist the observation so the commit-to-CI step of the lifecycle leaves evidence on the proposal.
+    await this.#store.updateProposal(ownerId,proposalId,{ ciStatus: ci });
+    return { proposalId, commits, checks, workflowRuns: matching, ci };
   }
 
   async audit(ownerId: string, taskId?: string): Promise<EvolutionAuditResult> {
