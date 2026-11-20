@@ -13,7 +13,7 @@ export const REQUIRED_D1_TABLES = [
   "orchestrator_jobs", "orchestrator_events", "orchestrator_step_runs",
   "orchestrator_step_approvals", "memory_usage_monthly", "memory_compaction_state",
   "memory_archives", "memory_sync_outbox", "control_plane_login_challenges",
-  "control_plane_sessions",
+  "control_plane_sessions", "whatsapp_reply_outbox",
 ];
 export const REQUIRED_D1_TASK_COLUMNS = [
   "pipeline_task_id", "approval_id", "pipeline_status", "pipeline_synced_at",

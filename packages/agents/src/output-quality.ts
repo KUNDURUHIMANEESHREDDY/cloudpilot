@@ -166,7 +166,7 @@ export function assessAgentOutput(input: AgentOutputQualityInput): AgentOutputQu
   let verification = 20;
   if ((codeMutation || objectiveRequiresVerification) && !verificationPassed(payloadRecord, toolEvidence)) {
     verification = 0;
-    findings.push("A code/system change or explicit verification objective lacks successful isolated sandbox evidence.");
+    findings.push("A code/system change or explicit verification objective lacks successful isolated sandbox verification evidence.");
   }
   if (deploymentMutation && !deploymentObserved(payloadRecord, toolEvidence)) {
     verification = 0;
@@ -206,4 +206,20 @@ export function summarizeAgentOutputQuality(
     accepted, review, rejected,
     confidence: sampleSize >= 20 ? "high" : sampleSize >= 5 ? "medium" : "low"
   };
+}
+
+/** Parse persisted event payloads defensively; malformed historical rows are not trusted as measurements. */
+export function summarizeAgentOutputQualityRows(
+  rows: readonly { assessment: unknown }[]
+): AgentOutputQualitySummary {
+  const assessments: Array<Pick<AgentOutputQualityAssessment, "score" | "verdict">> = [];
+  for (const row of rows) {
+    const record = object(row.assessment);
+    if (!record || typeof record.score !== "number" || !Number.isFinite(record.score) ||
+        record.score < 0 || record.score > 100) continue;
+    const verdict = record.verdict;
+    if (verdict !== "accept" && verdict !== "review" && verdict !== "reject") continue;
+    assessments.push({ score: record.score, verdict });
+  }
+  return summarizeAgentOutputQuality(assessments);
 }

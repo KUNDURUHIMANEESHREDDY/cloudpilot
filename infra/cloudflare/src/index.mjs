@@ -621,6 +621,39 @@ async function resolveTelegramThreadId(env,update,chatId,updateId){
  const topic=await env.DB.prepare("SELECT CAST(json_extract(payload_json,'"+root+".message_thread_id') AS INTEGER) AS thread_id FROM inbound_events WHERE source='telegram' AND CAST(source_event_id AS INTEGER)<CAST(? AS INTEGER) AND CAST(json_extract(payload_json,'"+root+".chat.id') AS TEXT)=? AND (json_extract(payload_json,'"+root+".forum_topic_created.name')=? OR (length(json_extract(payload_json,'"+root+".forum_topic_created.name'))=128 AND substr(?,1,128)=json_extract(payload_json,'"+root+".forum_topic_created.name'))) AND received_at>=? ORDER BY received_at DESC LIMIT 1").bind(String(updateId),String(chatId),text,text,cutoff).first();
  return Number.isInteger(topic?.thread_id)?topic.thread_id:null;
 }
+async function sendWhatsAppControlReply(env, recipient, replyText) {
+ const version=String(env.WHATSAPP_GRAPH_API_VERSION||"");
+ const phoneNumberId=String(env.WHATSAPP_PHONE_NUMBER_ID||"");
+ const accessToken=typeof env.WHATSAPP_ACCESS_TOKEN==="string"?env.WHATSAPP_ACCESS_TOKEN:"";
+ if(!/^v\d+\.\d+$/.test(version)||!/^\d+$/.test(phoneNumberId)||!accessToken.trim()){
+  return {status:"needs_review",reason:"whatsapp_delivery_configuration_missing"};
+ }
+ try{
+  const response=await fetch("https://graph.facebook.com/"+version+"/"+phoneNumberId+"/messages",{
+   method:"POST",
+   headers:{authorization:"Bearer "+accessToken,"content-type":"application/json"},
+   body:JSON.stringify({
+    messaging_product:"whatsapp",
+    recipient_type:"individual",
+    to:recipient,
+    type:"text",
+    text:{preview_url:false,body:String(replyText).slice(0,3900)}
+   }),
+   redirect:"error",
+   signal:AbortSignal.timeout(15000)
+  });
+  const result=await response.json().catch(()=>null);
+  const providerMessageId=typeof result?.messages?.[0]?.id==="string"?result.messages[0].id:null;
+  if(!response.ok||!providerMessageId){
+   return {status:"needs_review",reason:"whatsapp_provider_http_"+response.status};
+  }
+  return {status:"sent",providerMessageId};
+ }catch{
+  // Delivery may have happened before the connection failed. Never replay automatically.
+  return {status:"needs_review",reason:"whatsapp_delivery_outcome_unknown"};
+ }
+}
+
 export default {
  async fetch(request,env){
   const url=new URL(request.url);
@@ -664,9 +697,73 @@ export default {
   return json({error:"not_found"},404);
  },
  async queue(batch,env){
-  if(!env.DB||!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_OWNER_ID)throw new Error("Telegram response bindings are not configured");
+  if(!env.DB||!env.TELEGRAM_OWNER_ID)throw new Error("CloudPilot owner control bindings are not configured");
   for(const message of batch.messages){
    const event=message.body;
+   if(event?.type==="whatsapp.message"){
+    const payload=event.payload&&typeof event.payload==="object"?event.payload:{};
+    const messageId=typeof event.messageId==="string"?event.messageId:"";
+    const recipient=typeof payload.from==="string"?payload.from:"";
+    const allowed=new Set(String(env.WHATSAPP_ALLOWED_USERS||"").split(",").map(value=>value.trim()).filter(value=>/^\d{8,15}$/.test(value)));
+    if(!messageId||messageId.length>256||!/^\d{8,15}$/.test(recipient)||!allowed.has(recipient)){
+     message.ack();
+     continue;
+    }
+    const receivedAt=typeof event.receivedAt==="string"?event.receivedAt:new Date().toISOString();
+    const inbound=await env.DB.prepare("INSERT OR IGNORE INTO inbound_events (source,source_event_id,event_type,payload_json,received_at) VALUES (?,?,?,?,?)")
+     .bind("whatsapp",messageId,"whatsapp.message",JSON.stringify({from:recipient,type:String(payload.type||"unknown"),text:String(payload.text||"").slice(0,4000)}),receivedAt).run();
+    // Claim the inbound message before running commands. Queue redelivery must
+    // never repeat owner-authorized mutations such as task approval or memory writes.
+    if(Number(inbound?.meta?.changes||0)!==1){
+     message.ack();
+     continue;
+    }
+
+    const incomingText=String(payload.text||"").trim();
+    // Dashboard login challenges are Telegram-bound; do not let a second
+    // transport impersonate the configured Telegram owner identity.
+    const dashboardLoginCommand=/^\/dashboard_login(?:@[A-Za-z0-9_]+)?(?:\s|$)/i.test(incomingText);
+    const reply=dashboardLoginCommand
+     ? "Dashboard sign-in must be approved from the configured Telegram private chat."
+     : incomingText.startsWith("/")
+      ? await makeReply({
+         update_id:messageId,
+         message:{
+          text:incomingText,
+          from:{id:String(env.TELEGRAM_OWNER_ID)},
+          chat:{id:recipient,type:"private"}
+         }
+        },env)
+      : "CloudPilot WhatsApp control accepts owner commands only. Send /help for the command list.";
+    if(!reply){
+     message.ack();
+     continue;
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO whatsapp_reply_outbox (message_id,recipient,reply_text,status,created_at) VALUES (?,?,?,'pending',?)")
+     .bind(messageId,recipient,String(reply).slice(0,3900),new Date().toISOString()).run();
+    const outbox=await env.DB.prepare("SELECT status FROM whatsapp_reply_outbox WHERE message_id=?").bind(messageId).first();
+    if(outbox?.status!=="pending"){
+     message.ack();
+     continue;
+    }
+    const claim=await env.DB.prepare("UPDATE whatsapp_reply_outbox SET status='sending',started_at=?,last_error=NULL WHERE message_id=? AND status='pending'")
+     .bind(new Date().toISOString(),messageId).run();
+    if(Number(claim?.meta?.changes||0)!==1){
+     message.ack();
+     continue;
+    }
+    const delivery=await sendWhatsAppControlReply(env,recipient,reply);
+    if(delivery.status==="sent"){
+     await env.DB.prepare("UPDATE whatsapp_reply_outbox SET status='sent',sent_at=?,provider_message_id=?,last_error=NULL WHERE message_id=? AND status='sending'")
+      .bind(new Date().toISOString(),delivery.providerMessageId,messageId).run();
+    }else{
+     await env.DB.prepare("UPDATE whatsapp_reply_outbox SET status='needs_review',last_error=? WHERE message_id=? AND status='sending'")
+      .bind(delivery.reason,messageId).run();
+     console.warn(JSON.stringify({event:"whatsapp_reply_needs_review",message_id:messageId,reason:delivery.reason}));
+    }
+    message.ack();
+    continue;
+   }
    if(event?.type==="memory.health_check"&&typeof event.ownerId==="string"&&event.ownerId===String(env.TELEGRAM_OWNER_ID)){
     const result=await checkMem0Connectivity(env,event.ownerId);
     const checkedAt=new Date().toISOString();
@@ -713,6 +810,7 @@ export default {
     const payload={chat_id:outbox.chat_id,text:outbox.reply_text,disable_web_page_preview:true};
     if(outbox.business_connection_id)payload.business_connection_id=outbox.business_connection_id;
     if(outbox.thread_id!==null&&outbox.thread_id!==undefined)payload.message_thread_id=outbox.thread_id;
+    if(typeof env.TELEGRAM_BOT_TOKEN!=="string"||!env.TELEGRAM_BOT_TOKEN)throw new Error("Telegram response token is not configured");
     await telegram(env,"sendMessage",payload);
     await env.DB.prepare("UPDATE telegram_reply_outbox SET status='sent',sent_at=? WHERE update_id=?").bind(new Date().toISOString(),updateId).run();
    }
@@ -723,6 +821,12 @@ export default {
   if(!env.DB)return;
   ctx.waitUntil((async()=>{
    const now=new Date(controller.scheduledTime).toISOString();
+   const staleDeliveryBefore=new Date(controller.scheduledTime-2*60*1000).toISOString();
+   try{
+    await env.DB.prepare("UPDATE whatsapp_reply_outbox SET status='needs_review',last_error='delivery_outcome_unknown_after_worker_restart' WHERE status='sending' AND started_at<=?").bind(staleDeliveryBefore).run();
+   }catch{
+    // A pre-0027 database must not stop unrelated scheduled maintenance.
+   }
    await env.DB.prepare("INSERT INTO runtime_heartbeats (id,scheduled_at) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET scheduled_at=excluded.scheduled_at").bind("scheduler",now).run();
    await ensureTelegramWebhook(env,now);
    await env.DB.prepare("DELETE FROM agent_memory WHERE expires_at IS NOT NULL AND expires_at<=?").bind(now).run();

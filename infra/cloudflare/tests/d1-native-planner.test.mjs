@@ -23,7 +23,7 @@ function nativeDb({codingSessions=0,runtimeEnabled=0}={}){
      if(sql.includes("name='coding_sessions'"))return {total:codingSessions};
      if(sql.includes("SELECT enabled FROM nvidia_runtime_control"))return {enabled:runtimeEnabled};
      if(sql.includes("inference_usage_events"))return {requests:0,cost:0,tokens:0};
-     if(sql.includes("sqlite_master"))return {total:21};
+     if(sql.includes("sqlite_master"))return {total:22};
      if(sql.includes("pragma_table_info('telegram_reply_outbox')"))return {total:1};
      if(sql.includes("pragma_table_info"))return {total:4};
      if(sql.includes("SELECT chat_id,thread_id,reply_text,status,business_connection_id")){

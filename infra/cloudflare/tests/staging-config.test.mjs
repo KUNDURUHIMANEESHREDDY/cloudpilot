@@ -135,6 +135,7 @@ test("staging migration directory contains the complete reviewed sequence", () =
     "0024_uncapped_provider_usage_ledger.sql",
     "0025_control_plane_telegram_sessions.sql",
     "0026_coding_sessions.sql",
+    "0027_whatsapp_reply_outbox.sql",
   ]);
   const runtimeControl = readFileSync(resolve(migrationsDir, "0014_nvidia_runtime_control.sql"), "utf8");
   assert.match(runtimeControl, /CREATE TABLE IF NOT EXISTS nvidia_runtime_control/);

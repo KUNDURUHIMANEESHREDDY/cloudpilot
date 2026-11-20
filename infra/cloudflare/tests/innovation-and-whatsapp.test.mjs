@@ -16,9 +16,45 @@ import {
   extractClaimKeywords
 } from "../src/innovation-pipeline.mjs";
 import { handleWhatsAppVerification, handleWhatsAppWebhook } from "../src/whatsapp-handler.mjs";
+import worker from "../src/index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = resolve(here, "../migrations");
+
+async function metaSignature(rawBody, appSecret) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(appSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody)));
+  return "sha256=" + Array.from(digest, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function whatsappPayload(messageId = "wamid.HBgLMTE=") {
+  return {
+    object: "whatsapp_business_account",
+    entry: [{
+      id: "WHATSAPP_ID",
+      changes: [{
+        field: "messages",
+        value: {
+          messaging_product: "whatsapp",
+          metadata: { display_phone_number: "1555000", phone_number_id: "12345" },
+          messages: [{
+            from: "919999999999",
+            id: messageId,
+            timestamp: "1700000000",
+            text: { body: "Hello CloudPilot" },
+            type: "text"
+          }]
+        }
+      }]
+    }]
+  };
+}
 
 function createTestD1() {
   const sqlite = new DatabaseSync(":memory:");
@@ -314,63 +350,232 @@ test("48-hour innovation cycle: detects due time correctly based on heartbeats",
   }
 });
 
-test("WhatsApp webhook: GET verification succeeds with valid verify_token and fails on invalid", async () => {
-  const env = { WHATSAPP_VERIFY_TOKEN: "secure_wa_token_123" };
-
+test("WhatsApp webhook: GET verification requires its own dedicated verify token", async () => {
+  const env = { WHATSAPP_VERIFY_TOKEN: "secure_wa_token_123", TELEGRAM_WEBHOOK_SECRET: "telegram_secret" };
   const validUrl = new URL("https://edge.test/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=secure_wa_token_123&hub.challenge=test_challenge_code");
   const validRes = handleWhatsAppVerification(validUrl, env);
   assert.equal(validRes.status, 200);
   assert.equal(await validRes.text(), "test_challenge_code");
 
   const invalidUrl = new URL("https://edge.test/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=test_challenge_code");
-  const invalidRes = handleWhatsAppVerification(invalidUrl, env);
-  assert.equal(invalidRes.status, 403);
+  assert.equal(handleWhatsAppVerification(invalidUrl, env).status, 403);
+  const telegramFallback = new URL("https://edge.test/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=telegram_secret&hub.challenge=test_challenge_code");
+  assert.equal(handleWhatsAppVerification(telegramFallback, { TELEGRAM_WEBHOOK_SECRET: "telegram_secret" }).status, 403);
 });
 
-test("WhatsApp webhook: POST payload ingests messages into D1 inbound_events table", async () => {
+test("WhatsApp webhook: unsigned or modified Meta payloads are rejected", async () => {
+  const appSecret = "local-test-meta-app-secret";
+  const raw = JSON.stringify(whatsappPayload());
+  const env = { WHATSAPP_APP_SECRET: appSecret, WHATSAPP_ALLOWED_USERS: "919999999999", EVENTS: { async send() {} } };
+  const unsigned = await handleWhatsAppWebhook(new Request("https://edge.test/whatsapp/webhook", {
+    method: "POST", headers: { "content-type": "application/json" }, body: raw
+  }), env);
+  assert.equal(unsigned.status, 401);
+
+  const wrong = await handleWhatsAppWebhook(new Request("https://edge.test/whatsapp/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=" + "0".repeat(64) },
+    body: raw
+  }), env);
+  assert.equal(wrong.status, 401);
+});
+
+test("WhatsApp webhook: valid signed owner messages are queued as sanitized events", async () => {
+  const appSecret = "local-test-meta-app-secret";
+  const raw = JSON.stringify(whatsappPayload());
+  const queued = [];
+  const env = {
+    WHATSAPP_APP_SECRET: appSecret,
+    WHATSAPP_ALLOWED_USERS: "919999999999",
+    EVENTS: { async send(event) { queued.push(event); } }
+  };
+  const signature = await metaSignature(raw, appSecret);
+  const request = new Request("https://edge.test/whatsapp/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+    body: raw
+  });
+  const response = await handleWhatsAppWebhook(request, env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, queued: 1 });
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].type, "whatsapp.message");
+  assert.equal(queued[0].messageId, "wamid.HBgLMTE=");
+  assert.deepEqual(queued[0].payload, {
+    messageId: "wamid.HBgLMTE=",
+    from: "919999999999",
+    type: "text",
+    text: "Hello CloudPilot",
+    timestamp: "1700000000"
+  });
+});
+
+test("WhatsApp queue executes owner commands without Telegram bot credentials and records the reply once", async () => {
   const { DB, sqlite, close } = createTestD1();
+  const originalFetch = globalThis.fetch;
+  let sends = 0;
+  let acknowledgements = 0;
   try {
-    const env = { DB };
-    const payload = {
-      object: "whatsapp_business_account",
-      entry: [{
-        id: "WHATSAPP_ID",
-        changes: [{
-          value: {
-            messaging_product: "whatsapp",
-            metadata: { display_phone_number: "1555000", phone_number_id: "12345" },
-            messages: [{
-              from: "919999999999",
-              id: "wamid.HBgLMTE=",
-              timestamp: "1700000000",
-              text: { body: "Hello CloudPilot" },
-              type: "text"
-            }]
-          },
-          field: "messages"
-        }]
-      }]
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://graph.facebook.com/v25.0/12345/messages");
+      assert.equal(init.method, "POST");
+      assert.equal(new Headers(init.headers).get("authorization"), "Bearer test-access-token");
+      const body = JSON.parse(init.body);
+      assert.equal(body.to, "919999999999");
+      assert.equal(body.messaging_product, "whatsapp");
+      assert.match(body.text.body, /CloudPilot control/);
+      sends += 1;
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.outbound" }] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
     };
-
-    const req = new Request("https://edge.test/whatsapp/webhook", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-
-    const res = await handleWhatsAppWebhook(req, env);
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.ok, true);
-    assert.equal(body.ingested, 1);
-
-    const eventRow = sqlite.prepare("SELECT source, source_event_id, event_type, payload_json FROM inbound_events WHERE source='whatsapp'").get();
-    assert.ok(eventRow);
-    assert.equal(eventRow.source, "whatsapp");
-    assert.equal(eventRow.source_event_id, "wamid.HBgLMTE=");
-    assert.equal(eventRow.event_type, "whatsapp.message");
-    assert.ok(eventRow.payload_json.includes("Hello CloudPilot"));
+    const env = {
+      DB, TELEGRAM_OWNER_ID: "8593447241",
+      CLOUDPILOT_PLANNER_MODE: "d1-native", WHATSAPP_ALLOWED_USERS: "919999999999",
+      WHATSAPP_ACCESS_TOKEN: "test-access-token", WHATSAPP_PHONE_NUMBER_ID: "12345",
+      WHATSAPP_GRAPH_API_VERSION: "v25.0"
+    };
+    const event = {
+      type: "whatsapp.message", messageId: "wamid.inbound-once", receivedAt: new Date().toISOString(),
+      payload: { from: "919999999999", type: "text", text: "/help" }
+    };
+    const deliver = async () => worker.queue({
+      messages: [{ body: event, ack() { acknowledgements += 1; } }]
+    }, env);
+    await deliver();
+    await deliver();
+    assert.equal(sends, 1);
+    assert.equal(acknowledgements, 2);
+    const inbound = sqlite.prepare("SELECT COUNT(*) AS count FROM inbound_events WHERE source='whatsapp' AND source_event_id=?").get(event.messageId);
+    assert.equal(inbound.count, 1);
+    const outbox = sqlite.prepare("SELECT status,provider_message_id,reply_text FROM whatsapp_reply_outbox WHERE message_id=?").get(event.messageId);
+    assert.equal(outbox.status, "sent");
+    assert.equal(outbox.provider_message_id, "wamid.outbound");
+    assert.match(outbox.reply_text, /CloudPilot control/);
   } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("WhatsApp redelivery does not repeat owner command side effects", async () => {
+  const { DB, sqlite, close } = createTestD1();
+  const originalFetch = globalThis.fetch;
+  let sends = 0;
+  let memorySyncEvents = 0;
+  let acknowledgements = 0;
+  try {
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://graph.facebook.com/v25.0/12345/messages");
+      const body = JSON.parse(init.body);
+      assert.match(body.text.body, /Saved durable memory/);
+      sends += 1;
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.memory-reply" }] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    };
+    const env = {
+      DB, TELEGRAM_OWNER_ID: "8593447241",
+      WHATSAPP_ALLOWED_USERS: "919999999999",
+      WHATSAPP_ACCESS_TOKEN: "test-access-token", WHATSAPP_PHONE_NUMBER_ID: "12345",
+      WHATSAPP_GRAPH_API_VERSION: "v25.0",
+      EVENTS: {
+        async send(event) {
+          if (event.type === "memory.sync") memorySyncEvents += 1;
+        }
+      }
+    };
+    const event = {
+      type: "whatsapp.message", messageId: "wamid.memory-command", receivedAt: new Date().toISOString(),
+      payload: { from: "919999999999", type: "text", text: "/remember incident_mode do not repeat side effects" }
+    };
+    const deliver = async () => worker.queue({
+      messages: [{ body: event, ack() { acknowledgements += 1; } }]
+    }, env);
+
+    await deliver();
+    await deliver();
+
+    assert.equal(memorySyncEvents, 1, "duplicate deliveries must not enqueue the same command side effect twice");
+    assert.equal(sends, 1, "duplicate deliveries must not send a second reply");
+    assert.equal(acknowledgements, 2);
+    const memory = sqlite.prepare("SELECT memory_value FROM agent_memory WHERE owner_id=? AND memory_key=?").get("8593447241", "incident_mode");
+    assert.equal(memory.memory_value, "do not repeat side effects");
+    const syncRows = sqlite.prepare("SELECT COUNT(*) AS count FROM memory_sync_outbox WHERE owner_id=? AND memory_key=?").get("8593447241", "incident_mode");
+    assert.equal(syncRows.count, 1);
+    const outbox = sqlite.prepare("SELECT status FROM whatsapp_reply_outbox WHERE message_id=?").get(event.messageId);
+    assert.equal(outbox.status, "sent");
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("WhatsApp cannot approve Telegram-bound dashboard login challenges", async () => {
+  const { DB, sqlite, close } = createTestD1();
+  const originalFetch = globalThis.fetch;
+  let replyText = "";
+  try {
+    globalThis.fetch = async (_url, init) => {
+      replyText = JSON.parse(init.body).text.body;
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.login-reply" }] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    };
+    const env = {
+      DB, TELEGRAM_OWNER_ID: "8593447241",
+      CLOUDPILOT_PLANNER_MODE: "d1-native", WHATSAPP_ALLOWED_USERS: "919999999999",
+      WHATSAPP_ACCESS_TOKEN: "test-access-token", WHATSAPP_PHONE_NUMBER_ID: "12345",
+      WHATSAPP_GRAPH_API_VERSION: "v25.0"
+    };
+    const event = {
+      type: "whatsapp.message", messageId: "wamid.dashboard-login", receivedAt: new Date().toISOString(),
+      payload: { from: "919999999999", type: "text", text: "/dashboard_login one-time-code" }
+    };
+    await worker.queue({
+      messages: [{ body: event, ack() {} }]
+    }, env);
+    assert.match(replyText, /must be approved from the configured Telegram private chat/);
+    const session = sqlite.prepare("SELECT COUNT(*) AS count FROM control_plane_sessions").get();
+    assert.equal(session.count, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    close();
+  }
+});
+
+test("WhatsApp ambiguous or unconfigured reply delivery is never automatically replayed", async () => {
+  const { DB, sqlite, close } = createTestD1();
+  const originalFetch = globalThis.fetch;
+  let sends = 0;
+  let acknowledgements = 0;
+  try {
+    globalThis.fetch = async () => {
+      sends += 1;
+      throw new Error("connection closed after request");
+    };
+    const env = {
+      DB, TELEGRAM_OWNER_ID: "8593447241",
+      CLOUDPILOT_PLANNER_MODE: "d1-native", WHATSAPP_ALLOWED_USERS: "919999999999",
+      WHATSAPP_ACCESS_TOKEN: "test-access-token", WHATSAPP_PHONE_NUMBER_ID: "12345",
+      WHATSAPP_GRAPH_API_VERSION: "v25.0"
+    };
+    const event = {
+      type: "whatsapp.message", messageId: "wamid.ambiguous", receivedAt: new Date().toISOString(),
+      payload: { from: "919999999999", type: "text", text: "/help" }
+    };
+    const deliver = async () => worker.queue({
+      messages: [{ body: event, ack() { acknowledgements += 1; } }]
+    }, env);
+    await deliver();
+    await deliver();
+    assert.equal(sends, 1);
+    assert.equal(acknowledgements, 2);
+    const outbox = sqlite.prepare("SELECT status,last_error FROM whatsapp_reply_outbox WHERE message_id=?").get(event.messageId);
+    assert.equal(outbox.status, "needs_review");
+    assert.equal(outbox.last_error, "whatsapp_delivery_outcome_unknown");
+  } finally {
+    globalThis.fetch = originalFetch;
     close();
   }
 });

@@ -141,7 +141,7 @@ test("D1-native readiness requires the complete local schema and configured bind
     throw new Error("D1-native readiness must not call the legacy control plane");
   };
   try {
-    const healthy = createDb({ tableCount: 21 });
+    const healthy = createDb({ tableCount: 22 });
     const ready = await worker.fetch(
       new Request("https://cloudpilot.test/ready"),
       configuredEnv(healthy.db, { CLOUDPILOT_PLANNER_MODE: "d1-native" }),
@@ -224,14 +224,14 @@ test("D1-native readiness requires the complete local schema and configured bind
     );
     assert.equal(notReady.status, 503);
 
-    const missingBridgeColumns = createDb({ tableCount: 21, taskColumnCount: 0 });
+    const missingBridgeColumns = createDb({ tableCount: 22, taskColumnCount: 0 });
     const columnsNotReady = await worker.fetch(
       new Request("https://cloudpilot.test/ready"),
       configuredEnv(missingBridgeColumns.db, { CLOUDPILOT_PLANNER_MODE: "d1-native" }),
     );
     assert.equal(columnsNotReady.status, 503);
 
-    const missingBusinessOutboxColumn = createDb({ tableCount: 21, outboxColumnCount: 0 });
+    const missingBusinessOutboxColumn = createDb({ tableCount: 22, outboxColumnCount: 0 });
     const outboxNotReady = await worker.fetch(
       new Request("https://cloudpilot.test/ready"),
       configuredEnv(missingBusinessOutboxColumn.db, { CLOUDPILOT_PLANNER_MODE: "d1-native" }),

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessAgentOutput, summarizeAgentOutputQuality, summarizeToolEvidence } from "../dist/packages/agents/src/output-quality.js";
+import { assessAgentOutput, summarizeAgentOutputQuality, summarizeAgentOutputQualityRows, summarizeToolEvidence } from "../dist/packages/agents/src/output-quality.js";
 import { AgentCoordinator } from "../dist/packages/agents/src/coordinator.js";
 import { buildAgentCatalogue } from "../dist/packages/agents/src/catalogue.js";
 import { validatePlan } from "../dist/packages/agents/src/planner.js";
@@ -69,6 +69,21 @@ test("quality summaries validate scores and report sample confidence", () => {
   ]);
   assert.deepEqual(summary, { sampleSize: 3, averageScore: 66.7, accepted: 1, review: 1, rejected: 1, confidence: "low" });
   assert.throws(() => summarizeAgentOutputQuality([{ score: 101, verdict: "accept" }]), /between 0 and 100/);
+});
+
+test("persisted output-quality rows ignore malformed or out-of-range historical assessments", () => {
+  const summary = summarizeAgentOutputQualityRows([
+    { assessment: { score: 90, verdict: "accept" } },
+    { assessment: { score: 75, verdict: "review" } },
+    { assessment: { score: 101, verdict: "accept" } },
+    { assessment: { score: "80", verdict: "accept" } },
+    { assessment: { score: 50, verdict: "unknown" } },
+    { assessment: null }
+  ]);
+  assert.deepEqual(summary, {
+    sampleSize: 2, averageScore: 82.5, accepted: 1, review: 1,
+    rejected: 0, confidence: "low"
+  });
 });
 
 test("the coordinator emits advisory output-quality assessments before completion", async () => {
