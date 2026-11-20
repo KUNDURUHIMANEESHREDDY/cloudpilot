@@ -159,7 +159,7 @@ jobs:
           $uploadOutput = pnpm exec wrangler versions upload --config infra/cloudflare/wrangler.toml --message $releaseMessage 2>&1 | Out-String
           $uploadExitCode = $LASTEXITCODE
           if ($uploadExitCode -ne 0) {
-            throw "Worker version upload preflight failed. No production D1 migrations were run and no Worker version was deployed. Inspect the Wrangler output for Docker CLI/daemon, Containers entitlement, or Cloudflare permission errors. $uploadOutput"
+            throw "Worker version upload preflight failed. No production D1 migrations were run and no Worker version was deployed. Inspect the Wrangler output for Docker CLI/daemon access, Containers entitlement, or Cloudflare Workers Scripts > Write permission errors. $uploadOutput"
           }
           Write-Host $uploadOutput
           $versionMatches = [regex]::Matches($uploadOutput, '(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')
