@@ -50,7 +50,7 @@ The control centre is served from the control plane at `http://127.0.0.1:8787/` 
 1. Detect expired task leases.
 2. Confirm no external side effect is still in progress.
 3. Reconcile idempotency keys and external operation IDs.
-4. Requeue only retryable tasks within retry/deadline budgets.
+4. Requeue only retryable tasks within retry/deadline budgets. A task paused for a missing runtime dependency (for example no configured inference provider) is never retried automatically; fix the dependency, then resume it explicitly with `POST /v1/tasks/:id/resume`.
 5. Move exhausted tasks to a dead-letter state and alert the owner.
 6. Preserve the complete event and audit trail.
 

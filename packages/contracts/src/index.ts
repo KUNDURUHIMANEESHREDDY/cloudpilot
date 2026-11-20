@@ -1,5 +1,5 @@
 export type RiskLevel = "low" | "medium" | "high" | "critical";
-export type TaskStatus = "queued" | "running" | "waiting_approval" | "succeeded" | "failed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "waiting_approval" | "paused" | "succeeded" | "failed" | "cancelled";
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
 export type TaskDepartment = "orchestration" | "engineering" | "intelligence" | "innovation" | "operations" | "security" | "evolution";
 export type AgentLifecycleStatus = "probation" | "enabled" | "quarantined" | "disabled" | "retired";

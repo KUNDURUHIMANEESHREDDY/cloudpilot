@@ -258,6 +258,50 @@ export class PostgresTaskStore {
     finally { client.release(); }
   }
 
+  /**
+   * Parks a task that cannot make progress because a runtime dependency is missing (for example no
+   * inference provider). Pausing is not a failed attempt: the task leaves the claimable set and can
+   * only return through an explicit owner resume.
+   */
+  async pause(taskId: string, workerId: string, error: unknown): Promise<void> {
+    let safeError = error ?? { message: "Unknown task pause reason" };
+    try { assertNoLikelySecrets(JSON.stringify(safeError) ?? "null", "Task pause reason"); }
+    catch { safeError = { name: "Error", message: "redacted_error" }; }
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query<{ status: TaskStatus }>(
+        "UPDATE tasks SET status='paused', error=$3, lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE id=$1 AND status='running' AND lease_owner=$2 AND lease_until > now() RETURNING status",
+        [taskId,workerId,JSON.stringify(safeError)]
+      );
+      if (updated.rowCount !== 1) throw new Error("Task lease lost or task is not owned by this worker");
+      await this.#event(client, taskId, "task.paused", { error: safeError }, workerId);
+      await client.query("COMMIT");
+    } catch (err) { await client.query("ROLLBACK"); throw err; }
+    finally { client.release(); }
+  }
+
+  /**
+   * Returns a paused task to the queue with a fresh attempt budget. The owner resumes deliberately,
+   * after the missing runtime dependency (for example the provider configuration) is in place.
+   */
+  async resumePaused(ownerId: string, taskId: string): Promise<StoredTask | null> {
+    const client = await this.#pool.connect();
+    try {
+      await client.query("BEGIN");
+      const resumed = await client.query<StoredTask>(
+        "UPDATE tasks SET status='queued', attempt=0, error=NULL, available_at=now(), lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE owner_id=$1 AND id=$2 AND status='paused' RETURNING *",
+        [ownerId,taskId]
+      );
+      const task = resumed.rows[0];
+      if (!task) { await client.query("COMMIT"); return null; }
+      await this.#event(client, taskId, "task.resumed", { resumedBy: ownerId }, ownerId);
+      await client.query("COMMIT");
+      return task;
+    } catch (err) { await client.query("ROLLBACK"); throw err; }
+    finally { client.release(); }
+  }
+
   async #event(client: PoolClient, taskId: string, eventType: string, payload: unknown, actorId: string): Promise<void> {
     await client.query("INSERT INTO task_events(task_id,event_type,payload,actor_id) VALUES($1,$2,$3,$4)", [taskId,eventType,JSON.stringify(payload ?? {}),actorId]);
   }

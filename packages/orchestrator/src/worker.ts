@@ -1,6 +1,7 @@
 import type { ClaimedTask, PostgresTaskStore } from "../../storage/src/postgres.js";
 import type { TaskDepartment } from "../../contracts/src/index.js";
 import { ApprovalRequiredError } from "../../security/src/tool-gateway.js";
+import { ProviderNotConfiguredError } from "../../providers/src/router.js";
 import { assertNoLikelySecrets } from "../../security/src/secrets.js";
 
 export interface TaskExecutor {
@@ -13,6 +14,18 @@ export interface WorkerOptions {
   leaseSeconds?: number;
   idlePollMs?: number;
   retryDelaySeconds?: number;
+}
+
+/**
+ * A missing provider can surface directly (planning) or be aggregated with other failed steps by
+ * the coordinator. Either way it means the task cannot progress by retrying right now.
+ */
+function haltedByMissingProvider(error: unknown, depth = 0): boolean {
+  if (depth > 3) return false;
+  if (error instanceof ProviderNotConfiguredError) return true;
+  if (error instanceof AggregateError) return error.errors.some((inner) => haltedByMissingProvider(inner, depth + 1));
+  const cause = error && typeof error === "object" ? (error as { cause?: unknown }).cause : undefined;
+  return cause === undefined ? false : haltedByMissingProvider(cause, depth + 1);
 }
 
 export class TaskWorker {
@@ -71,6 +84,10 @@ export class TaskWorker {
         try {
           if (error instanceof ApprovalRequiredError) {
             await this.#store.awaitApproval(task.id, this.#options.workerId, error.approvalId);
+          } else if (haltedByMissingProvider(error)) {
+            // A missing provider cannot be fixed by retrying: park the task in `paused` and keep its
+            // retry budget intact instead of burning all attempts and landing on `failed`.
+            await this.#store.pause(task.id, this.#options.workerId, this.#serializeError(error));
           } else {
             await this.#store.fail(task.id, this.#options.workerId, this.#serializeError(error), this.#options.retryDelaySeconds);
           }

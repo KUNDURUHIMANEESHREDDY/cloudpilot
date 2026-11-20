@@ -18,6 +18,18 @@ export interface ProviderHealthEvent {
   latencyMs: number;
   failureReason?: string;
 }
+/**
+ * The runtime has no inference provider at all. This is a configuration state, not a transient
+ * provider failure, so callers must not retry it as if a request had failed.
+ */
+export class ProviderNotConfiguredError extends Error {
+  readonly code = "provider_not_configured" as const;
+  constructor(message = "No inference provider is configured") {
+    super(message);
+    this.name = "ProviderNotConfiguredError";
+  }
+}
+
 export interface ProviderRouterOptions {
   failureThreshold?: number;
   cooldownMs?: number;
@@ -83,7 +95,7 @@ export class ProviderRouter {
 
   async complete(request: ProviderRequest): Promise<ProviderResponse> {
     const eligible = this.#providers;
-    if (eligible.length === 0) throw new Error("No inference provider is configured");
+    if (eligible.length === 0) throw new ProviderNotConfiguredError();
     const failures: string[] = [];
     for (const provider of eligible) {
       const state = this.#states.get(provider.id);

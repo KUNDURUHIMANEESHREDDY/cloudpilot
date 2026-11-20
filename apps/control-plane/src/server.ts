@@ -291,6 +291,11 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       if (!task) throw new ApiError(404, "Task not found");
       send(response, 200, { events: await tasks.events(ownerId, taskId) }); return;
     }
+    if (request.method === "POST" && parts.length === 4 && parts[3] === "resume") {
+      const resumed = await tasks.resumePaused(ownerId, taskId);
+      if (!resumed) throw new ApiError(409, "Only a paused task can be resumed");
+      send(response, 200, { task: resumed }); return;
+    }
   }
   if (request.method === "POST" && url.pathname === "/v1/memory") {
     const body = await readJson(request);

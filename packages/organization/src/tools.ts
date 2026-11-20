@@ -173,7 +173,7 @@ export function registerOrganizationTools(gateway: ToolGateway, deps: Organizati
         failedSteps: counts["task.step_failed"] ?? 0,
         approvalWaits: counts["task.step_waiting_approval"] ?? 0,
         terminalCompletions: terminal,
-        verdict: task.status === "succeeded" ? "succeeded" : task.status === "failed" ? "failed" : "in_progress"
+        verdict: task.status === "succeeded" ? "succeeded" : task.status === "failed" ? "failed" : task.status === "paused" ? "paused" : "in_progress"
       };
     }
   });
